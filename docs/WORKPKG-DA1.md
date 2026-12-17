@@ -51,7 +51,9 @@
 - [x] 嵌入的 15 張圖內容與 `hwyuan-site/diagrams/*.mmd` 位元組一致（腳本比對）。
 - [x] 兩個檔案無簡體字殘留（腳本掃描；README 順手修正既有兩處）。
 - [x] 無敏感值：新檔不含 token／密碼／kubeconfig 內容／帳號 ID／節點公網 IP（只引用權威檔路徑）。
-- [ ] push 結果：見下節回填。
+- [x] push 結果：commit `e14580e`（`docs: architecture & workflow diagrams index`，3 files changed, 911 insertions(+), 23 deletions(-)）
+  已推送 `0ccc3b9..e14580e main -> main`；`git ls-remote origin refs/heads/main` 回傳 `e14580ee3fb812319df19ef3860ebaac70ee9a09`，與本地 HEAD 一致。
+  推送前敏感值掃描：commit 內三檔無帳號 ID／節點 IP／token／密碼（僅文字性警告如「kubeconfig 含 client token，勿提交」）。
 
 ## CZ1 等待與處置
 
@@ -60,8 +62,11 @@
 - `.upload-bowei` 全程無新 commit（HEAD 維持 `0ccc3b9`，與 origin/main 同步）、working tree clean。
 - 系統上唯一進行中的 `git push` 程序 cwd 為 `/home/ubuntu/backup-repo`（remote 為 Gitea 備份 repo），與 Bowei 無關。
 - 沒有任何程序 cwd 指向 `.upload-bowei`。
-- 處置：輪詢約 3 分鐘無新 commit 後，依任務的 timeout 條款直接執行同步＋push（增量 commit，非 force；
-  若期間 CZ1 先落了 commit，本包以 pull --rebase 處理）。
+- 處置：03:33–03:36 輪詢 6 次（每 30 秒）無新 commit、沒有程序 cwd 指向 `.upload-bowei` → 依任務的 timeout 條款
+  直接執行同步＋push。push 為增量 fast-forward（`0ccc3b9..e14580e`），未使用 force、未被拒。
+- 注意：`.upload-bowei` 工作樹另有約 100 檔 modified/untracked（mtime 多為 2026-12-17 19:xx，另有
+  `docs/WORKPKG-CY2.md`、`lab/ki-git-local/...` 等 12-18 凌晨新檔）— 屬 CZ1「push 最新工作樹」范疇，
+  本包未提交、未更動（`git add` 僅限本包三檔）。
 
 ## 遗留事项（给后续包）
 
