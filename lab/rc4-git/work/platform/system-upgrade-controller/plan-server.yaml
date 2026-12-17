@@ -1,0 +1,42 @@
+# RKE2 server 升級 Plan（任務 2.2：一次一台）
+# concurrency: 1 確保 server 逐台升級；cordon/drain 由 SUC 處理。
+apiVersion: upgrade.cattle.io/v1
+kind: Plan
+metadata:
+  name: rke2-server
+  namespace: system-upgrade
+  annotations:
+    hwyuan.uk/task: "2.2"
+spec:
+  concurrency: 1 # DoD：server 一次一台
+  cordon: true
+  # 2026-12-16 WORKPKG-JR 修正：SUC Plan CRD 的 spec.drain 是 **object**（DrainSpec），
+  # 不是 boolean——原 `drain: true` 會被 API server 以类型错误拒绝（EQ 實測）。
+  # 依 manifests.yaml（官方 release manifest v0.14.2）CRD schema 改为 object；
+  # 选项对齐 SUC 官方文档的常用 drain 预设（见 docs/WORKPKG-JR.md）。
+  drain:
+    deleteEmptydirData: true # 清空 emptyDir（升级前无状态资料可弃）
+    deleteLocalData: true # 允许驱逐带 local volume 的 Pod（RKE2 节点无 hostPath 工作负载）
+    disableEviction: false # 走正常 eviction API（尊重 PDB）
+    force: true # 驱逐 bare pod（无 controller 管理）
+    ignoreDaemonSets: true # DaemonSet Pod 不 drain（升级本身会带新 DaemonSet）
+  serviceAccountName: system-upgrade # manifests.yaml（官方 release manifest v0.14.2）建立之 SA；原 chart 命名 system-upgrade-controller 已對齊
+  # secrets:
+  #   - name: rke2-server-plan # 【推定】如需自訂 image registry 憑證；repo 未提供此 Secret
+  #     （Lab 無私有 registry 憑証），啟用前須先建立；缺失時 SUC Job 的行為不確定、未驗證
+  nodeSelector:
+    matchLabels:
+      node-role.kubernetes.io/control-plane: "true" # 2026-12-16 驗證：Lab control-plane 節點確實帶此標籤（值為 "true"）
+  version: "v1.37.3+rke2r1" # 版本鎖：與 versions-configmap.yaml 一致；升級只改這兩處
+  upgrade:
+    image: rancher/rke2-upgrade # DoD 指定之升級器映像
+    envs:
+      - name: CATTLE_SYSTEM_UPGRADE_CONTROLLER_VERSION
+        value: v0.14.2 # 【推定】SUC 版本，依實際支援版本更新
+      - name: INSTALL_RKE2_VERSION
+        value: v1.37.3+rke2r1
+  prepare:
+    image: rancher/rke2-upgrade
+    args:
+      - -c
+      - "curl -sfL https://get.rke2.io | sh -" # 【推定】prepare 脚本，依實際文件調整

@@ -1,0 +1,7 @@
+# ecr-secret-refresh：每 6 小時刷新 ECR pull secret 的 CronJob（含 SA/RBAC）。
+# 憑証來源：節點 LabRole（IMDS），不嵌入任何金鑰。
+# 驗證：kubectl kustomize platform/ecr-secret-refresh/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cronjob.yaml

@@ -1,0 +1,28 @@
+# whoami HPA — 任務 1.55 DoD「whoami(2 副本＋HPA)」之正式 manifest（demo ns）
+# 來源：WORKPKG-MX 實測之 HPA 為 hpa-test.yaml 之測試資源 whoami-hpa-test
+# （同目標 Deployment、2–5 副本、CPU 70%）：修復 whoami resources 後
+# HPA 由 <unknown>/70% → 回報實際值；擴縮 2→5、5→2 實測 ✅（lab/MX-LAB-VERIFY.md §3.2）。
+# ⚠️ 與 hpa-test.yaml 之 whoami-hpa-test 互斥：兩個 HPA 指向同一 Deployment 會互相競價。
+#    套用全套時以本檔為準、不要再套用 hpa-test.yaml 的 HPA 段
+#    （該檔為測試資源，WORKPKG-C §12 待清理；其 loadgen 段可另行用于压測）。
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: whoami
+  namespace: demo
+  labels:
+    app: whoami
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: whoami
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

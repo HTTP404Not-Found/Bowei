@@ -1,0 +1,47 @@
+# 【WORKPKG-EK】tenant-images 的「已配置狀態」測試 fixture：
+# 與 ../../tenant-images.yaml 相同邏輯，但佔位字已替换为範例真实值
+# （123456789012／ap-northeast-1），模拟 admin 填入 ECR 后的 enforcement 行为。
+# 【WORKPKG-GB 2026-12-16】生產政策 ../../tenant-images.yaml 已填真實值
+# （175827184138／us-west-2），並由 ../tenant-images/ 直接驗證；本目錄為
+# 不得刪除之既有 fixture（獨立範例值），保留作交叉範例。
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-images
+  annotations:
+    hwyuan.uk/task: "1.17,1.18"
+    policies.kyverno.io/title: 租戶映像來源與 digest（已配置 fixture）
+    policies.kyverno.io/subject: Pod
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: tenant
+      expression: request.object.metadata.namespace
+    - name: mirrorRe
+      expression: >-
+        "^123456789012\\.dkr\\.ecr\\.ap-northeast-1\\.amazonaws\\.com/(docker-hub|ghcr|quay|ecr-public|k8s|gitlab|azurecr|chainguard|mirror-public|platform-helpers)/[^@]+@sha256:[a-f0-9]{64}$"
+    - name: tenantRe
+      expression: '"^123456789012\\.dkr\\.ecr\\.ap-northeast-1\\.amazonaws\\.com/tenants/" + variables.tenant + "/.+@sha256:[a-f0-9]{64}$"'
+    - name: ecrConfigured
+      expression: >-
+        !variables.mirrorRe.contains('REPLACE_ACCOUNT') &&
+        !variables.mirrorRe.contains('REPLACE_REGION')
+  validations:
+    - expression: >-
+        !request.object.metadata.namespace.startsWith('t-') ||
+        !variables.ecrConfigured ||
+        (request.object.spec.containers.all(c,
+           c.image.matches(variables.mirrorRe) || c.image.matches(variables.tenantRe)) &&
+         (!has(request.object.spec.initContainers) ||
+          request.object.spec.initContainers.all(c,
+            c.image.matches(variables.mirrorRe) || c.image.matches(variables.tenantRe))))
+      message: >-
+        映像必須來自平台快取 ECR 前綴或自己租戶的 tenants/<tenant>/ repo，
+        且以 digest（@sha256:...）參照

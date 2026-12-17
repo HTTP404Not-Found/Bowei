@@ -1,0 +1,60 @@
+# 任務 1.17／1.18：tenant-images 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 【WORKPKG-GB 更新 2026-12-16】BL-060 已把 ECR 佔位字填成真實值
+# （account 175827184138／region us-west-2），ecrConfigured 為 true，政策進入 enforcement。
+# 本目錄測「已配置狀態」：合規映像（mirror 前綴／自己租戶路徑＋digest）通過；
+# 無 digest、外部 registry、佔位字映像、他人租戶路徑、錯誤 region 被拒；非 t-* ns 不受影響。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-images
+policies:
+  - ../../tenant-images.yaml
+resources:
+  - resources-pass.yaml
+  - resources-deny.yaml
+results:
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - images-ok-mirror
+    result: pass
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - images-ok-tenant
+    result: pass
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - pass-non-tenant-ns
+    result: pass
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-no-digest
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-bad-prefix
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-mirror-no-digest
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-placeholder-image
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-other-tenant
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-wrong-region
+    result: fail

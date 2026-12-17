@@ -1,0 +1,59 @@
+%% 來源：architecture.md 第 1 張圖，改圖請兩邊一起改
+graph TB
+    Visitor["終端訪客 / 租戶瀏覽器"]
+    R53["Route 53<br/>hwyuan.uk、apps、tcp、node"]
+    Upstream["映像上游<br/>Docker Hub、GHCR、MCR、私有 registry"]
+    GitHub["GitHub<br/>平台程式碼、GitOps repo、Actions"]
+
+    Visitor -. 解析網域 .-> R53
+    Visitor --> PubNLB
+    Visitor --> ALB
+
+    subgraph VPC["AWS VPC（3 AZ）"]
+        subgraph PUB["公有子網路"]
+            PubNLB["公網 NLB<br/>TCP 80、TLS 443 ACM 萬用憑證"]
+            ALB["console ALB + WAF"]
+            TcpNLB["TCP/UDP NLB 池"]
+            NAT["NAT Gateway x3"]
+        end
+        subgraph PRIV["私有子網路"]
+            IntNLB["內部 NLB<br/>9345 註冊 / 6443 API"]
+            CP["控制節點 x1（可用區 a）<br/>RKE2 server、etcd（獨立 EBS）<br/>Argo CD、Kyverno、CA、descheduler<br/>portal、node-broker、attestor、監控"]
+            KATA["工作節點 x3（每 AZ 1 台，可擴到 9）<br/>租戶容器 Kata microVM<br/>Traefik"]
+            RDS["RDS PostgreSQL<br/>Multi-AZ"]
+        end
+        subgraph DEDNET["專屬節點子網路（獨立 NACL）"]
+            DED["租戶專屬節點<br/>x86、GPU、Graviton"]
+            WIN["租戶專屬 Windows 2022<br/>Phase 2"]
+        end
+    end
+
+    subgraph AWSSVC["AWS 託管服務"]
+        ECR["ECR<br/>PTC、mirror、tenants、charts"]
+        S3B["S3<br/>etcd 快照、Flow Logs、OIDC"]
+        SM["Secrets Manager / SSM"]
+        GD["GuardDuty / SNS"]
+        IB["EC2 Image Builder"]
+    end
+
+    PubNLB --> KATA
+    ALB --> KATA
+    TcpNLB -- 實例目標 NodePort --> KATA
+    KATA -. console 與 portal 流量 .-> CP
+    CP -- 管理 --> KATA
+    CP -- 管理 --> DED
+    CP -- 管理 --> WIN
+    CP --> RDS
+    CP --- IntNLB
+    KATA -. 加入叢集 .-> IntNLB
+    DED -. 加入叢集 .-> IntNLB
+    WIN -. 加入叢集 .-> IntNLB
+    KATA -. 以 digest 拉映像 .-> ECR
+    DED -. 以 digest 拉映像 .-> ECR
+    ECR -. pull-through .-> Upstream
+    KATA -. image-importer .-> Upstream
+    CP -. 每小時快照 .-> S3B
+    CP -. IRSA 讀取機密 .-> SM
+    IB -. 提供 AMI .-> KATA
+    GD -. 事件 .-> CP
+    CP -. GitOps 同步 .-> GitHub

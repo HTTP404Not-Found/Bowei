@@ -1,0 +1,45 @@
+# 1.7 DoD：whoami.apps.hwyuan.uk 經公網 NLB → Traefik（租戶 entrypoint websecure）可 HTTPS 存取。
+# 萬用 DNS：terraform/dns 的 *.apps ALIAS → 公網 NLB（1.5）。
+# TLS：NLB 層使用 ACM 萬用憑證（1.5/0.14a），TLS passthrough 或 Traefik 內建凭證依 1.5 定案。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami
+  labels:
+    app: whoami
+spec:
+  entryPoints:
+    - websecure # 租戶 entrypoint 30443（1.5 DoD）
+  routes:
+    - match: Host(`whoami.apps.hwyuan.uk`)
+      kind: Rule
+      services:
+        - name: whoami
+          port: 80
+  tls:
+    # RH1（2026-12-17）：Let's Encrypt *.apps.hwyuan.uk（lego＋Route 53 DNS-01 簽發，
+    # 見 docs/WORKPKG-RH1.md）。secret 建於本 ns（test-app），Traefik 只載入被路由引用的憑證。
+    secretName: apps-hwyuan-uk-tls
+---
+# gRPC 測試服務範例骨架（1.7 DoD：gRPC 經 h2 可呼叫）[待實測]。
+# 替換 image/service 為實際 gRPC server 後，用 grpcurl 驗證：
+#   grpcurl -insecure whoami.apps.hwyuan.uk:443 list
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: grpc-example
+spec:
+  entryPoints:
+    - websecure
+  # BL-017：HostSNI matcher 要求 router 層有 TLS，否則 Traefik 判規則無效
+  # （ERR invalid rule: ... has HostSNI matcher, but no TLS on router）。
+  # tls: {}＝由 Traefik 以預設（自簽）憑證終止 TLS，後端維持明文；真實 gRPC server 上線後
+  # 可改掛 secretName 或改用 IngressRoute（h2 應用層路由）。
+  tls: {}
+  routes:
+    - match: HostSNI(`grpc.apps.hwyuan.uk`)
+      services:
+        - name: whoami
+          port: 80
+          # gRPC 需要 h2：Traefik 對 TCP entrypoint 被動 support h2；
+          # 若走 HTTP/2 應用層路由，改用 IngressRoute＋servicename 即可。

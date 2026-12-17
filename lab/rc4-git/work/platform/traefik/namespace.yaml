@@ -1,0 +1,9 @@
+# traefik Namespace（WORKPKG-DL 2026-12-16）：platform/traefik 的 helm template
+# 渲染不含 kind: Namespace 物件；bootstrap/applicationset-platform.yaml 的 syncPolicy
+# 無 CreateNamespace=true（root-app.yaml 明確 CreateNamespace=false），且集群尚無
+# ns traefik（見 WORKPKG-BT.md），第一次 Argo sync 會因缺 Namespace 失敗。
+# 補此檔使 kustomize build 自我完整（列在 kustomization resources 最前）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik

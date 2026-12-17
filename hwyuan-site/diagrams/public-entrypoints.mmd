@@ -1,0 +1,38 @@
+%% 來源：architecture.md 第 11 張圖，改圖請兩邊一起改
+graph LR
+    Net["網際網路"]
+    You["營運者的電腦"]
+
+    subgraph PUBLIC["公開入口：全部先經 AWS 負載平衡器"]
+        E1["公網 NLB<br/>*.apps.hwyuan.uk 80 / 443"]
+        E2["ALB + WAF 443<br/>console.hwyuan.uk、admin.hwyuan.uk"]
+        E3["TCP/UDP NLB 池<br/>*.tcp.hwyuan.uk 已分配的埠"]
+        E4["CloudFront<br/>cloud.hwyuan.uk 介紹網站"]
+    end
+
+    subgraph WORKER["工作節點（沒有公開 IP）"]
+        T1["Traefik 租戶 entrypoint<br/>反向代理"]
+        T2["Traefik console entrypoint<br/>反向代理"]
+        NP["NodePort<br/>只接受 NLB"]
+        APP["租戶容器"]
+    end
+
+    subgraph CTRL["控制節點（沒有公開 IP）"]
+        CON["console 前端"]
+        API["portal-api<br/>只有 ClusterIP"]
+        TA["Traefik-admin<br/>HTTPS 8443，只接受 ALB"]
+        ADM["營運 API、Argo CD、Grafana"]
+        K8S["Kubernetes API 6443<br/>RKE2 9345、etcd"]
+    end
+
+    Net --> E1 --> T1 --> APP
+    Net --> E2 --> T2
+    T2 --> CON
+    T2 -- "/api/*，拒絕 /api/v1/admin" --> API
+    Net --> E3 --> NP --> APP
+    Net --> E4 -- OAC --> SITE["私有 S3 bucket<br/>只有靜態檔案"]
+    You -- "admin.hwyuan.uk" --> E2
+    E2 -- "先登入 Cognito + MFA，再以 HTTPS 轉送" --> TA
+    TA --> ADM
+    You -- "SSM 通道（kubectl）" --> K8S
+    Net -. 無法直接連線 .-x K8S

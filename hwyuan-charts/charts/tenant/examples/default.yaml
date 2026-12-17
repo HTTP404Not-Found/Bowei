@@ -1,0 +1,14 @@
+# tenant chart 範例（任務 1.19）：租戶 namespace＋PSA privileged＋配額＋基準網路政策
+# 用法：helm template demo charts/tenant -f charts/tenant/examples/default.yaml
+tenant: alice
+
+# 若平台已依 1.19a 部署全域 Calico GNP，可設定：
+# calicoGlobalPolicy:
+#   enabled: false
+calicoGlobalPolicy:
+  # Pod／Service／VPC CIDR 往返阻擋：依叢集填入（production 由 portal-api 注入）
+  deniedNets:
+    - 169.254.0.0/16
+    # - 10.44.0.0/16   # Pod CIDR（範例）
+    # - 10.43.0.0/16   # Service CIDR（範例）
+    # - 10.0.0.0/16    # VPC CIDR（範例）

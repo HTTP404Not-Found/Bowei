@@ -1,0 +1,98 @@
+# WORKPKG-UA5（2026-12-17）— 任務 1.6a DoD：Traefik-admin 以 hostNetwork 於控制節點監聽 8443。
+#
+# 架構：ALB admin.hwyuan.uk（authenticate-cognito）→ hwyuan-admin-traefik-tg（HTTPS:8443）
+#   → control-plane 節點 hostNetwork:8443 → 本 Deployment → hwyuan-portal frontend/backend。
+# - entrypoint 名稱為 websecure（与 hwyuan-portal/IngressRoute admin 的 spec.entryPoints 一致），
+#   位址 :8443；TLS 用 Traefik 預設.self-signed（ALB 對 target 不做憑證驗證，與主 traefik 30091 同模式）。
+# - web／traefik 默认 entrypoint 移到 127.0.0.1 高埠，避免与節點 80／443／8080 冲突
+#   （hostNetwork 共享節點埠空間）；dashboard 與 ping 不对外（DoD 1.6b）。
+# - SG：hwyuan-lab-sg 仅放行 ALB SG（sg-0d7c2b4c59efd967d）存取 8443
+#   （cloud 侧指令見 lab/UA5-EDGE-CHANGES.md）。
+# - 复用 SA traefik（cluster-wide CRD watch 权限，與主 traefik 相同）；讀取同一組
+#   traefik.io IngressRoute／Middleware CR（路由目標為 hwyuan-portal/admin，WORKPKG-TB 已 apply）。
+# - 单 replica＋Recreate 策略：hostNetwork 埠佔用，RollingUpdate 新舊 pod 会抢 8443。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik-admin
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: traefik-admin
+    app.kubernetes.io/instance: platform-traefik-admin
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traefik-admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traefik-admin
+        app.kubernetes.io/instance: platform-traefik-admin
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: traefik
+      # WORKPKG-W1（2026-12-17）：SA `traefik` 的 automountServiceAccountToken=false，
+      # Pod 層需显式启用，否则 kubernetescrd provider 拿不到 token、
+      # 所有 IngressRoute 不会加载（admin.hwyuan.uk 全回 404）。
+      automountServiceAccountToken: true
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: traefik-admin
+          image: docker.io/traefik:v3.8.2
+          imagePullPolicy: IfNotPresent
+          args:
+            # DoD 1.6a：控制節點 hostNetwork 監聽 8443（entrypoint 名 websecure 與 IngressRoute 一致）
+            - --entryPoints.websecure.address=:8443/tcp
+            - --entryPoints.websecure.http.tls=true
+            # DoD 1.6b：來源 IP 信任範圍 — 只信任 VPC 内（ALB/NLB）的 X-Forwarded-For
+            - --entryPoints.websecure.forwardedHeaders.trustedIPs=172.31.0.0/16
+            # 默认 entrypoint 移往 localhost 高埠（避免節點 80/8080 冲突；不对外）
+            - --entryPoints.web.address=127.0.0.1:18080/tcp
+            - --entryPoints.traefik.address=127.0.0.1:18083/tcp
+            # DoD 1.6b：dashboard 與 ping 不对外
+            - --api.dashboard=false
+            - --ping=false
+            # 仅需 CRD provider（admin 路由為 traefik.io IngressRoute）
+            - --providers.kubernetescrd
+            - --log.level=INFO
+          ports:
+            - name: websecure
+              containerPort: 8443
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              # WORKPKG-UA5：控制節點 CPU requests 已 97%（僅剩 ~40m），request 壓到 10m 才排得進；
+              # 流量低（僅 admin 入口），突发由 limits 300m 吸收。
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 10
+            periodSeconds: 15

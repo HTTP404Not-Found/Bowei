@@ -1,0 +1,33 @@
+# Fixture 5/10：gitea（awesome-compose/gitea 風格）
+# 覆蓋：GITEA__database__* 環境變數、絕對宿主路徑 bind mount（converter 應列「已調整」）、
+#       多埠、postgres 後端、depends_on。
+name: fixture-gitea
+services:
+  server:
+    image: gitea/gitea:1.22
+    environment:
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=db:5432
+      - GITEA__database__NAME=gitea
+      - GITEA__database__USER=gitea
+      - GITEA__database__PASSWD=placeholder-not-a-real-secret
+    restart: always
+    volumes:
+      - gitea_data:/data
+      - /etc/timezone:/etc/timezone:ro
+    ports:
+      - "3000:3000"
+      - "222:22"
+    depends_on:
+      - db
+  db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=gitea
+      - POSTGRES_PASSWORD=placeholder-not-a-real-secret
+      - POSTGRES_DB=gitea
+    volumes:
+      - db_data:/var/lib/postgresql/data
+volumes:
+  gitea_data:
+  db_data:

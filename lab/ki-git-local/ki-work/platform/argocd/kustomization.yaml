@@ -1,0 +1,9 @@
+# 任務 1.2：platform/argocd 自動成為一個 Application（bootstrap/applicationset-platform.yaml）。
+# 真 manifests：helm template 上游官方 chart 渲染（chart 版本與 values 骨架見 WORKPKG-E.md）。
+# WORKPKG-DL（2026-12-16）：install.yaml 無 Namespace 物件，補 namespace.yaml
+# 使 kustomize build 自我完整（列在最前，Namespace 先於 workload）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - install.yaml

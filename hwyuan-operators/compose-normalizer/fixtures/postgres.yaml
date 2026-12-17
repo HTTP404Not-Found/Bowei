@@ -1,0 +1,28 @@
+# Fixture 6/10：postgres（單服務資料庫）
+# 覆蓋：deploy.resources（converter 應列「已調整」）、CMD-SHELL healthcheck、具名卷、埠暴露。
+name: fixture-postgres
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: placeholder-not-a-real-secret
+      POSTGRES_DB: appdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d appdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+volumes:
+  pgdata:

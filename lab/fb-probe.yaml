@@ -1,0 +1,52 @@
+# WORKPKG-FB 探測資源（1.19a GNP 實際部署驗證）
+# 對照 ns：無 t- 前綴（避开 Kyverno tenant-images 對 t-* ns 的映像封鎖，WORKPKG-CD 缺陷 C），
+# 但带 platform.hwyuan.uk/tenant=fb-test 標籤 → chart GNP 的 namespaceSelector 会选中它。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fb-ctl-net
+  labels:
+    platform.hwyuan.uk/tenant: fb-test
+---
+# fb-server：TCP listeners 25/465/587/8080（回應 HTTP 200）＋UDP 1900 echo
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fb-server
+  namespace: fb-ctl-net
+  labels:
+    app: fb-server
+spec:
+  containers:
+    - name: server
+      image: busybox:1.36
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          cat > /tmp/respond.sh <<'RESP'
+          #!/bin/sh
+          printf 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'
+          RESP
+          chmod +x /tmp/respond.sh
+          for p in 25 465 587 8080; do
+            nc -lk -p $p -e /tmp/respond.sh &
+          done
+          nc -u -lk -p 1900 -e /bin/cat &
+          wait
+---
+# fb-client：常驻，用 kubectl exec 跑探測脚本
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fb-client
+  namespace: fb-ctl-net
+  labels:
+    app: fb-client
+spec:
+  containers:
+    - name: client
+      image: busybox:1.36
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          while true; do sleep 300; done

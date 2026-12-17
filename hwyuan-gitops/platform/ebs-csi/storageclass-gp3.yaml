@@ -1,0 +1,21 @@
+# 任務 1.3：gp3 StorageClass（DoD：預設＋WaitForFirstConsumer＋測試 PVC 綁定成功）
+# 集群側 gp3 由 WORKPKG-AU／AW 手動建立；WORKPKG-IY 全生命週期實測
+# （PVC Bound／WFC 觸發／寫入讀取／刪除回收）。
+# NE 補（2026-12-16）：repo 原無 SC manifest（kustomization 僅 manifests.yaml，
+# chart 渲染「不自動建 StorageClass」）→ 補本檔使 GitOps 自我完整，並帶
+# is-default-class 註解（DoD「預設」；集群側同步補註解）。
+# 命名偏差：DoD 作 `ebs-gp3`，集群既存名稱為 `gp3`（IY／BL 等既有 PVC 已引用
+# gp3，改名會破壞參照）→ 沿用 gp3、記偏差。
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  fsType: ext4
+  type: gp3
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true

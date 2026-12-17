@@ -1,0 +1,38 @@
+{{- /* expose: http 且設定 hostname → Traefik IngressRoute（apiVersion traefik.io/v1alpha1）；
+       backendProtocol: https 或設定 timeouts 的埠 → 另建 ServersTransport 並引用（1.24） */ -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) .Values.hostname }}
+{{- $httpPort := "" }}
+{{- $httpPortDef := dict }}
+{{- range .Values.ports }}
+{{- if eq .expose "http" }}
+{{- $httpPort = .name }}
+{{- $httpPortDef = . }}
+{{- end }}
+{{- end }}
+{{- if $httpPort }}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    {{- range .Values.ingressRoute.entryPoints }}
+    - {{ . }}
+    {{- end }}
+  routes:
+    - match: Host(`{{ $.Values.hostname }}`)
+      kind: Rule
+      services:
+        - name: {{ $.Release.Name }}
+          port: {{ $httpPort }}
+          {{- if or (eq $httpPortDef.backendProtocol "https") $httpPortDef.timeouts }}
+          serversTransport: {{ printf "%s-%s" $.Release.Name $httpPort }}
+          {{- end }}
+  {{- if .Values.ingressRoute.tls.secretName }}
+  tls:
+    secretName: {{ .Values.ingressRoute.tls.secretName }}
+  {{- end }}
+{{- end }}
+{{- end }}

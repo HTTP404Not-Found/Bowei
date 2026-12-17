@@ -1,0 +1,79 @@
+# 任務 1.17（遷移／WORKPKG-HE）：共享池 validate——Kyverno v1.20 CEL ValidatingPolicy。
+# 自 legacy shared-pool-validate.yaml（kyverno.io/v1 ClusterPolicy，Enforce→Deny）遷移。
+# 根因（WORKPKG-GF BL-062）：Kyverno v1.20 不再執行 legacy kyverno.io 政策，
+#   READY=False（reason=Unsupported）；本檔為 CEL 替代（新檔，舊檔保留）。
+# 遷移修正（GF §3.5）：legacy deny-hostport 讀 containers[].securityContext.hostPorts，
+#   Pod v1 API 無此欄位（正確位置為 containers[].ports[].hostPort），即使執行也永不觸發；
+#   本檔改採 VAP tenant-host-isolation 已修正的寫法（has() 守衛＋hostPort > 0）。
+# 語意基準：VAP tenant-host-isolation／tenant-runtimeclass-and-nodes 的既有 CEL 寫法。
+#   - runtimeClassName：可 absence（由 mutate 注入 kata）；若出現必須為 kata（同 VAP）。
+#   - nodeSelector：若存在必須含 pool=shared（legacy pattern 子集語意；多餘鍵如 arch 放行，
+#     與 mutate 期望檔 expected-shared-with-nodeselector.yaml 的 arch＋pool 共存一致）。
+# 【註】tcp-gateway SA 例外：legacy 即未實現（檔內註記「另行處理」），本檔維持相同行為。
+# 【註】與 VAP tenant-host-isolation／tenant-runtimeclass-and-nodes 重疊（雙軌並存）；
+#   最終取舍見 WORKPKG-HE.md §4。
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: shared-pool-validate-cel
+  annotations:
+    hwyuan.uk/task: "1.17"
+    hwyuan.uk/workpkg: HE
+    hwyuan.uk/migrated-from: shared-pool-validate
+    policies.kyverno.io/title: 共享池租戶 validate（CEL）
+    policies.kyverno.io/subject: Pod,Service
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.hwyuan.uk/tier: shared
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  validations:
+    # runtimeClassName 必須=kata（legacy runtime-class-must-be-kata；由 mutate 注入，租戶不得指定其他值）
+    - expression: >-
+        !has(request.object.spec.runtimeClassName) ||
+        request.object.spec.runtimeClassName == 'kata'
+      message: "共享池 Pod 的 runtimeClassName 必須為 kata（不得自行指定）"
+    # 節點選擇受控：nodeSelector 若存在必須指向共享池（legacy node-selector-controlled）
+    - expression: >-
+        !has(request.object.spec.nodeSelector) ||
+        ('node-restriction.kubernetes.io/pool' in request.object.spec.nodeSelector &&
+         request.object.spec.nodeSelector['node-restriction.kubernetes.io/pool'] == 'shared')
+      message: "共享池 Pod 的 nodeSelector 只允許 node-restriction.kubernetes.io/pool=shared"
+    # 不得設定 nodeName（legacy deny-nodename）
+    - expression: "!has(request.object.spec.nodeName)"
+      message: "租戶 Pod 不得設定 nodeName"
+    # 拒絕 hostNetwork、hostPID、hostIPC（legacy deny-host-namespaces；全部 has() 守衛，Service 安全）
+    - expression: >-
+        (!has(request.object.spec.hostNetwork) || !request.object.spec.hostNetwork) &&
+        (!has(request.object.spec.hostPID) || !request.object.spec.hostPID) &&
+        (!has(request.object.spec.hostIPC) || !request.object.spec.hostIPC)
+      message: "共享池 Pod 不得使用 hostNetwork／hostPID／hostIPC"
+    # 拒絕 hostPath 卷（legacy deny-hostpath）
+    - expression: >-
+        !has(request.object.spec.volumes) ||
+        !request.object.spec.volumes.exists(v, has(v.hostPath))
+      message: "共享池 Pod 不得掛載 hostPath 卷"
+    # 拒絕 hostPort（legacy deny-hostport 的修正版：containers[].ports[].hostPort，GF §3.5）
+    - expression: >-
+        !has(request.object.spec.containers) ||
+        !request.object.spec.containers.exists(c,
+          has(c.ports) && c.ports.exists(p, has(p.hostPort) && p.hostPort > 0))
+      message: "共享池 Pod 不得使用 hostPort"
+    # 拒絕 NodePort／LoadBalancer Service（legacy deny-nodeport-loadbalancer；tcp-gateway 例外另行處理）
+    - expression: >-
+        !has(request.object.spec.type) ||
+        (request.object.spec.type != 'NodePort' && request.object.spec.type != 'LoadBalancer')
+      message: "租戶不得建立 NodePort 或 LoadBalancer Service（tcp-gateway 例外另行處理）"
+# 【註】Pod 與 Service 共用本政策：所有表達式均有 has() 守衛，對另一種 kind 安全通過
+#   （如 Service 無 spec.runtimeClassName → !has → true）。

@@ -1,0 +1,44 @@
+[project]
+name = "hwyuan-portal-backend"
+version = "0.1.0"
+description = "hwyuan-portal FastAPI backend skeleton (tasks 1.31, 1.32, 1.33, 1.38, 1.39)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pyjwt[crypto]>=2.8",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Task 1.39（工作包 JL）：真 Route 53 client 需要 boto3；離線測試／骨架
+# 不需要（route53_boto.py 延遲 import）。
+aws = [
+    "boto3>=1.35",
+]
+# 工作包 MK（task 1.40／IL-2）：真實 k8s exec client 需要 kubernetes
+# （>=37 含 kubernetes.aio）；離線測試／骨架不需要（k8s_exec_real.py
+# 延遲 import，測試用注入 seam）。
+k8s = [
+    "kubernetes>=37.0.0",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+hwyuan = "app.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

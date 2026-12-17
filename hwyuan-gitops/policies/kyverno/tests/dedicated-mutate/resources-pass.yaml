@@ -1,0 +1,10 @@
+# 專屬池租戶的最簡 Pod，經 mutate 後應注入 tenant nodeAffinity 與 toleration。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dedicated-minimal
+  namespace: t-dedicated1
+spec:
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/tenants/t-dedicated1/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

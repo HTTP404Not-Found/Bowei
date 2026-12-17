@@ -1,0 +1,64 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——runtimeClassName 與節點選擇。
+# DoD：〈介面定義 10〉標示 VAP 的規則：
+#   - runtimeClassName 必須等於依 tier 計算出的值；租戶不得自行指定
+#   - 專屬 Pod 的節點選擇只能指向自己租戶；不得設定 nodeName
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-runtimeclass-and-nodes
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "介面定義 10：runtimeClassName 依 tier；節點選擇限自己租戶；禁 nodeName"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - { key: platform.hwyuan.uk/tenant, operator: Exists }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        # X4（2026-12-17）：UPDATE 移除。根因：scheduler 在 CREATE 之後以 UPDATE
+        # 寫入 spec.nodeName，本政策的「不得設定 nodeName」等 validation 對已排程
+        # pod 必然失敗 → 任何對已排程 pod 的 UPDATE（含 kube-controller-manager /
+        # GC 移除 metadata.finalizers 的 patch）都被 Deny，pod 卡 Terminating
+        # （實例：t-ua9--argowave 的 seeder-cx4lq / seeder-d29cg / seeder-jj4gb）。
+        # 本政策檢查的欄位（runtimeClassName、nodeSelector、nodeName）在 pod 上皆為
+        # 不可變欄位，CREATE 時檢查即可完整涵蓋，UPDATE 無額外防護意義。
+        operations: ["CREATE"]
+        resources: ["pods"]
+  variables:
+    - name: tier
+      expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tier']"
+    - name: tenant
+      expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tenant']"
+  validations:
+    # 共享池：runtimeClassName 必須為 kata（或不得指定，由 Kyverno mutate 注入）
+    - expression: >-
+        !(variables.tier == 'shared' &&
+          has(object.spec.runtimeClassName) &&
+          object.spec.runtimeClassName != 'kata')
+      message: "共享池 Pod 的 runtimeClassName 必須為 kata，不得自行指定"
+    # 專屬池：不得自行指定 runtimeClassName（tier 計算值由平台決定）[推定：專屬池預設 runc]
+    - expression: >-
+        !(variables.tier == 'dedicated' && has(object.spec.runtimeClassName))
+      message: "專屬池 Pod 不得自行指定 runtimeClassName"
+    # 專屬池：nodeSelector 若含 tenant 標籤，必須等於自己租戶
+    - expression: >-
+        !has(object.spec.nodeSelector) ||
+        !('node-restriction.kubernetes.io/tenant' in object.spec.nodeSelector) ||
+        object.spec.nodeSelector['node-restriction.kubernetes.io/tenant'] == variables.tenant
+      message: "專屬 Pod 的節點選擇只能指向自己租戶"
+    # 不得設定 nodeName
+    - expression: "!has(object.spec.nodeName)"
+      message: "租戶 Pod 不得設定 nodeName"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-runtimeclass-and-nodes
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: tenant-runtimeclass-and-nodes
+  validationActions: [Deny]

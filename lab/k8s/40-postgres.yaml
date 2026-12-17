@@ -1,0 +1,55 @@
+# postgres（持久化卷）— 任務 1.55 DoD（demo ns）
+# 來源：WORKPKG-MX 實測部署（lab/MX-LAB-VERIFY.md §3.1/§5）：
+#   - PVC postgres-pvc：gp3、1Gi、ReadWriteOnce → Bound
+#   - 初版 Error：EBS 挂载点含 lost+found → initdb 拒啟動；
+#     修正＝PGDATA 子目錄（/var/lib/postgresql/data/pgdata），MX「建議保留」
+#   - 持久性實測：寫入 42 → 刪 Pod → 新 Pod 讀回 42 ✅
+# 密碼為 lab 測試假值（MX-LAB-VERIFY §6 明載非真實憑證）；正式環境必须改用 Secret。
+# Lab 已於 19:26 中斷，未再復驗；集群恢復後重新套用。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+  namespace: demo
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: demo
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_PASSWORD
+              value: "lab-only-not-a-secret"  # lab 假值（MX-LAB-VERIFY §6）；正式環境改用 Secret
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata  # lost+found 修正（MX §3.1）
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-pvc

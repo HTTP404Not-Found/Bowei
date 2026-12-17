@@ -1,0 +1,32 @@
+# WORKPKG-RX（2026-12-17）：RC1 副作用修補 — ESO 主控制器遷到控制節點。
+# 背景：RC1 將 4 台 worker 的 EC2 IMDS hop limit 降為 1（安全底線），pod-network
+#   的元件从此无法经 169.254.169.254 取節點憑證（集群無 IRSA）。控制節點
+#   ip-172-31-8-178 维持 hop=2，故把依賴 IMDS 的 external-secrets 主控制器
+#   （Deployment external-secrets）改调度到控制節點。
+# 手法（WORKPKG-RC1「遷移方案」方案 A）：
+#   - tolerations 容忍 node-role.kubernetes.io/control-plane:NoSchedule；
+#   - nodeAffinity required 指定控制節點（label Exists）；
+#   - 保留 pod-network（hostNetwork: false）→ 不占用節點埠，避开 ESO webhook／
+#     cert-controller 與主控制器的 :8080 衝突（三者各用自有 pod IP）。
+# 以 kustomize patch 叠加在 chart 渲染的 manifests.yaml 上，不改渲染档本体。
+# velero-cred-refresh／ecr-secret-refresh 為纯 YAML（非 chart 渲染），直接改档加
+#   同样的 tolerations＋affinity（见各自 cronjob 档）。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: external-secrets
+  namespace: external-secrets
+spec:
+  template:
+    spec:
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists

@@ -1,0 +1,5 @@
+# 任務 1.2＋1.17／1.18：平台共享池與專屬池 Kyverno ClusterPolicy（源檔在 ../../policies/kyverno）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../policies/kyverno

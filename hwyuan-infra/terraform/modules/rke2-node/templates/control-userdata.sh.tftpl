@@ -1,0 +1,162 @@
+#!/bin/bash
+# RKE2 server userdata（module rke2-node role=control；0.20/0.22 正式化，WORKPKG-HJ）
+# 語法註（WORKPKG-HJ 以 terraform plan 實測驗證；註解內示例已跳脫，避免被 templatefile 解析）：
+#   單錢號大括號 var   → Terraform 插值（templatefile 阶段注入实际值）
+#   雙錢號大括號 var   → 輸出字面單錢號大括號，由 shell 執行期展開（AWS_REGION 等）
+#   $VAR     → shell 變數
+# 0.26 資源硬化 kubelet-arg 對齊 WORKPKG-CF.md SSM 實套驗證值。
+set -euxo pipefail
+
+export PATH=/usr/local/bin:$PATH
+RKE2_VERSION="${rke2_version}"
+%{ if rke2_token_source == "ssm" }
+# --- WORKPKG-LJ：token 來源 = SSM Parameter Store（user_data 不含 token）---
+# 註：bootstrap control 若為集群首節點，token 應由既有來源（既有 control 或
+# rke2 token create）發布到 SSM 後再啟動本節點（lab/rke2-token-publish.sh）。
+# set +x：避免 xtrace 把 token 印進開機日誌（lab 慣例，同 WORKPKG-FP）
+set +x
+export RKE2_TOKEN_SSM_PARAM="${rke2_token_ssm_param}"
+export RKE2_TOKEN_FILE=/etc/hwyuan/rke2-token
+if ! python3 - <<'PY_SSM'
+import os
+import subprocess
+import sys
+import urllib.request
+
+
+def imds_region(fallback="us-west-2"):
+    try:
+        req = urllib.request.Request(
+            "http://169.254.169.254/latest/api/token",
+            method="PUT",
+            headers={"X-aws-ec2-metadata-token-ttl-seconds": "300"},
+        )
+        tok = urllib.request.urlopen(req, timeout=5).read().decode()
+        req2 = urllib.request.Request(
+            "http://169.254.169.254/latest/meta-data/placement/region",
+            headers={"X-aws-ec2-metadata-token": tok},
+        )
+        return urllib.request.urlopen(req2, timeout=5).read().decode().strip()
+    except Exception:
+        return fallback
+
+
+region = imds_region()
+param = os.environ["RKE2_TOKEN_SSM_PARAM"]
+path = os.environ["RKE2_TOKEN_FILE"]
+try:
+    try:
+        import boto3
+    except ImportError:
+        subprocess.run(["apt-get", "update", "-y"], capture_output=True, timeout=300)
+        r = subprocess.run(["apt-get", "install", "-y", "python3-boto3"],
+                           capture_output=True, timeout=600)
+        if r.returncode != 0:
+            subprocess.run([sys.executable, "-m", "pip", "install",
+                            "--break-system-packages", "-q", "boto3"],
+                           capture_output=True, timeout=600)
+        import boto3
+    value = boto3.client("ssm", region_name=region).get_parameter(
+        Name=param, WithDecryption=True
+    )["Parameter"]["Value"].strip()
+except Exception as exc:
+    print(f"SSM_FETCH_FAIL param={param} region={region}: "
+          f"{type(exc).__name__} {str(exc)[:160]}", file=sys.stderr)
+    sys.exit(1)
+if not value:
+    print(f"SSM_FETCH_FAIL param={param}: empty value", file=sys.stderr)
+    sys.exit(1)
+parent = os.path.dirname(path)
+if parent:
+    os.makedirs(parent, exist_ok=True)
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as fh:
+    fh.write(value)
+os.chmod(path, 0o600)
+print(f"SSM_FETCH_OK param={param} len={len(value)}")
+PY_SSM
+then
+  echo "ERROR: SSM token 拉取失敗（param=$RKE2_TOKEN_SSM_PARAM）；請確認參數已發布（lab/rke2-token-publish.sh）且 instance profile 具 ssm:GetParameter。" >&2
+  exit 1
+fi
+RKE2_TOKEN="$(tr -d '\r\n' < /etc/hwyuan/rke2-token)"
+set -x
+%{ else }
+RKE2_TOKEN="${rke2_token}"
+%{ endif }
+TLS_SAN="${tls_san}"
+NLB_DNS="${nlb_dns}"
+ETCD_VOL_TAG="${etcd_vol_tag}"
+SSM_INIT_FLAG="${ssm_init_flag}"
+REGION="$${AWS_REGION:-us-west-2}"
+
+# --- 1. etcd 資料卷：依 tag+AZ 尋找、掛載、掛fstab（冪等） -------------------
+if [ -n "$ETCD_VOL_TAG" ]; then
+  TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+  INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+  AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+  VOL_ID=$(aws ec2 describe-volumes --region "$REGION" \
+    --filters "Name=tag:Name,Values=$ETCD_VOL_TAG" "Name=availability-zone,Values=$AZ" \
+    --query 'Volumes[0].VolumeId' --output text 2>/dev/null || echo "")
+  if [ "$VOL_ID" != "None" ] && [ -n "$VOL_ID" ]; then
+    ATTACHED_TO=$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$VOL_ID" \
+      --query 'Volumes[0].Attachments[0].InstanceId' --output text 2>/dev/null || echo "")
+    if [ "$ATTACHED_TO" != "None" ] && [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+      aws ec2 detach-volume --region "$REGION" --volume-id "$VOL_ID" || true
+      sleep 20
+    fi
+    if [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+      aws ec2 attach-volume --region "$REGION" --volume-id "$VOL_ID" --instance-id "$INSTANCE_ID" --device /dev/sdf || true
+      for i in $(seq 1 30); do [ -e /dev/sdf ] && break; sleep 2; done
+    fi
+    mkdir -p /var/lib/rancher/rke2
+    if ! blkid /dev/sdf >/dev/null 2>&1; then
+      mkfs.ext4 -L etcd-data /dev/sdf
+    fi
+    if ! mountpoint -q /var/lib/rancher/rke2; then
+      echo "/dev/sdf /var/lib/rancher/rke2 ext4 defaults,nofail 0 2" >> /etc/fstab
+      mount /var/lib/rancher/rke2 || true
+    fi
+  fi
+fi
+
+# --- 2. RKE2 安裝 -------------------------------------------------------------
+curl -sfL https://get.rke2.io | sh -s - server --version "$RKE2_VERSION"
+systemctl enable rke2-server.service
+
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+tls-san:
+  - $TLS_SAN
+# 註（Lab 實測教訓，見 lab/DEPLOY_STATE.md）：
+# 不设 node-external-ip —— 會導致 kube-proxy 把 ClusterIP 指向公網 IP，
+# hairpin 不通使 CNI 安裝失敗。外部存取靠 NLB/NodePort。
+write-kubeconfig-mode: "0644"
+node-label:
+  - "node-role.hwyuan.uk/control-plane=true"
+%{if enable_kubelet_hardening}
+# 0.26 資源硬化（參數名依 WORKPKG-CF.md 修正版，SSM 實套驗證）：
+kubelet-arg:
+  - "system-reserved=${kubelet_system_reserved}"
+  - "kube-reserved=${kubelet_kube_reserved}"
+  - "eviction-hard=${kubelet_eviction_hard}"
+  - "pod-max-pids=${kubelet_pod_max_pids}"
+%{endif}
+EOF
+
+systemctl start rke2-server.service
+
+# --- 3. 等待本地 API 就緒 -----------------------------------------------------
+for i in $(seq 1 60); do
+  if curl -sk https://127.0.0.1:6443/readyz | grep -q ok; then break; fi
+  sleep 10
+done
+
+%{if ssm_init_flag != ""}
+# --- 4. 0.22 DoD：SSM 初始化旗標 ---------------------------------------------
+# 註：instance profile 需 ssm:PutParameter 權限；失敗不阻擋開機。
+aws ssm put-parameter --region "$REGION" --name "$SSM_INIT_FLAG" --type String \
+  --value "initialized-$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite \
+  || echo "WARN: ssm put-parameter $SSM_INIT_FLAG failed"
+%{endif}

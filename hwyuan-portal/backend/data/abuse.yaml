@@ -1,0 +1,52 @@
+# abuse.yaml — 濫用防護進階設定（工作包 Z，任務 2.3）
+# 依據：docs/evaluations/phase2-remaining.md 第一節設計草案。
+# 注意：阈值為【推定】值，上線前需與營運／法遵共同定案（見 WORKPKG-Z.md）。
+#
+# high_risk_images: 高風險映像清單（deny list）。
+#   pattern 為「不區分大小寫的子字串比對」整個映像引用（含 registry 前綴與 tag）。
+#   正式上線應改由准入層（Kyverno／image-inspector）以 digest 比對，
+#   名稱比對可繞（phase2-remaining.md §1.5 已列為未解決）。
+# severity: deny（拒絕部署）｜review（人工審閱）—— skeleton 阶段只用 deny。
+high_risk_images:
+  - pattern: "ecside/"
+    reason: "已知挖礦映像（xmrig 系）"
+    severity: deny
+  - pattern: "xmrig"
+    reason: "挖礦程式 xmrig"
+    severity: deny
+  - pattern: "cpuminer"
+    reason: "CPU 挖礦工具"
+    severity: deny
+  - pattern: "ethminer"
+    reason: "GPU 挖礦工具"
+    severity: deny
+  - pattern: "minerd"
+    reason: "挖礦工具 minerd"
+    severity: deny
+  - pattern: "cgminer"
+    reason: "挖礦工具 cgminer"
+    severity: deny
+  - pattern: "bfgminer"
+    reason: "挖礦工具 bfgminer"
+    severity: deny
+  - pattern: "nicehash"
+    reason: "挖礦池 nicehash 相關映像"
+    severity: deny
+  - pattern: "phoenixminer"
+    reason: "挖礦工具 phoenixminer"
+    severity: deny
+
+# 告警门槛（出网流量异常／CPU 长時间满载）。
+# 单位与语义见 app/services/abuse.py 的 evaluate_* 函數 docstring。
+alerts:
+  # 单一租户每小時的出网流量（GiB）超過此值触发告警【推定】
+  egress_gib_per_hour: 100
+  # CPU 使用率（%）达到此值且持续以下分钟數触发告警【推定】
+  cpu_sustained_percent: 90
+  cpu_sustained_minutes: 30
+
+# 手机驗證（OTP skeleton；不真送 SMS）
+otp:
+  code_length: 6          # 驗證码位數
+  ttl_seconds: 300        # 有效期（秒）
+  max_attempts: 5         # 最大尝试次數，超過即鎖定該次驗證

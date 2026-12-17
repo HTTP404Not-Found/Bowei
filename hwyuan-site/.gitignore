@@ -1,0 +1,29 @@
+tools/node_modules/
+__pycache__/
+.terraform/
+
+# --- appended 2026-12-16: standardize ignores ---
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.venv/
+*.pyc
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+kubeconfig*
+*.pem
+*.key
+dist/
+build/
+.vscode/
+.idea/
+.DS_Store
+
+# --- WORKPKG-DX（2026-12-16）：一致性補強 ---
+# 測試產物（WORKPKG-BR 建議：避免測試 log 入庫）
+tests/logs/
+.pytest_cache/

@@ -1,0 +1,34 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Secrets / credentials
+.env
+.env.*
+!.env.example
+kubeconfig*
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+.next/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# --- WORKPKG-DX（2026-12-16）：一致性補強 ---
+# 測試產物（WORKPKG-BR 建議：避免測試 log 入庫）
+tests/logs/
+.pytest_cache/

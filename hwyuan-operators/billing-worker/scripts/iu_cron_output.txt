@@ -1,0 +1,27 @@
+== sanity: OpenCost /allocation (window=1h) HTTP status ==
+200
+
+== pass 1: modes=both（estimate＋reconcile，真实 OpenCost）==
+[demo-lab] ns=demo balance=10.1889 state=active
+  ledger 2026-12-16T09:27:21.453565+00:00 estimate amount=-0.0175 -> 9.9825  demo-lab 5min estimate
+  ledger 2026-12-16T09:27:21.453565+00:00 reconcile amount=-0.2064 -> 10.1889  demo-lab reconcile 1h: est=0.21 actual=0.0036
+{"now": "2026-12-16T09:27:21.453565+00:00", "modes": ["estimate", "reconcile"], "hour_window": "1h", "estimate_entries": 1, "reconcile_entries": 1, "balances": {"demo-lab": "10.1889"}, "states": {"demo-lab": "active"}, "ledger_size": 2}
+rc=0
+
+== pass 2: modes=estimate（无 --tenants-file；从 SQLite 重建，验证持久化延续）==
+[demo-lab] ns=demo balance=10.1714 state=active
+  ledger 2026-12-16T09:27:21.453565+00:00 estimate amount=-0.0175 -> 9.9825  demo-lab 5min estimate
+  ledger 2026-12-16T09:27:21.453565+00:00 reconcile amount=-0.2064 -> 10.1889  demo-lab reconcile 1h: est=0.21 actual=0.0036
+  ledger 2026-12-16T09:27:22.214999+00:00 estimate amount=-0.0175 -> 10.1714  demo-lab 5min estimate
+{"now": "2026-12-16T09:27:22.214999+00:00", "modes": ["estimate"], "hour_window": "1h", "estimate_entries": 1, "reconcile_entries": 0, "balances": {"demo-lab": "10.1714"}, "states": {"demo-lab": "active"}, "ledger_size": 3}
+rc=0
+
+== SQLite 持久化内容（tenants／machine_state／ledger）==
+-- tenants --
+('demo-lab', 'demo', '10.1714')
+-- machine_state --
+('demo-lab', 'active', None, None)
+-- ledger --
+('demo-lab', '2026-12-16T09:27:21.453565+00:00', 'estimate', '-0.0175', '9.9825', 'demo-lab 5min estimate')
+('demo-lab', '2026-12-16T09:27:21.453565+00:00', 'reconcile', '-0.2064', '10.1889', 'demo-lab reconcile 1h: est=0.21 actual=0.0036')
+('demo-lab', '2026-12-16T09:27:22.214999+00:00', 'estimate', '-0.0175', '10.1714', 'demo-lab 5min estimate')

@@ -1,0 +1,786 @@
+"""Pydantic schemas for request/response bodies."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.models import AppMode, AppOS, AppStatus, JobRunStatus, TrustLevel
+
+
+# ---------- auth ----------
+class Principal(BaseModel):
+    """Authenticated caller extracted from a Cognito JWT."""
+
+    sub: str
+    username: str | None = None
+    email: str | None = None
+    groups: list[str] = Field(default_factory=list)
+
+
+# ---------- tenants ----------
+class TenantCreate(BaseModel):
+    username: str
+    cognito_sub: str | None = None
+
+
+class TenantOut(BaseModel):
+    id: str
+    username: str
+    namespace: str
+    trust_level: TrustLevel
+    quota_apps: int
+    quota_cpu: int
+    quota_memory_mb: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- apps ----------
+class RunOptions(BaseModel):
+    ports: list[int] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    volumes: list[str] = Field(default_factory=list)
+    command: list[str] | None = None
+    # WORKPKG-BQ1: 部署精靈所選主 port（權威來源為 image config ExposedPorts；
+    # 通用規則預選，使用者可改）。None＝由後端以通用規則計算（HTTP 候選優先、
+    # 不取 SSH）；deploy 端只接受「在 ports 內且非 SSH」的值，否則忽略改走通用規則。
+    primary_port: int | None = None
+
+
+class AppCreate(BaseModel):
+    name: str
+    image: str
+    os: AppOS = AppOS.LINUX
+    mode: AppMode = AppMode.SERVICE
+    run_options: RunOptions = Field(default_factory=RunOptions)
+    replicas: int = Field(default=1, ge=1, le=20)
+    cpu_millicores: int = Field(default=250, ge=50, le=32000)
+    memory_mb: int = Field(default=256, ge=64, le=131072)
+    persistent: bool = False
+    # 工作包 Z／1.11a：部署精靈可帶映像壓缩后大小（MB）；超過方案上限回 422
+    image_size_mb: int | None = Field(default=None, ge=1)
+    # 工作包 JE／1.37a：docker run 一行指令；後端權威解析＋派送決策
+    # （host 層級參數自動改派專屬節點，決策寫入 run_options["dispatch"]）
+    docker_run_command: str | None = None
+    # 工作包 UC：部署精靈所選方案（plans.yaml id）。提供時後端驗証：
+    # 方案存在、租戶資格（requires_verification × trust_level）、每副本資源
+    # 上限（limits.container.max）；並存入 run_options["plan"]。
+    plan: str | None = None
+
+
+# ---------- 工作包 JE／1.37a：docker run 解析端點 ----------
+class DockerRunParseRequest(BaseModel):
+    """部署精靈步驟 4 的解析請求。image_info 省略時以 linux/amd64 假設。"""
+
+    command: str
+    image_info: dict | None = None
+
+
+class DockerRunParseOut(BaseModel):
+    run_options: dict
+    dispatch: dict
+    assumed_image: bool = False  # True＝未提供 image_info，以 linux/amd64 預設
+
+
+class AppAutoscaling(BaseModel):
+    """1.53：PATCH /v1/apps/{id} 接受的 HPA 設定（存入 run_options）.
+
+    工作包 ML：新增 target_utilization（HPA CPU 目標利用率百分比，1–100）。
+    未提供時由 router 以預設值 70 補齊（僅當 enabled=True）。
+    """
+
+    enabled: bool = False
+    min_replicas: int | None = Field(default=None, ge=1, le=20)
+    max_replicas: int | None = Field(default=None, ge=1, le=20)
+    # 工作包 ML：CPU 目標利用率（%）。前端 AutoScalingPanel 原為唯讀顯示，
+    # 後端補欄位後可隨 PATCH 一起送出／編輯。
+    target_utilization: int | None = Field(default=None, ge=1, le=100)
+
+
+# 工作包 ML：HPA 未指定 target_utilization 時的預設目標利用率（%）。
+DEFAULT_TARGET_UTILIZATION = 70
+
+
+class AppUpdate(BaseModel):
+    run_options: RunOptions | None = None
+    replicas: int | None = Field(default=None, ge=1, le=20)
+    cpu_millicores: int | None = Field(default=None, ge=50, le=32000)
+    memory_mb: int | None = Field(default=None, ge=64, le=131072)
+    # 1.53 DoD：PATCH 亦支援 autoscaling 與 rebalance
+    autoscaling: AppAutoscaling | None = None
+    rebalance: bool | None = None
+
+
+class AppOut(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    image: str
+    os: AppOS
+    mode: AppMode
+    status: AppStatus
+    run_options: dict
+    replicas: int
+    cpu_millicores: int
+    memory_mb: int
+    persistent: bool
+    subdomain: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- subdomains ----------
+class SubdomainCheckOut(BaseModel):
+    label: str
+    available: bool
+    reason: str | None = None
+
+
+# ---------- registries ----------
+class RegistryCreate(BaseModel):
+    name: str
+    registry_host: str
+    # Plaintext credential is forwarded to Secrets Manager by the caller
+    # service; this API never stores or returns it.
+    secret_ref: str
+
+
+class RegistryOut(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    registry_host: str
+    secret_ref: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- billing ----------
+class BalanceOut(BaseModel):
+    tenant_id: str
+    balance_cents: int
+    low_balance_alert_cents: int
+
+
+class TopupRequest(BaseModel):
+    amount_cents: int = Field(ge=1)
+
+
+# ---------- abuse ----------
+class AbuseReportCreate(BaseModel):
+    target_app_id: str | None = None
+    reason: str = Field(min_length=1, max_length=4000)
+    # 工作包 IM（1.49 檢舉收尾）：可選聯絡方式（email），僅供營運回覆；
+    # 不驗證格式、不落 AuditLog 以外欄位。
+    reporter_contact: str | None = Field(default=None, max_length=253)
+
+
+class AbuseReportOut(BaseModel):
+    id: str
+    reason: str
+    status: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AbuseReportResolve(BaseModel):
+    """工作包 NZ（1.49 處理紀錄）：營運結案檢舉。status 只接受 resolved／dismissed。"""
+
+    status: str = Field(pattern="^(resolved|dismissed)$")
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class AdminAbuseReportOut(BaseModel):
+    """檢舉的營運視圖（含處理紀錄欄位，1.49 DoD「處理紀錄」）。"""
+
+    id: str
+    reporter: str | None = None
+    target_tenant_id: str | None = None
+    target_app_id: str | None = None
+    reason: str
+    status: str
+    created_at: datetime
+    handled_by: str | None = None
+    resolved_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- misc ----------
+class HealthOut(BaseModel):
+    # JG-08（WORKPKG-MD）：/health 不再回版本號（減少堆疊版本暴露面）；
+    # k8s readiness／liveness probe 只依赖状态码，不受影响。
+    status: str = "ok"
+
+
+# ---------- 1.53 preview ----------
+class PreviewRequest(BaseModel):
+    """Candidate change for PATCH /v1/apps/{id}:preview. Mirrors AppUpdate."""
+
+    replicas: int | None = Field(default=None, ge=1, le=20)
+    cpu_millicores: int | None = Field(default=None, ge=50, le=32000)
+    memory_mb: int | None = Field(default=None, ge=64, le=131072)
+
+
+class QuotaCheck(BaseModel):
+    """Per-resource quota check result for a preview."""
+
+    resource: str  # apps | cpu | memory
+    current_total: int
+    proposed_total: int
+    quota: int
+    ok: bool
+    over_by: int = 0
+
+
+class CostDelta(BaseModel):
+    """Monthly cost change in cents for a preview."""
+
+    current_cents: int
+    proposed_cents: int
+    delta_cents: int
+
+
+class PreviewOut(BaseModel):
+    app_id: str
+    quota_checks: list[QuotaCheck]
+    cost: CostDelta
+    quota_ok: bool
+    hpa_enabled: bool = False
+    rejected_reason: str | None = None
+
+
+# ---------- 1.54 admin ----------
+class NodeOut(BaseModel):
+    id: str
+    name: str
+    instance_type: str
+    status: str
+    cpu_capacity_millicores: int
+    memory_capacity_mb: int
+    # 1.54 DoD：要求與實際用量、Pod 分佈
+    cpu_used_millicores: int = 0
+    memory_used_mb: int = 0
+    pod_count: int = 0
+    # WORKPKG-W3（UA10-B1）：pod requests 加總（cluster 同步聚合；
+    # optional、預設 0＝無資料，向後相容舊 client）
+    cpu_requested_millicores: int = 0
+    memory_requested_mb: int = 0
+    zone: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class NodePodOut(BaseModel):
+    """WORKPKG-W3（UA10-B2）：GET /v1/admin/nodes/{node_id}/pods 的單筆 pod。
+
+    ``cpu_millicores``／``memory_mb``＝該 pod 所有容器 ``resources.requests``
+    加總（0＝未声明）。``app_id`` 取 pod label ``hwyuan.uk/app-id``；
+    ``tenant_id`` 先以 app_id join apps 表、再以 namespace join tenants 表
+    解析，無租戶屬性時為 None（平台／系統 pod 如實為 null，不猜測）。
+    含 Succeeded／Failed pod（``phase`` 如實回報，前端自決顯示與否）。
+    """
+
+    name: str
+    namespace: str
+    phase: str
+    cpu_millicores: int = 0
+    memory_mb: int = 0
+    app_id: str | None = None
+    tenant_id: str | None = None
+
+
+class ControlPlaneNodeOut(BaseModel):
+    """WORKPKG-W3（UA10-B5）：控制節點（control-plane 角色）即時狀態。
+
+    欄位語意見 ``app/services/control_plane.py`` 模組說明；``None``＝
+    無法判定（如實回報，不以示意值冒充）。``last_s3_snapshot``：K8s API
+    無此資訊（AWS 侧），一律 None。
+    """
+
+    name: str
+    zone: str | None = None
+    ready: bool = False
+    api_ok: bool | None = None
+    etcd_ok: bool | None = None
+    volume_gb: float | None = None
+    last_s3_snapshot: str | None = None
+
+
+class PlatformPodOut(BaseModel):
+    """WORKPKG-W3（UA10-B5）：kube-system 平台 pod（控制面元件健康代理）。"""
+
+    name: str
+    namespace: str = "kube-system"
+    phase: str = ""
+    ready: bool = False
+    restarts: int = 0
+
+
+class ControlPlaneOut(BaseModel):
+    """GET /v1/admin/control-plane 回應（即時查集群、不落 DB）。
+
+    ``errors``＝各步失敗原因（graceful degradation：單步失敗不影響其他
+    欄位，如實回報）。
+    """
+
+    nodes: list[ControlPlaneNodeOut] = []
+    platform_pods: list[PlatformPodOut] = []
+    errors: list[str] = []
+
+
+class AsgOut(BaseModel):
+    id: str
+    asg_name: str
+    min_size: int
+    max_size: int
+    desired_size: int
+    instance_type: str
+    node_ids: list
+
+    model_config = {"from_attributes": True}
+
+
+class AsgUpdate(BaseModel):
+    min_size: int | None = Field(default=None, ge=0)
+    max_size: int | None = Field(default=None, ge=0)
+    desired_size: int | None = Field(default=None, ge=0)
+
+
+class RebalanceRequest(BaseModel):
+    """Rebalance request: optionally restrict to one ASG / node pool.
+
+    1.54 DoD actions：plan（預設，僅建議）、execute（立即執行）、
+    pause（暫停）、resume（恢復）；threshold_percent 改動觸發
+    rebalance 建議的利用率門檻（持久化於 rebalance_states）。
+    """
+
+    asg_name: str | None = None
+    reason: str = ""
+    action: Literal["plan", "execute", "pause", "resume"] = "plan"
+    threshold_percent: int | None = Field(default=None, ge=1, le=100)
+
+
+class RebalanceOut(BaseModel):
+    action: str
+    candidates: list[dict]
+    audit_log_id: str
+    # 1.54：門檻與暫停狀態一併回報
+    threshold_percent: int | None = None
+    paused: bool = False
+    # 工作包 MF：execute 的實際搬移結果（plan 時為空 list）
+    moves: list[dict] = []
+    moved_nodes: list[str] = []
+
+
+# ---------- 1.62 stacks ----------
+class StackServiceIn(BaseModel):
+    name: str
+    image: str
+    replicas: int = Field(default=1, ge=1, le=20)
+    cpu_millicores: int = Field(default=250, ge=50, le=32000)
+    memory_mb: int = Field(default=256, ge=64, le=131072)
+    command: list[str] | None = None
+    env: dict[str, str] = Field(default_factory=dict)
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class StackVolumeIn(BaseModel):
+    name: str
+    size_mb: int = Field(default=1024, ge=1)
+    persistent: bool = True
+
+
+class StackCreate(BaseModel):
+    name: str
+    services: list[StackServiceIn] = Field(min_length=1)
+    volumes: list[StackVolumeIn] = Field(default_factory=list)
+
+
+class StackUpdate(BaseModel):
+    services: list[StackServiceIn] | None = Field(default=None, min_length=1)
+    volumes: list[StackVolumeIn] | None = None
+
+
+class StackOut(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    definition: dict
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StackDiffOut(BaseModel):
+    stack_id: str
+    added: list[str]
+    removed: list[str]
+    changed: list[dict]
+    volume_added: list[str]
+    volume_removed: list[str]
+
+
+class StackConvertRequest(BaseModel):
+    """docker-compose style input for /v1/stacks:convert."""
+
+    compose: dict  # {"services": {...}, "volumes": {...}}
+
+
+class StackDeleteOut(BaseModel):
+    stack_id: str
+    deleted: bool
+    persistent_volumes: list[str]
+
+
+# ---------- 2.4 custom domains ----------
+class DomainCreate(BaseModel):
+    domain: str
+
+
+class DomainOut(BaseModel):
+    id: str
+    tenant_id: str
+    app_id: str
+    domain: str
+    verification_token: str
+    status: str
+    txt_verified_at: datetime | None = None
+    cname_verified_at: datetime | None = None
+    certificate_ref: str | None = None
+    last_error: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class DomainVerifyOut(BaseModel):
+    domain_id: str
+    domain: str
+    status: str
+    detail: str
+
+
+# ---------- 2.5 usage summary ----------
+class UsageTotalsOut(BaseModel):
+    cpu_core_hours: float
+    memory_gb_hours: float
+    storage_gb_hours: float
+    network_gb: float
+    cost_cents: int
+
+
+class UsageAppOut(BaseModel):
+    app_id: str
+    app_name: str
+    cpu_core_hours: float
+    memory_gb_hours: float
+    storage_gb_hours: float
+    network_gb: float
+    cost_cents: int
+
+
+class UsageSummaryOut(BaseModel):
+    tenant_id: str
+    period_start: datetime
+    period_end: datetime
+    totals: UsageTotalsOut
+    apps: list[UsageAppOut]
+    plan_code: str | None = None
+    plan_base_price_cents: int = 0
+    estimated_total_cents: int = 0
+
+
+# ---------- 2.6 compose advanced ----------
+class ComposeValidateRequest(BaseModel):
+    """docker-compose style input for /v1/compose/validate."""
+
+    compose: dict
+
+
+class ComposeEntryOut(BaseModel):
+    service: str
+    field: str
+    status: str  # mapped | adjusted | noted | blocked
+    detail: str
+
+
+class ComposeValidateOut(BaseModel):
+    services: list[ComposeEntryOut]
+    blocked: list[ComposeEntryOut]
+    ok: bool
+
+
+class ComposeConvertOut(BaseModel):
+    definition: dict
+    entries: list[ComposeEntryOut]
+
+
+# ---------- 2.7 git builds ----------
+class BuildCreate(BaseModel):
+    repo_url: str
+    repo_ref: str = "main"
+    context: str = "."
+    dockerfile: str | None = None
+    image_name: str = "app"
+
+
+class BuildOut(BaseModel):
+    id: str
+    tenant_id: str
+    repo_url: str
+    repo_ref: str
+    context: str
+    dockerfile: str | None
+    image_name: str
+    status: str
+    image_digest: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- 工作包 Z：2.3 濫用防護進階 ----------
+class HighRiskImageOut(BaseModel):
+    pattern: str
+    reason: str
+    severity: str
+
+
+class CheckImageRequest(BaseModel):
+    image: str = Field(min_length=1, max_length=512)
+
+
+class CheckImageOut(BaseModel):
+    image: str
+    high_risk: bool
+    matched: HighRiskImageOut | None = None
+
+
+class AlertCheckRequest(BaseModel):
+    metric: str  # egress | cpu
+    value: float
+    duration_minutes: float | None = None
+
+
+class AlertCheckOut(BaseModel):
+    alerted: bool
+    alert_type: str | None = None
+    threshold: float | None = None
+    value: float
+    detail: str
+
+
+class PhoneStartRequest(BaseModel):
+    phone: str = Field(min_length=8, max_length=20)
+
+
+class PhoneStartOut(BaseModel):
+    verification_id: str
+    phone: str
+    expires_in_seconds: int
+    delivery: str = "mock"  # skeleton：不真送 SMS
+
+
+class PhoneVerifyRequest(BaseModel):
+    code: str = Field(min_length=4, max_length=8)
+
+
+class PhoneVerifyOut(BaseModel):
+    verified: bool
+    trust_level: str
+    verified_at: datetime
+
+
+# ---------- 工作包 Z：1.11a 儲存與映像大小上限 ----------
+class PlanLimitsOut(BaseModel):
+    plan_id: str
+    image_max_size_mb: int | None = None
+    volume_max_size_gib: int | None = None
+    requests_storage_gib: int | None = None
+
+
+# ---------- 工作包 UC：方案清單（GET /v1/plans，資料源 data/plans.yaml） ----------
+class PlanOut(BaseModel):
+    """單個方案（plans.yaml 一笔）的對外视图。
+
+    ``price_cents`` 為月基本價（分）；``null``＝價格待確认（任務 3.10，
+    plans.yaml 現况全部為 null）——前端據此顯示空狀態，不得自造數字。
+    ``max_cpu_millicores``／``max_memory_mb`` 為單一副本資源上限
+    （limits.container.max 換算），供部署精灵滑杆與後端驗証共用同一數據源。
+    """
+
+    id: str
+    name: str
+    tier: str
+    requires_verification: bool
+    price_cents: int | None = None
+    max_external_ports: int
+    image_max_size_mb: int
+    volume_max_size_gib: int | None = None
+    max_custom_domains: int | None = None
+    max_cpu_millicores: int
+    max_memory_mb: int
+    quota: dict = Field(default_factory=dict)
+
+
+class PlanListOut(BaseModel):
+    count: int
+    plans: list[PlanOut]
+
+
+class QuotaCheckRequest(BaseModel):
+    kind: str  # image | volume
+    size: int = Field(ge=1)
+
+
+class QuotaCheckOut(BaseModel):
+    ok: bool
+    kind: str
+    size: int
+    limit: int
+    unit: str
+
+
+# ---------- 工作包 Z：1.47 金流路由 ----------
+class CheckoutRequest(BaseModel):
+    amount_cents: int = Field(ge=1)
+
+
+class CheckoutOut(BaseModel):
+    order_id: str
+    checkout_url: str
+    amount_cents: int
+    status: str
+
+
+class WebhookRequest(BaseModel):
+    payload: dict
+    signature: str
+
+
+class WebhookOut(BaseModel):
+    credited: bool
+    order_id: str | None = None
+    balance_cents: int | None = None
+
+
+class RefundRequest(BaseModel):
+    order_id: str = Field(min_length=1, max_length=128)
+    amount_cents: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class RefundOut(BaseModel):
+    refunded: bool
+    order_id: str
+    amount_cents: int
+    balance_cents: int
+
+
+# ---------- 1.43（工作包 MJ）：restart / run-job / metrics ----------
+class AppRestartOut(BaseModel):
+    """``POST /v1/apps/{id}:restart`` 的回應。
+
+    ``synced`` 為 best-effort Argo CD（memory backend 預設）同步結果；
+    ``restart_count`` 為累計重啟次數（存於 run_options）。
+    ``cluster``（工作包 V4）為真集群重啟結果：``K8S_APP_OPS_BACKEND=kubectl``
+    時含 ``method``（rollout-restart／delete-pod）、``deployment``、
+    ``pods_before``／``pods_after``（name＋uid＋phase，UID 換新即真重建的
+    證據）；mock backend 時為 ``None``（骨架行為，只計數）。
+    """
+
+    app_id: str
+    status: AppStatus
+    restart_count: int
+    restarted_at: datetime
+    synced: bool
+    cluster: dict | None = None
+
+
+class RunJobRequest(BaseModel):
+    """``POST /v1/apps/{id}:run-job`` 的可選请求_body（工作包 V4）。
+
+    ``command``：覆寫 Job 容器 command（例如 ``["/bin/sh","-c","echo ok"]``）；
+    不填则用映像預設 entrypoint。``timeout_s``：同步等待 Job 終態的上限
+    （逾時回 ``running``＋``detail.result.timeout=true``，Job 续於集群跑）。
+    """
+
+    command: list[str] | None = None
+    timeout_s: int = Field(default=90, ge=5, le=300)
+
+
+class JobRunOut(BaseModel):
+    """``POST /v1/apps/{id}:run-job`` 建立的 job 執行記錄。"""
+
+    id: str
+    tenant_id: str
+    app_id: str
+    status: JobRunStatus
+    detail: dict
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class MetricsPoint(BaseModel):
+    """metrics 時間序列上的單一計費週期聚合點（源自 usage_records）。"""
+
+    period_start: datetime
+    period_end: datetime
+    cpu_core_hours: float
+    memory_gb_hours: float
+    storage_gb_hours: float
+    network_gb: float
+    cost_cents: int
+
+
+class AppMetricsOut(BaseModel):
+    """``GET /v1/apps/{id}/metrics``：從 DB（usage_records＋App 配置）聚合。
+
+    骨架階段无即時叢集指標（portal reads its own DB only，與 usage 服務一致）；
+    ``series`` 為時間序列（供前端 CPU／用量曲線），``allocation`` 為当前配置。
+    """
+
+    app_id: str
+    app_name: str
+    status: AppStatus
+    window_start: datetime
+    window_end: datetime
+    days: int
+    allocation: dict
+    totals: UsageTotalsOut
+    series: list[MetricsPoint]
+
+
+# ---------- 工作包 RP（限定 email 註冊）：admin 邀請端點 ----------
+class InviteCreate(BaseModel):
+    """POST /v1/admin/invites 請求體。"""
+
+    email: str
+
+
+class InviteOut(BaseModel):
+    """邀请结果（临时密码经 Cognito 邀请流程交付；此响应不含金鑰明文）。"""
+
+    email: str
+    username: str
+    sub: str
+    status: str
+    created_at: str
+    backend: str
+    audit_log_id: str | None = None

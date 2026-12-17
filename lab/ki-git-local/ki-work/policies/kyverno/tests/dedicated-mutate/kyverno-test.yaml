@@ -1,0 +1,30 @@
+# 任務 1.18：dedicated-mutate 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 情境：tier=dedicated namespace 的最簡 Pod 經 mutate 注入 tenant nodeAffinity 與
+# toleration（tenant 值取自 namespaceObject 標籤；CLI 是否解析见 KYVERNO-CLI-TESTS.md）。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: dedicated-mutate
+policies:
+  - ../../dedicated-mutate.yaml
+resources:
+  - namespace.yaml
+  - resources-pass.yaml
+  - resources-merge.yaml
+values:
+  namespaceSelector:
+    - name: t-dedicated1
+      labels:
+        platform.hwyuan.uk/tier: dedicated
+        platform.hwyuan.uk/tenant: t-dedicated1
+results:
+  - policy: dedicated-mutate
+    rule: inject-tenant-affinity
+    resources:
+      - dedicated-minimal
+    result: pass
+  - policy: dedicated-mutate
+    rule: inject-tenant-affinity
+    resources:
+      - dedicated-with-existing
+    result: pass

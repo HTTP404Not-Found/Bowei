@@ -1,0 +1,65 @@
+# 工作包 RG1：backend 真 k8s 後端所需 RBAC（logs／rebalance／exec）。
+#
+# 背景（docs/WORKPKG-RF2.md 發現②）：後端的 logs／rebalance 等叢集動作
+# 預設為 mock，需環境變數＋真後端才接線：
+#   - ``K8S_LOG_BACKEND=kubectl``       → ``kubectl logs`` 子程序（真 pod 日誌）
+#   - ``PORTAL_CLUSTER_BACKEND=kubectl`` → ``kubectl cordon/uncordon/drain``（rebalance）
+#   - ``K8S_EXEC_BACKEND=kubernetes``   → python kubernetes 套件（exec/attach，
+#     in-cluster ServiceAccount 認證，不依赖 kubectl binary）
+#
+# 權限對照（最小集合）：
+#   pods get/list        — pod 選取（label selector 找租戶 pod）、drain 列 pod
+#   pods/log get         — kubectl logs
+#   pods/exec create     — 網頁終端 exec
+#   pods/attach create   — attach 端點
+#   pods delete          — drain 的 eviction 被 PDB 擋下時的退回路徑
+#   nodes get/list/patch/update — cordon／uncordon（patch unschedulable）、get nodes
+#   policy evictions create + poddisruptionbudgets get/list — kubectl drain 驱逐流程
+#
+# 用 ClusterRole（非 Role）：租戶 namespace（``tenant-<id>``）動態建立、
+# node 是叢集資源，backend 需跨 ns 讀取。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backend
+  namespace: hwyuan-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hwyuan-portal-backend
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["evictions"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hwyuan-portal-backend
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hwyuan-portal-backend
+subjects:
+  - kind: ServiceAccount
+    name: backend
+    namespace: hwyuan-portal

@@ -1,0 +1,14 @@
+apiVersion: v2
+name: tenant
+description: hwyuan.uk 租戶 namespace chart（任務 1.19：Namespace/PSA、ResourceQuota、LimitRange、〈介面定義 10〉修正後的網路政策）
+type: application
+# 版本規則：major 對應平台相容性；minor 對應 values 新增；patch 對應模板修正
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - hwyuan
+  - tenant
+  - namespace
+  - network-policy
+maintainers:
+  - name: hwyuan platform

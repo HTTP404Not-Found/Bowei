@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: disk-probe
+  namespace: img-compat
+spec:
+  tolerations:
+  - key: node.kubernetes.io/disk-pressure
+    operator: Exists
+    effect: NoSchedule
+  containers:
+  - name: probe
+    image: busybox:1.36
+    command: ["sh", "-c"]
+    args:
+    - |
+      echo "== df =="; df -h /host
+      echo "== top dirs on host / =="
+      du -x -d1 -m /host 2>/dev/null | sort -rn | head -15
+      echo "== rancher =="
+      du -x -d2 -m /host/var/lib/rancher 2>/dev/null | sort -rn | head -15
+      echo "== var log =="
+      du -x -d1 -m /host/var/log 2>/dev/null | sort -rn | head -10
+      sleep 30
+    volumeMounts:
+    - name: host
+      mountPath: /host
+      readOnly: true
+  volumes:
+  - name: host
+    hostPath:
+      path: /

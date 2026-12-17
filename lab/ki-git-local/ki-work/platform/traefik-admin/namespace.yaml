@@ -1,0 +1,8 @@
+# traefik Namespace（WORKPKG-DL 2026-12-16）：traefik-admin 的資源全部落在
+# ns traefik（Ingress/Middlewares）。本目錄自帶 namespace.yaml 使 Argo sync 不依賴
+# platform/traefik 先同步（Argo CD 無同步順序保證，見 WORKPKG-BT.md）；
+# 三個 traefik 目錄各宣告同名 Namespace 為冪等操作，先套用者生效、後者 no-op。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik

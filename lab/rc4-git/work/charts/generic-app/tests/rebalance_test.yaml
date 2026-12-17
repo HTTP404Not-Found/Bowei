@@ -1,0 +1,81 @@
+suite: "rebalance 搬移標籤（1.52：platform.hwyuan.uk/rebalance=allowed，對齊 descheduler policy）"
+templates:
+  - templates/deployment.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+tests:
+  - it: "rebalance.enabled: true 且無持久卷 → Pod 加搬移標籤"
+    set:
+      rebalance:
+        enabled: true
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: test-app
+            app.kubernetes.io/instance: test-app
+            platform.hwyuan.uk/rebalance: "allowed"
+
+  - it: "預設（rebalance 未啟用）→ 只有 selectorLabels，無搬移標籤"
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: test-app
+            app.kubernetes.io/instance: test-app
+
+---
+suite: "rebalance × StatefulSet（1.52：有 PVC 的 Pod descheduler 不搬，不加標籤）"
+templates:
+  - templates/statefulset.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/postgres
+  volumes:
+    - path: /data
+      type: persistent
+      size: 5Gi
+  rebalance:
+    enabled: true
+tests:
+  - it: "有持久卷時即使 rebalance.enabled: true 也不加搬移標籤"
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: test-app
+            app.kubernetes.io/instance: test-app
+
+---
+suite: "rebalance × Job（1.52：job 模式套用相同標籤邏輯）"
+templates:
+  - templates/job.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  mode: job
+  rebalance:
+    enabled: true
+tests:
+  - it: "mode: job＋rebalance.enabled: true → Job Pod template 加搬移標籤"
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: test-app
+            app.kubernetes.io/instance: test-app
+            platform.hwyuan.uk/rebalance: "allowed"

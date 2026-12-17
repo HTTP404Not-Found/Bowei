@@ -1,0 +1,9 @@
+# descheduler Namespace（WORKPKG-BG 2026-12-16）：chart descheduler/descheduler 0.37.0
+# 的 helm template 渲染不含 Namespace 物件；AZ 套用時需先手動 kubectl create ns descheduler
+# （WORKPKG-AZ）。補此檔使 platform/descheduler 的 kustomize build 自我完整、
+# Argo CD sync 不會因缺 Namespace 而失败。集群現況：ns descheduler 無自訂 labels／annotations
+# （僅自動产生的 kubernetes.io/metadata.name），故本檔保持最小。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: descheduler

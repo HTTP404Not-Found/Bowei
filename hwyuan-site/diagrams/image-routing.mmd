@@ -1,0 +1,23 @@
+%% 來源：architecture.md 第 2 張圖，改圖請兩邊一起改
+flowchart TD
+    Start["租戶選擇映像或貼上映像位址"] --> Src{"映像來源"}
+    Src -- "PTC 支援的公開上游" --> PTC["解析 tag 成 digest<br/>改寫為 ECR pull-through 路徑"]
+    Src -- "其他公開 registry" --> ImpPub["image-importer 匯入<br/>mirror-public"]
+    Src -- "私有映像" --> ImpPriv["image-importer 以租戶憑證匯入<br/>tenants/租戶/mirror"]
+    PTC --> Inspect["image-inspector 讀取 manifest 與 config"]
+    ImpPub --> Inspect
+    ImpPriv --> Inspect
+    Inspect --> Merge["合併：偵測結果、範本需求<br/>租戶勾選的 docker run 參數"]
+    Merge --> IsWin{"OS 是 Windows？"}
+    IsWin -- 是 --> IsWs2022{"os.version 為 10.0.20348.*？"}
+    IsWs2022 -- 是 --> WinDed["專屬 Windows 2022 節點<br/>Phase 2"]
+    IsWs2022 -- 否 --> Reject["拒絕部署並說明原因"]
+    IsWin -- 否 --> Arch{"可用的 Linux 架構"}
+    Arch -- "amd64 或 386" --> NeedGPU{"需要 GPU？"}
+    Arch -- "只有 arm64、arm/v7、arm/v6" --> ArmDed["專屬 Graviton 節點"]
+    Arch -- "其他架構或 Schema 1" --> Reject
+    NeedGPU -- 是 --> GpuDed["專屬 GPU 節點"]
+    NeedGPU -- 否 --> NeedHost{"需要 hostNetwork、hostPID、hostIPC<br/>hostPath、宿主裝置、核心模組<br/>或映像超過方案上限？"}
+    NeedHost -- 是 --> X86Ded["專屬 x86 節點"]
+    NeedHost -- 否 --> Shared["共享節點池<br/>Kata microVM"]
+    Shared --> Opts["依參數加上 privileged、dind、cap、sysctl<br/>shm、tmpfs、ulimit 等設定"]

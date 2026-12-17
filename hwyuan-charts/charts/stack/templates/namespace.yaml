@@ -1,0 +1,20 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- if gt (len .Values.services) (.Values.maxServices | int) -}}
+{{- fail (printf "stack chart: %d 個服務超過上限 maxServices=%d（1.61，[待確認]）" (len .Values.services) (.Values.maxServices | int)) -}}
+{{- end }}
+# 任務 1.61：堆疊 namespace t-<用戶>--<堆疊>，帶租戶標籤 →
+# 所有准入政策（Kyverno／VAP）與預設網路政策照常適用（〈介面定義 18〉）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "stack.nsName" . }}
+  labels:
+    {{- include "stack.labels" . | nindent 4 }}
+    {{- with .Values.tier }}
+    platform.hwyuan.uk/tier: {{ . | quote }}
+    {{- end }}
+    pod-security.kubernetes.io/enforce: {{ .Values.podSecurity.enforce }}
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: {{ .Values.podSecurity.audit }}
+    pod-security.kubernetes.io/warn: {{ .Values.podSecurity.warn }}
+{{- end -}}

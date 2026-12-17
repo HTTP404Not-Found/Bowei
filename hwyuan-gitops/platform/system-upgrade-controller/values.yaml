@@ -1,0 +1,16 @@
+# system-upgrade-controller values 骨架（任務 2.2）——僅供文件參考，未用於渲染。
+# 實際交付採用上游官方 GitHub release manifest v0.14.2（manifests.yaml），而非 Helm chart：
+# chart 模板硬編碼 cattle-system 命名空間、ClusterRoleBinding 綁 cluster-admin、
+# 且不含 Plan CRD（證據與比較見 docs/WORKPKG-Y.md）。
+#
+# 官方 manifest 的實際物件（對照用）：
+#   image: rancher/system-upgrade-controller:v0.14.2
+#   ServiceAccount: system-upgrade（namespace: system-upgrade）
+image:
+  repository: rancher/system-upgrade-controller
+  # tag 鎖定於 GitOps repo（任務 2.2 版本鎖）；升級時同步更新
+  tag: v0.14.2 # 與 plan-server.yaml 的 CATTLE_SYSTEM_UPGRADE_CONTROLLER_VERSION、manifests.yaml 映像一致
+serviceAccount:
+  create: true
+  name: system-upgrade # 【修正】原 system-upgrade-controller（chart 命名）；對齊官方 release manifest
+# 【推定】節點端 pre/post 脚本與 webhook 依實際需求啟用

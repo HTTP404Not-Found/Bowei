@@ -1,0 +1,146 @@
+# velero-cred-refresh：定期用節點 IMDS（LabRole）重新產生 `velero/cloud-credentials` secret。
+# 設計對齊 hwyuan-gitops/platform/ecr-secret-refresh/cronjob.yaml（WORKPKG-DZ）：
+#   - 不嵌入任何金鑰；AWS 臨時憑証由 pod 直接向 IMDSv2 取得（節點 LabRole）。
+#   - 用 in-cluster ServiceAccount token 直接 PATCH Secret（404 時 POST 建立）。
+#   - 只授予 velero namespace 內 secrets get/create/update/patch，無 delete。
+# 背景：WORKPKG-BS §二.3 的 cloud-credentials 來自 ~/.aws/credentials（voclabs 臨時憑証，會逾期）。
+# 注意（WORKPKG-FY 實測發現）：目前 Velero Deployment 沒有掛載此 secret 也沒有 AWS_SHARED_CREDENTIALS_FILE
+#   env，AWS SDK 走預設鏈即節點 IMDS LabRole；本 CronJob 是「secret 路線」的保底／讓 secret 永不逾期，
+#   若日後 chart 改掛 secret（credentials.useSecret: true）可直接沿用。
+# 套用：kubectl apply -f cred-refresh-cronjob.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: velero-cred-refresh
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "BL-040"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: velero-cred-refresh
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "BL-040"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: velero-cred-refresh
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "BL-040"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: velero-cred-refresh
+subjects:
+  - kind: ServiceAccount
+    name: velero-cred-refresh
+    namespace: velero
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: velero-cred-refresh
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "BL-040"
+spec:
+  # IMDS 節點角色憑証有效期約 6 小時；每 2 小時刷新一次（3 倍餘裕）。
+  schedule: "0 */2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          serviceAccountName: velero-cred-refresh
+          restartPolicy: Never
+          containers:
+            - name: refresh
+              image: amazon/aws-cli:latest
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  NS="velero"
+                  NAME="cloud-credentials"
+                  META_BASE="http://169.254.169.254/latest/meta-data/iam/security-credentials"
+                  API="https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets/${NAME}"
+
+                  # 1. 向 IMDSv2 取得節點角色（LabRole）臨時憑証；不落盤、不印出。
+                  IMDS_TOKEN=$(curl -sf --max-time 5 -X PUT \
+                    -H 'X-aws-ec2-metadata-token-ttl-seconds: 300' \
+                    http://169.254.169.254/latest/api/token)
+                  ROLE=$(curl -sf --max-time 5 \
+                    -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
+                    "${META_BASE}/")
+                  META=$(curl -sf --max-time 5 \
+                    -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" \
+                    "${META_BASE}/${ROLE}")
+
+                  # 2. 轉成 Velero 讀得懂的 shared-credentials INI（key: cloud=aws, credentials=[default]...），
+                  #    轉為 Secret PATCH payload（base64）。憑証剩餘有效期 <15 分鐘則失敗、不覆寫舊 secret。
+                  PAYLOAD=$(printf '%s' "$META" | python3 -c '
+                  import sys, json, base64, datetime
+                  m = json.load(sys.stdin)
+                  for k in ("AccessKeyId", "SecretAccessKey", "Token", "Expiration"):
+                      if not m.get(k):
+                          sys.exit("FAIL: IMDS response missing field " + k)
+                  exp = datetime.datetime.fromisoformat(m["Expiration"].replace("Z", "+00:00"))
+                  now = datetime.datetime.now(datetime.timezone.utc)
+                  if exp <= now + datetime.timedelta(minutes=15):
+                      sys.exit("FAIL: IMDS credentials expire too soon: " + m["Expiration"])
+                  ini = ("[default]\n"
+                         "aws_access_key_id = %s\n"
+                         "aws_secret_access_key = %s\n"
+                         "aws_session_token = %s\n") % (
+                      m["AccessKeyId"], m["SecretAccessKey"], m["Token"])
+                  print(json.dumps({
+                      "type": "Opaque",
+                      "data": {
+                          "cloud": base64.b64encode(b"aws").decode(),
+                          "credentials": base64.b64encode(ini.encode()).decode(),
+                      },
+                  }))
+                  print("INFO: code=%s credentials expire at %s" % (m.get("Code", "?"), m["Expiration"]), file=sys.stderr)
+                  ')
+
+                  # 3. 用 in-cluster ServiceAccount token 更新 secret（PATCH；不存在則 POST 建立）。
+                  TOK=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  CODE=$(curl -sk --max-time 10 -o /tmp/resp -w '%{http_code}' -X PATCH \
+                    -H "Authorization: Bearer ${TOK}" \
+                    -H 'Content-Type: application/strategic-merge-patch+json' \
+                    -d "${PAYLOAD}" \
+                    "${API}")
+                  if [ "${CODE}" = "404" ]; then
+                    CREATE_PAYLOAD=$(printf '%s' "${PAYLOAD}" | python3 -c '
+                  import sys, json
+                  d = json.load(sys.stdin)
+                  d["apiVersion"] = "v1"
+                  d["kind"] = "Secret"
+                  d["metadata"] = {"name": "cloud-credentials", "namespace": "velero"}
+                  print(json.dumps(d))
+                  ')
+                    CODE=$(curl -sk --max-time 10 -o /tmp/resp -w '%{http_code}' -X POST \
+                      -H "Authorization: Bearer ${TOK}" \
+                      -H 'Content-Type: application/json' \
+                      -d "${CREATE_PAYLOAD}" \
+                      "https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets")
+                  fi
+                  if [ "${CODE}" != "200" ] && [ "${CODE}" != "201" ]; then
+                    echo "FAIL: k8s api returned ${CODE}"
+                    cat /tmp/resp
+                    exit 1
+                  fi
+                  echo "OK: ${NS}/${NAME} secret refreshed (http ${CODE}) for role ${ROLE} at $(date -u +%FT%TZ)"

@@ -1,0 +1,84 @@
+# ecr-secret-refresh：每 6 小時自動刷新 hwyuan-portal/ecr-pull secret
+# AWS 憑証來源：節點 LabRole（IMDS），不嵌入任何金鑰。
+# 套用：kubectl apply -f cronjob.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ecr-secret-refresh
+  namespace: hwyuan-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ecr-secret-refresh
+  namespace: hwyuan-portal
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ecr-secret-refresh
+  namespace: hwyuan-portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ecr-secret-refresh
+subjects:
+  - kind: ServiceAccount
+    name: ecr-secret-refresh
+    namespace: hwyuan-portal
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ecr-secret-refresh
+  namespace: hwyuan-portal
+spec:
+  schedule: "0 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          serviceAccountName: ecr-secret-refresh
+          restartPolicy: Never
+          containers:
+            - name: refresh
+              image: amazon/aws-cli:latest
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  SERVER="175827184138.dkr.ecr.us-west-2.amazonaws.com"
+                  NS="hwyuan-portal"
+                  API="https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets/ecr-pull"
+                  TOKEN=$(aws ecr get-login-password --region us-west-2)
+                  AUTH=$(printf 'AWS:%s' "$TOKEN" | base64 -w0)
+                  CFG=$(printf '{"auths":{"%s":{"username":"AWS","password":"%s","auth":"%s"}}}' "$SERVER" "$TOKEN" "$AUTH")
+                  B64=$(printf '%s' "$CFG" | base64 -w0)
+                  TOK=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X PATCH \
+                    -H "Authorization: Bearer $TOK" \
+                    -H 'Content-Type: application/strategic-merge-patch+json' \
+                    -d "{\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
+                    "$API")
+                  if [ "$CODE" = "404" ]; then
+                    CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X POST \
+                      -H "Authorization: Bearer $TOK" \
+                      -H 'Content-Type: application/json' \
+                      -d "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"ecr-pull\",\"namespace\":\"${NS}\"},\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
+                      "https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets")
+                  fi
+                  if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
+                    echo "FAIL: k8s api returned $CODE"
+                    cat /tmp/resp
+                    exit 1
+                  fi
+                  echo "OK: ecr-pull secret refreshed (http $CODE) at $(date -u +%FT%TZ)"

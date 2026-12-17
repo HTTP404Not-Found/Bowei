@@ -1,0 +1,82 @@
+# 任務 1.6b：反向代理安全設定（依 plan/docs/architecture.md〈介面定義 16〉）。
+# 依赖 traefik.io Middlewares CRD（由 platform/traefik-admin/middlewares-crd.yaml 提供，
+# 需先同步該 App 或确認 CRD 已存在）。【未 apply】
+# 注：本 chart 版本（traefik 43.3.0 / Traefik v3.8）無 securityHeaders middleware；
+#     HSTS/CSP/X-Content-Type-Options 等以 headers middleware 表達（已核對 CRD schema）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-security-headers
+  namespace: traefik
+spec:
+  headers:
+    # HSTS（DoD：console 的 HSTS）
+    stsSeconds: 31536000          # 1 年
+    stsIncludeSubdomains: true
+    forceSTSHeader: true          # 即使非 HTTPS 響應也帶上 STS（經 ALB 轉發時安全）
+    # CSP（DoD：console 的 CSP）——保守起始值，【推定】，依前端實際資源調整
+    contentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    # frame-ancestors 'none'（DoD）＋ X-Frame-Options（旧浏览器兼容）
+    customFrameOptionsValue: "DENY"
+    frameDeny: true
+    contentTypeNosniff: true      # X-Content-Type-Options: nosniff（DoD）
+    browserXssFilter: true
+    referrerPolicy: "strict-origin-when-cross-origin"
+    customResponseHeaders:
+      # DoD：移除平台 Server 版本標头。注意：Traefik OSS 的 headers middleware 無法
+      # 刪除後端返回之標头，只能覆寫/新增；後端應用自身之 Server 標头须由應用层移除
+      # （【不確定】後端是否自帶 Server 標头，未實測）。此处覆寫為通用值：
+      Server: "reverse-proxy"
+---
+# 限流（DoD：每應用每來源 IP，Traefik middleware）。數值【推定】。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-rate-limit
+  namespace: traefik
+spec:
+  rateLimit:
+    average: 100        # 【推定】
+    burst: 200          # 【推定】
+    sourceCriterion:
+      ipStrategy:
+        depth: 1        # ALB 為第一层代理（【推定】）；WAF rate rule 另由 Terraform 設定
+---
+# 請求大小限制（DoD：請求大小依應用）。buffering 同時具請求緩冲作用。數值【推定】。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-request-size
+  namespace: traefik
+spec:
+  buffering:
+    maxRequestBodyBytes: 10485760    # 10 MiB（【推定】，依應用調整）
+    memRequestBodyBytes: 2097152     # 2 MiB（【推定】）
+---
+# console 用 middleware 鏈：安全標头 → 限流 → 請求大小。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-chain
+  namespace: traefik
+spec:
+  chain:
+    middlewares:
+      - name: console-security-headers
+      - name: console-rate-limit
+      - name: console-request-size
+---
+# 來源 IP 信任範圍（DoD：proxy protocol 只信任 VPC CIDR）。
+# 說明：Traefik 之 trustedIPs / proxyProtocol 為 entryPoints 靜态配置（位於既有
+# platform/traefik，本工作包不得修改）；此 middleware 仅能在 middleware 层做
+# ipAllowList 白名單（admin 可加 WAF IP 白名單，DoD【待确認】項）。CIDR 為 placeholder。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-ip-allowlist
+  namespace: traefik
+spec:
+  ipAllowList:
+    sourceRange:
+      - 10.0.0.0/8        # 【推定】placeholder：VPC CIDR，上線前替換為實際值
+    rejectStatusCode: 403

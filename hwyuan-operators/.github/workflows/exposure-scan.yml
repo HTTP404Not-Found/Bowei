@@ -1,0 +1,31 @@
+# 3.1a 外部暴露掃描排程（每日）
+#
+# 與 isolation-test.yml 不同：本腳本只做 TCP 埠連通性檢查（nc/curl 到公開 IP），
+# **不需要 kubeconfig** → 在 GitHub 託管 runner（ubuntu-latest）上即可執行。
+# 額外優點：託管 runner 的出口 IP 不在 SG 6443/9345 允許清單（140.245.120.154/32）內，
+#   正好補上 exposure-scan.sh 註明的限制——「真正外部不可達」的觀點由 hosted runner 驗證。
+# 注意：scanner 只對自有 lab 節點的公開 IP 做連通性檢查，不做滲透測試（3.2 不在範圍）。
+#
+# 排程：每日 17:00 UTC = 01:00 CST（臺北）。另支援手動 workflow_dispatch。
+name: exposure-scan-schedule
+
+on:
+  schedule:
+    - cron: "0 17 * * *"    # 每日 01:00 Asia/Taipei（UTC 17:00）
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  exposure-scan:
+    name: 3.1a exposure scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 執行 exposure-scan.sh（限時 10 分鐘）
+        run: |
+          chmod +x tests/exposure-scan.sh
+          timeout 600 ./tests/exposure-scan.sh 5 2>&1 | tee /tmp/exposure-scan-$(date -u +%Y%m%d-%H%M%S).log

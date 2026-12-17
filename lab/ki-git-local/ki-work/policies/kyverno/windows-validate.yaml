@@ -1,0 +1,78 @@
+# 任務 2.17：Windows 容器准入 validate（docs/windows/README.md §6）。
+# DoD 對照：
+#   - 拒絕 HostProcess 容器（securityContext.windowsOptions.hostProcess: true 一律拒）
+#   - 拒絕特權（privileged）Windows 容器
+#   - 拒絕 Linux Pod 誤用 windows-2022 RuntimeClass
+# 比對條件：spec.os.name: windows 或 runtimeClassName: windows-2022 任一成立即管轄
+#   （與 README mutate 之「os.name 或 RuntimeClass」同一口徑）。
+# 範圍：租戶命名空間（t-*）；平台命名空間由 ArgoCD 管控視為可信，
+#   若未来系統元件（如 CSI）需 HostProcess 例外，應以明確白名單處理（未解決，見 README §11）。
+#
+# 2026-12-16 遷移（工作包 HS，接 WORKPKG-GF／BL-062）：
+#   由 kyverno.io/v1 ClusterPolicy 遷移為 policies.kyverno.io ValidatingPolicy（CEL）：
+#   - 根因：叢集 Kyverno v1.20.0 已移除 legacy kyverno.io 型別的執行支援
+#     （READY=False reason=Unsupported）；且本政策先前從未 apply 到叢集（NotFound）。
+#   - 手法與 tenant-images.yaml（任務 1.17／1.18）一致：同 apiVersion、同 validationActions: Deny、
+#     resourceRules pods CREATE/UPDATE；namespace 過濾（原 namespaces: ["t-*"]）改於
+#     expression 中以 startsWith('t-') 守衛（CEL 型 resourceRules 無 namespaces 欄位，語意等價）。
+#   - 三條 legacy 規則改寫為三個 CEL validation（見下方各 expression 註解）。
+#   - 增強：initContainers 也檢查（legacy 只查 containers[]，特權/HostProcess initContainer
+#     可規避；以 has() 守衛，無 initContainers 的 Pod 不受影響，同 tenant-images 之 Bug C 手法）。
+#   - legacy 以字串 "true"/"True" 比對 hostProcess／privileged；CEL 直接以布林值比對（較正確）。
+apiVersion: policies.kyverno.io/v1alpha1
+kind: ValidatingPolicy
+metadata:
+  name: windows-validate
+  annotations:
+    hwyuan.uk/task: "2.17"
+    policies.kyverno.io/title: Windows 容器准入 validate
+    policies.kyverno.io/subject: Pod
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    # 管轄範圍：t-* 命名空間 ＋（os.name=windows 或 runtimeClassName=windows-2022 任一成立）。
+    - name: windowsScope
+      expression: >-
+        request.object.metadata.namespace.startsWith('t-') &&
+        ((has(request.object.spec.os) && request.object.spec.os.name == 'windows') ||
+         (has(request.object.spec.runtimeClassName) && request.object.spec.runtimeClassName == 'windows-2022'))
+  validations:
+    # 1) HostProcess 容器一律拒絕（Windows Pod）；含 initContainers。
+    - expression: >-
+        !variables.windowsScope ||
+        !request.object.spec.containers.exists(c,
+          has(c.securityContext) && has(c.securityContext.windowsOptions) &&
+          c.securityContext.windowsOptions.hostProcess == true) &&
+        (!has(request.object.spec.initContainers) ||
+         !request.object.spec.initContainers.exists(c,
+           has(c.securityContext) && has(c.securityContext.windowsOptions) &&
+           c.securityContext.windowsOptions.hostProcess == true))
+      message: >-
+        Windows Pod 不得使用 HostProcess 容器
+        （securityContext.windowsOptions.hostProcess 不得為 true）
+    # 2) 特權 Windows 容器拒絕；含 initContainers。
+    - expression: >-
+        !variables.windowsScope ||
+        !request.object.spec.containers.exists(c,
+          has(c.securityContext) && c.securityContext.privileged == true) &&
+        (!has(request.object.spec.initContainers) ||
+         !request.object.spec.initContainers.exists(c,
+           has(c.securityContext) && c.securityContext.privileged == true))
+      message: >-
+        Windows Pod 不得以特權模式執行（securityContext.privileged 不得為 true）
+    # 3) Linux Pod 誤用 windows-2022 RuntimeClass 拒絕
+    #    （t-* 內 runtimeClassName=windows-2022 但 spec.os.name 非 windows 即拒）。
+    - expression: >-
+        !(request.object.metadata.namespace.startsWith('t-') &&
+          has(request.object.spec.runtimeClassName) &&
+          request.object.spec.runtimeClassName == 'windows-2022' &&
+          (!has(request.object.spec.os) || request.object.spec.os.name != 'windows'))
+      message: >-
+        Linux Pod 不得使用 windows-2022 RuntimeClass（spec.os.name 必須為 windows）

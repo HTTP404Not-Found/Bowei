@@ -1,0 +1,22 @@
+# OpenCost 命名空間與 IRSA placeholder（任務 1.44）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: opencost
+  annotations:
+    hwyuan.uk/task: "1.44"
+    hwyuan.uk/note: "OpenCost 跑在控制節點（architecture.md〈叢集與平台元件〉）；nodeSelector/tolerations 待 helm values 補實際標籤"
+---
+# 【推定】OpenCost 的 ServiceAccount；IRSA 註解（role ARN）待填入實際值。
+# 本集群採 pod-identity-webhook（自架 IRSA，architecture.md），依此註記注入 AWS web identity token。
+# role 權限【推定】：ce:GetCostAndUsage、ce:GetCostForecast（Cost Explorer 帳單資料）、
+# ec2:DescribeInstances／DescribeVolumes（執行個體與 EBS 計價）、pricing:GetProducts（Price List）。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: opencost
+  namespace: opencost
+  annotations:
+    hwyuan.uk/task: "1.44"
+    hwyuan.uk/note: "IRSA placeholder：eks.amazonaws.com/role-arn 待填入（role：hwyuan-opencost）"
+    # eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/hwyuan-opencost"

@@ -1,0 +1,42 @@
+# 任務 1.6a：營運後台（admin.hwyuan.uk）之 basicAuth middleware。
+# 密碼以 Kubernetes Secret（htpasswd 格式）注入，本檔只引用 Secret 名稱，【不寫入任何密碼】。
+# 建立方式（【推定】，於運维工作站執行、不入 Git）：
+#   htpasswd -n admin > users.htpasswd   # 交互輸密碼；建议多帳號、定期轮換
+#   kubectl -n traefik create secret generic admin-basic-auth --from-file=users.htpasswd
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-basic-auth
+  namespace: traefik            # 與既有 platform/traefik 實例同 namespace
+spec:
+  basicAuth:
+    secret: admin-basic-auth    # placeholder：上述 Secret 名稱，內容不入版控
+    realm: "Restricted - hwyuan admin"
+---
+# admin 較嚴格限流（DoD：admin 之速率限制較嚴格）。數值為【推定】，上線後依實際流量調整。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-rate-limit
+  namespace: traefik
+spec:
+  rateLimit:
+    average: 30          # 【推定】每秒 30 request
+    burst: 60            # 【推定】
+    sourceCriterion:
+      ipStrategy:
+        depth: 1         # ALB 為第一层代理，取 X-Forwarded-For 右起第 1 個 IP（【推定】）
+---
+# 任務 1.6a＋1.6b：admin 用 middleware 鏈（basicAuth → 限流 → 安全標头）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-chain
+  namespace: traefik
+spec:
+  chain:
+    # CRD（traefik v3.8 schema）要求物件格式；原本字串列表 apply 報 invalid（同 WORKPKG-BY 之 console-chain 修正）。
+    middlewares:
+      - name: admin-basic-auth
+      - name: admin-rate-limit
+      - name: console-security-headers   # 定義於 traefik-security/，跨 App 引用（同 namespace）

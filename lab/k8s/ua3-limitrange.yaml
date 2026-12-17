@@ -1,0 +1,76 @@
+# UA3（1.11a DoD）：LimitRange 預設 ephemeral-storage requests／limits＋寫爆驅逐實測
+# 來源：plan/docs/tasks.md 1.11a；機制前驗見 docs/WORKPKG-IV.md §三/§四
+# 用法：kubectl apply -f lab/k8s/ua3-limitrange.yaml
+#   預設注入驗證：kubectl -n ua3-evict get pod ua3-lr-defaults -o jsonpath='{.spec.containers[0].resources}'
+#   寫爆驅逐驗證：kubectl -n ua3-evict get pod ua3-lr-writeburst（應转 Evicted）
+#                 kubectl get node ip-172-31-38-199 -o jsonpath='{.status.conditions[?(@.type=="DiskPressure")]}'（應為 False）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ua3-evict
+  labels:
+    workpkg: ua3
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: ephemeral-storage-defaults
+  namespace: ua3-evict
+  annotations:
+    hwyuan.uk/task: "1.11a"
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+        ephemeral-storage: 100Mi
+      default:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 500Mi
+---
+# 不含任何 resources 宣告 → 由 apiserver 注入 LimitRange 預設值
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ua3-lr-defaults
+  namespace: ua3-evict
+  labels:
+    app: ua3-lr-defaults
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: ip-172-31-38-199
+  containers:
+    - name: proof
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 600"]
+---
+# 寫爆：emptyDir＋容器層寫入 600Mi > LimitRange default 500Mi → 應被 kubelet 驅逐
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ua3-lr-writeburst
+  namespace: ua3-evict
+  labels:
+    app: ua3-lr-writeburst
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: ip-172-31-38-199
+  containers:
+    - name: writer
+      image: busybox:1.36
+      command:
+        - /bin/sh
+        - -c
+        - |
+          dd if=/dev/zero of=/tmp/big.bin bs=1M count=600 2>/dev/null
+          echo "write done: $(du -m /tmp/big.bin | cut -f1) MiB"
+          sleep 30
+      volumeMounts:
+        - name: scratch
+          mountPath: /tmp
+  volumes:
+    - name: scratch
+      emptyDir:
+        sizeLimit: 1Gi

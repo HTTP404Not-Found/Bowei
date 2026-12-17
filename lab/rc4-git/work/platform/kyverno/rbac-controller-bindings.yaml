@@ -1,0 +1,88 @@
+# WORKPKG-W7b（2026-12-17）：修復 Kyverno v1.20 RBAC 斷裂（admission/background controller 全掛）。
+#
+# 根因：manifests.yaml（helm template 上游 chart 渲染產物）裡，綁給各 controller SA 的
+#   主 ClusterRole（kyverno:admission-controller / kyverno:background-controller /
+#   kyverno:cleanup-controller / kyverno:reports-controller）全是 0 rules；實際權限落在
+#   同名的 「:core」 ClusterRole（admission:core 14 rules、background:core 14 rules…），
+#   但這些 :core ClusterRole 沒有任何 ClusterRoleBinding —— 全部孤兒。
+#   HE 包當初是 ad-hoc 套对了 RBAC、未回寫 git；platform-kyverno 长期被 legacy-policy
+#   upgrade hook 背壓、从未真正完成一次 sync。W7b 解除 hook 背壓 + nudge sync 後，
+#   第一次真正把（壞的）git manifests 套上 live → SA 瞬間失去所有權限：
+#     - admission-controller：readiness /health/readiness 回 500（globalcontextentries 等
+#       informer 無法 sync）→ 全部 pod 0/1 → kyverno-svc 無 ready endpoint。
+#     - background-controller：啟動 sanity check「get customresourcedefinitions」被拒 → CrashLoop。
+#     - webhook failurePolicy=Fail + 無 endpoint → 非排除 namespace 的资源 create/update 被挡（fail-closed）。
+#
+# 修復：把孤兒 :core ClusterRole 綁回對應 ServiceAccount。純新增、复用既有 git 定义的 CR、
+#   不改動任何既有資源，最低風險。cleanup/reports controller 現仍 1/1 Running（其启动检查
+#   较宽），暂不动；如后续出现同类权限错误，比照办理。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno:admission-controller:core
+  labels:
+    app.kubernetes.io/name: kyverno
+    app.kubernetes.io/component: admission-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno:admission-controller:core
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-admission-controller
+    namespace: kyverno
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno:background-controller:core
+  labels:
+    app.kubernetes.io/name: kyverno
+    app.kubernetes.io/component: background-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno:background-controller:core
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: kyverno
+---
+# WORKPKG-W7d（2026-12-17）：比照上方辦理 — cleanup/reports controller 的 :core ClusterRole
+# 同樣缺乏 ClusterRoleBinding（孤兒）。d9cc6c3 投遞後，cleanup/reports controller 啟動檢查
+# 觸發同類 RBAC 錯誤（cleanup：namespaces/globalcontextentries forbidden；reports：
+# customresourcedefinitions get forbidden）→ 兩者 CrashLoop → Argo sync 卡在
+# 「waiting for healthy state of apps/Deployment/kyverno-cleanup-controller」。
+# 修復：將孤兒 kyverno:cleanup-controller:core / kyverno:reports-controller:core 綁回對應 SA。
+# 純新增、重用既有 git 定義的 CR，最低風險。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno:cleanup-controller:core
+  labels:
+    app.kubernetes.io/name: kyverno
+    app.kubernetes.io/component: cleanup-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno:cleanup-controller:core
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-cleanup-controller
+    namespace: kyverno
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno:reports-controller:core
+  labels:
+    app.kubernetes.io/name: kyverno
+    app.kubernetes.io/component: reports-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno:reports-controller:core
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-reports-controller
+    namespace: kyverno

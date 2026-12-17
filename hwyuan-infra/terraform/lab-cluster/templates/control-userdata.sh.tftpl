@@ -1,0 +1,87 @@
+#!/bin/bash
+# RKE2 server userdata（0.20 定案版；对应 Lab 現況 lab/control-userdata.sh 的正式化）
+# Terraform 變數注入改用單錢號大括號語法；雙錢號輸出字面量供 shell 執行期展開。
+# （WORKPKG-HJ 修正：原雙錢號注入線誤寫，實際渲染成 shell 未綁定變數，set -u 即報錯；RKE2_TOKEN 線另有字元損毀，已還原。）
+set -euxo pipefail
+
+export PATH=/usr/local/bin:$PATH
+RKE2_VERSION="${rke2_version}"
+RKE2_TOKEN="${rke2_token}"
+TLS_SAN="${tls_san}"
+NLB_DNS="${nlb_dns}"
+ETCD_VOL_TAG="${etcd_vol_tag}"
+REGION="$${AWS_REGION:-us-west-2}"
+
+# --- 1. etcd 資料卷：依 tag 找到、attach、掛載（冪等） -------------------
+TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+VOL_ID=$(aws ec2 describe-volumes --region "$REGION" \
+  --filters "Name=tag:Name,Values=$ETCD_VOL_TAG" "Name=availability-zone,Values=$AZ" \
+  --query 'Volumes[0].VolumeId' --output text 2>/dev/null || echo "")
+if [ "$VOL_ID" != "None" ] && [ -n "$VOL_ID" ]; then
+  ATTACHED_TO=$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$VOL_ID" \
+    --query 'Volumes[0].Attachments[0].InstanceId' --output text 2>/dev/null || echo "")
+  if [ "$ATTACHED_TO" != "None" ] && [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+    aws ec2 detach-volume --region "$REGION" --volume-id "$VOL_ID" || true
+    sleep 20
+  fi
+  if [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+    aws ec2 attach-volume --region "$REGION" --volume-id "$VOL_ID" --instance-id "$INSTANCE_ID" --device /dev/sdf || true
+    for i in $(seq 1 30); do [ -e /dev/sdf ] && break; sleep 2; done
+  fi
+  mkdir -p /var/lib/rancher/rke2
+  if ! blkid /dev/sdf >/dev/null 2>&1; then
+    mkfs.ext4 -L etcd-data /dev/sdf
+  fi
+  if ! mountpoint -q /var/lib/rancher/rke2; then
+    echo "/dev/sdf /var/lib/rancher/rke2 ext4 defaults,nofail 0 2" >> /etc/fstab
+    mount /var/lib/rancher/rke2 || true
+  fi
+fi
+
+# --- 2. RKE2 安装 -------------------------------------------------------
+curl -sfL https://get.rke2.io | sh -s - server --version "$RKE2_VERSION"
+systemctl enable rke2-server.service
+
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+tls-san:
+  - $TLS_SAN
+# 注意（Lab 實測教訓，見 lab/DEPLOY_STATE.md）：
+# 不设 node-external-ip —— 會导致 kube-proxy 把 ClusterIP 指向公网 IP，
+# hairpin 不通使 CNI 安装失败。外部存取靠 NLB/NodePort。
+write-kubeconfig-mode: "0644"
+node-label:
+  - "node-role.hwyuan.uk/control-plane=true"
+# 0.26 資源硬化（參數名依 WORKPKG-CF.md 修正版，SSM 實套驗證 2026-12-16）：
+kubelet-arg:
+  - "system-reserved=cpu=200m,memory=500Mi,ephemeral-storage=1Gi"
+  - "kube-reserved=cpu=200m,memory=500Mi"
+  - "eviction-hard=nodefs.available<1Gi,imagefs.available<1Gi"
+  - "pod-max-pids=4096"
+  # WORKPKG-RC5（PD-2 緊急5）：根碟 30G→60G 線上擴容；image GC 門檻收緊（kubelet 預設 high=85/low=80）。
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+# 0.27 CCM enable（WORKPKG-LG；RKE2 官方 server_config/advanced 文件查证 2026-12-16）：
+# disable-cloud-controller 为 Critical Configuration Value，所有 server 节点必须同值。
+disable-cloud-controller: false
+enable-servicelb: true
+cloud-provider-name: aws
+# 配套：控制節點 instance profile 挂 rke2-ccm IAM policy＋子網 ELB discovery tags
+# （hwyuan-infra/terraform/rke2-ccm/；config/ccm-config.yaml 为同源片段）。
+EOF
+
+systemctl start rke2-server.service
+
+# --- 3. 等待 API 就绪 ----------------------------------------------------
+for i in $(seq 1 60); do
+  if curl -sk https://127.0.0.1:6443/readyz | grep -q ok; then break; fi
+  sleep 10
+done
+
+# 0.27 CCM：正式環境在 RKE2 启用 cloud-controller-manager（disable-cloud-controller: false）；
+# Lab 簡化部署不启用（service type LoadBalancer 不可用，改用 NodePort）。
+# 0.26 資源保護：kubelet-arg 已於上方 config.yaml 落地
+# （參數名依 WORKPKG-CF.md 修正版；WORKPKG-HJ 一致化）。

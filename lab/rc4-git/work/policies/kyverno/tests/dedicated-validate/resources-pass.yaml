@@ -1,0 +1,12 @@
+# 合規：nodeSelector 指向自己租戶（tenant 變數解析成功時）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dedicated-ok
+  namespace: t-dedicated1
+spec:
+  nodeSelector:
+    node-restriction.kubernetes.io/tenant: t-dedicated1
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/tenants/t-dedicated1/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

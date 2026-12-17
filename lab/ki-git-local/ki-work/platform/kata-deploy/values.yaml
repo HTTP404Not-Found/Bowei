@@ -1,0 +1,25 @@
+# 任務 1.12：kata-deploy 4.4.0 Helm chart 渲染參數（GitOps 記錄用）。
+# 官方 chart 本身不入 repo（含 NFD 子 chart，體積大）；此檔記錄渲染kata-deploy.yaml所用參數。
+# 重點：k8sDistribution=rke2；deploymentMode=daemonset（常駐 DS，符合 GitOps 期望模型）；
+#   只啟用 qemu-runtime-rs shim（4.x 預設，Rust runtime）；
+#   runtimeClasses.createDefault=true + defaultName=kata → 建立名爲 kata 的 RuntimeClass
+#   （handler=kata-qemu-runtime-rs，含 overhead 320Mi/250m 與 pool=shared nodeSelector）；
+#   NFD 子 chart 停用（集群未装 NFD，虛擬化偵測改用 manual labeling，見 README）。
+k8sDistribution: rke2
+deploymentMode: daemonset
+shims:
+  disableAll: true
+  qemu-runtime-rs:
+    enabled: true
+    runtimeClass:
+      nodeSelector:
+        node-restriction.kubernetes.io/pool: shared
+runtimeClasses:
+  enabled: true
+  createDefault: true
+  defaultName: kata
+  overheadEnabled: true
+node-feature-discovery:
+  enabled: false
+monitor:
+  enabled: false

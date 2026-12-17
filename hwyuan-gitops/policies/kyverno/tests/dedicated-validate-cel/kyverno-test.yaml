@@ -1,0 +1,55 @@
+# 任務 1.18（遷移／WORKPKG-HE）：dedicated-validate-cel ValidatingPolicy CLI 測試。
+# 格式：cli.kyverno.io/v1alpha1 Test（he-exp2/t1 已驗證模式）。
+# namespaceSelector（tier=dedicated）經 values.namespaceSelector 提供（CLI v1.20.0 限制：
+# clusterResources／resources 的 Namespace 不會解析 namespaceSelector；同 legacy 机制）。
+# t-shared1 一併列入 values，使 skip 斷言驗證「selector 不匹配→Excluded」路徑。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: dedicated-validate-cel
+policies:
+  - ../../dedicated-validate-cel.yaml
+values:
+  namespaceSelector:
+    - name: t-dedicated1
+      labels:
+        platform.hwyuan.uk/tier: dedicated
+        platform.hwyuan.uk/tenant: t-dedicated1
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+resources:
+  - resources-pass.yaml
+  - resources-deny.yaml
+  - resources-skip.yaml
+results:
+  # 合法：nodeSelector 指向自己租戶；無 nodeSelector
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: dedicated-validate-cel
+    resources:
+      - t-dedicated1/dedicated-ok
+      - t-dedicated1/dedicated-no-nodeselector
+    result: pass
+  # 拒絕：nodeSelector 指向其他租戶
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: dedicated-validate-cel
+    resources:
+      - t-dedicated1/deny-cross-tenant
+    result: fail
+  # 拒絕：設定 nodeName
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: dedicated-validate-cel
+    resources:
+      - t-dedicated1/deny-nodename
+    result: fail
+  # 跳過：tier=shared namespace 不符 namespaceSelector（Excluded）
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: dedicated-validate-cel
+    resources:
+      - t-shared1/skip-pod
+    result: skip

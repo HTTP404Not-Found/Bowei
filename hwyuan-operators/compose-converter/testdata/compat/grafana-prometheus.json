@@ -1,0 +1,84 @@
+{
+  "name": "fixture-monitoring",
+  "networks": {
+    "default": {
+      "name": "fixture-monitoring_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "grafana": {
+      "command": null,
+      "depends_on": {
+        "prometheus": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "image": "grafana/grafana:11.2.0",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3001",
+          "protocol": "tcp"
+        }
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "grafana_data",
+          "target": "/var/lib/grafana",
+          "volume": {}
+        }
+      ]
+    },
+    "prometheus": {
+      "command": null,
+      "entrypoint": null,
+      "image": "prom/prometheus:v2.54.1",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 9090,
+          "published": "9090",
+          "protocol": "tcp"
+        }
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/home/ubuntu/.hermes/profiles/mian/cache/scratch/compose-normalizer-run-5fvwlxy3/prometheus.yml",
+          "target": "/etc/prometheus/prometheus.yml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "prom_data",
+          "target": "/prometheus",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "grafana_data": {
+      "name": "fixture-monitoring_grafana_data"
+    },
+    "prom_data": {
+      "name": "fixture-monitoring_prom_data"
+    }
+  }
+}

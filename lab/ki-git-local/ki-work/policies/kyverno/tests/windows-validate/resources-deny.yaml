@@ -1,0 +1,63 @@
+# 不合規情境（預期被拒）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostprocess
+  namespace: t-win1
+spec:
+  os:
+    name: windows
+  runtimeClassName: windows-2022
+  containers:
+    - name: hp
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore:ltsc2022
+      securityContext:
+        windowsOptions:
+          hostProcess: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-privileged
+  namespace: t-win1
+spec:
+  os:
+    name: windows
+  runtimeClassName: windows-2022
+  containers:
+    - name: priv
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore:ltsc2022
+      securityContext:
+        privileged: true
+---
+# Linux Pod 誤用 windows-2022 RuntimeClass（spec.os.name 非 windows）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-linux-wrong-rc
+  namespace: t-win1
+spec:
+  runtimeClassName: windows-2022
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 工作包 HS 新增：HostProcess 藏於 initContainers（legacy 版只查 containers[]，會漏擋）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostprocess-init
+  namespace: t-win1
+spec:
+  os:
+    name: windows
+  runtimeClassName: windows-2022
+  initContainers:
+    - name: hp-init
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore:ltsc2022
+      securityContext:
+        windowsOptions:
+          hostProcess: true
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore:ltsc2022

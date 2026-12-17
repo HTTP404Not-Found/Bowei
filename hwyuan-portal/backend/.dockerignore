@@ -1,0 +1,5 @@
+# WORKPKG-MD：缩减 build context（映像内容不变；Dockerfile 只 COPY app/alembic/data）
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,22 @@
+%% 來源：architecture.md 第 8 張圖，改圖請兩邊一起改
+stateDiagram-v2
+    state "讀取 IMDS 的 hostname 與 AZ" as ReadIMDS
+    state "從 Secrets Manager 取得 server token 與 agent token" as GetToken
+    state "掛上可用區 a 的 etcd 資料卷（EBS，依 tag 尋找）" as Attach
+    state "檢查資料卷與 SSM 初始化旗標" as Check
+    state "建立新叢集（不帶 server 參數）" as Init
+    state "寫入 SSM 旗標" as WriteFlag
+    state "rke2 server --cluster-reset<br/>以本機資料重設成員（IP 已改變）" as Reset
+    state "從 S3 快照 cluster-reset 還原" as Restore
+    state "運作中" as Running
+    [*] --> ReadIMDS
+    ReadIMDS --> GetToken
+    GetToken --> Attach
+    Attach --> Check
+    Check --> Init: 資料卷是空的且旗標不存在（第一次建立）
+    Check --> Reset: 資料卷有資料（實例被替換）
+    Check --> Restore: 資料卷是空的但旗標存在（資料卷遺失）
+    Init --> WriteFlag
+    WriteFlag --> Running
+    Reset --> Running
+    Restore --> Running

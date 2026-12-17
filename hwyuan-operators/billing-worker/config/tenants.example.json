@@ -1,0 +1,12 @@
+{
+  "tenants": [
+    {
+      "tenant": "demo-lab",
+      "namespace": "demo",
+      "balance": "10.00",
+      "cpu_cores": "1",
+      "mem_gb": "2",
+      "replicas": 3
+    }
+  ]
+}

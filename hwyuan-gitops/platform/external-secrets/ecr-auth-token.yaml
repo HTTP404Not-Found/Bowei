@@ -1,0 +1,17 @@
+# 任務 1.8：ECRAuthorizationToken generator（DoD：「產生 Argo CD 的 ECR OCI repo
+# 憑證並定期輪替」）
+# CRD schema（manifests.yaml ecrauthorizationtokens.generators.external-secrets.io）：
+# spec required=[region]，選填 auth／role／scope。auth 省略 → 節點角色（IMDS，
+# 與 ClusterSecretStore 同偏差）；token 輪替由 generator controller 維護
+# （ECR authorization token 效期 12h）。
+# 剩（本包无法完成、記未完成）：Argo CD 端 consumes 接線需要
+# (a) ECR repo 建立、(b) gitops repo push（bootstrap 的 REPLACE_OWNER placeholder）；
+# WORKPKG-HX 實測「ArgoCD 無 repositories」→ 本檔只補 repo 端 generator manifest，
+# 端到端（Argo CD 可讀 charts/generic-app）待 owner 決策後驗證。
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: argocd-ecr-auth
+  namespace: argocd
+spec:
+  region: us-west-2

@@ -1,0 +1,31 @@
+# 任務 1.18（遷移／WORKPKG-HE）：dedicated-with-existing 突變後期望（全量比對）。
+# 既有 nodeSelector／toleration 保留，僅附加租戶专属設定（GF §3.2 不覆蓋）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dedicated-with-existing
+  namespace: t-dedicated1
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-restriction.kubernetes.io/tenant
+                operator: In
+                values:
+                  - t-dedicated1
+  containers:
+    - name: app
+      image: nginx
+  nodeSelector:
+    node-restriction.kubernetes.io/tenant: t-dedicated1
+  tolerations:
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: dedicated
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/tenant
+      operator: Equal
+      value: t-dedicated1

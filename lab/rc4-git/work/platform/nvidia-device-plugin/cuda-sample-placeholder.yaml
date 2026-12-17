@@ -1,0 +1,31 @@
+# 任務 1.29（WORKPKG-NX 自 nvidia-device-plugin.yaml 拆出）：runtimeClassName: nvidia
+# 的 CUDA 範例（placeholder，GPU 節點就緒後啟用）。
+# 映像必須帶 digest（VAP tenant-image-source 要求）；REPLACE_* 待 GPU 環境實測時回填。
+#
+# ⚠️ 本檔刻意不列入 kustomization.yaml resources：
+#   WORKPKG-BW 已將此 Job 自集群刪除（Lab 無 GPU 節點，Pending 屬噪音）；
+#   留在 resources 會讓下一次 apply 重建 Pending Job（repo 與集群漂移）。
+#   GPU 節點就緒後：回填 image digest（REPLACE_*）→ 加入 resources → 启用驗證
+#   「nvidia.com/gpu 資源曝光＋CUDA 範例可執行」（DoD 第二段）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cuda-sample-placeholder
+  namespace: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+    hwyuan.uk/note: "placeholder：GPU 節點就緒前不要啟用；租戶提交時應經 generic-app chart（H 包）產生，此處僅驗證平台層"
+spec:
+  template:
+    spec:
+      runtimeClassName: nvidia
+      restartPolicy: Never
+      nodeSelector:
+        hwyuan.uk/node-class: gpu
+      containers:
+        - name: cuda-sample
+          image: nvidia/cuda:REPLACE_TAG@sha2…6:REPLACE
+          command: ["nvidia-smi"]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

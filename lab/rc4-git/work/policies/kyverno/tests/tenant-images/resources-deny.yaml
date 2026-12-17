@@ -1,0 +1,65 @@
+# 不合規：只有 tag、無 digest。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-no-digest
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/nginx:1.27
+---
+# 不合規：非允許前綴（外部 registry）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-bad-prefix
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: evil.example.com/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 不合規：前綴允許但缺 digest。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-mirror-no-digest
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/ghcr/alpine:latest
+---
+# 不合規：佔位字映像（已配置狀態下不再放行）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-placeholder-image
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 不合規：他人租戶路徑（tenants/t-other/ 不在自己 tenants/t-shared1/ 下）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-other-tenant
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/tenants/t-other/app@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+---
+# 不合規：帳號正確但 region 錯誤。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-wrong-region
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

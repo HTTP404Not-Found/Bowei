@@ -1,0 +1,151 @@
+# WORKPKG-UA5（2026-12-17）— 任務 1.6／1.6b：console 流量走 Traefik 入口＋啟用 1.6b 安全鏈。
+#
+# 背景：
+# - middlewares.yaml 的 5 支 Middleware 在 traefik ns；Traefik v3 的 IngressRoute middleware
+#   只能引用「同 namespace」物件（跨 ns 無語法），故本檔在 hwyuan-portal ns（console
+#   frontend/backend 實際所在）建立同名複本，供下方 IngressRoute console 引用。
+# - 與 traefik ns 版本唯一的刻意差異：不設 contentSecurityPolicy。
+#   原因：Traefik headers middleware 以 Set「覆寫」後端回應標頭；console 前端（Next.js）
+#   middleware.ts 已發出 nonce 型 CSP（script-src 'self' 'nonce-…'），若代理層再覆寫為
+#   script-src 'self'（無 nonce）會擋掉 Next 的內聯 boot script（self.__next_f.push），
+#   導致頁面無法 hydrate。CSP 由應用層維持（最終回應仍帶 CSP，securityheaders 類工具
+#   可驗）；代理層強制 HSTS／X-Frame-Options／nosniff／Referrer-Policy／Server 覆寫。
+# - 日後修改 platform/traefik-security/middlewares.yaml 時，须同步本檔（兩處互為對照）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-security-headers
+  namespace: hwyuan-portal
+  annotations:
+    hwyuan.uk/sync-source: "platform/traefik-security/middlewares.yaml（不含 contentSecurityPolicy，見檔頭）"
+spec:
+  headers:
+    # HSTS（DoD：console 的 HSTS）
+    stsSeconds: 31536000          # 1 年
+    stsIncludeSubdomains: true
+    forceSTSHeader: true          # 即使非 HTTPS 響應也帶上 STS（經 ALB 轉發時安全）
+    # CSP 刻意不在此設定 — 見檔頭（應用層 nonce CSP 較嚴，代理層覆寫反而更弱且會壞頁）
+    # frame-ancestors 'none'（DoD）＋ X-Frame-Options（舊瀏覽器兼容）
+    customFrameOptionsValue: "DENY"
+    frameDeny: true
+    contentTypeNosniff: true      # X-Content-Type-Options: nosniff（DoD）
+    browserXssFilter: true
+    referrerPolicy: "strict-origin-when-cross-origin"
+    customResponseHeaders:
+      # DoD：移除平台 Server 版本標頭。headers middleware 無法刪除後端標頭，只能覆寫為通用值。
+      Server: "reverse-proxy"
+---
+# 限流（DoD：每來源 IP）— 與 traefik ns 版同規格。
+# 注：來源 IP 的正確性依赖 platform/traefik websecure entrypoint 的
+# forwardedHeaders.trustedIPs=172.31.0.0/16（UA5 已加入 values.yaml/manifests.yaml）；
+# 否则 ALB 的 X-Forwarded-For 不被信任，depth:1 会抓到 ALB 節點 IP（所有用戶共享同一桶）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-rate-limit
+  namespace: hwyuan-portal
+spec:
+  rateLimit:
+    average: 100
+    burst: 200
+    sourceCriterion:
+      ipStrategy:
+        depth: 1        # ALB 為第一層代理
+---
+# 請求大小限制（DoD：請求大小依應用）— 與 traefik ns 版同規格。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-request-size
+  namespace: hwyuan-portal
+spec:
+  buffering:
+    maxRequestBodyBytes: 10485760    # 10 MiB
+    memRequestBodyBytes: 2097152     # 2 MiB
+---
+# console 鏈：安全標头 → 限流 → 請求大小（與 traefik ns 版 console-chain 同順序）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-chain
+  namespace: hwyuan-portal
+spec:
+  chain:
+    middlewares:
+      - name: console-security-headers
+      - name: console-rate-limit
+      - name: console-request-size
+---
+# console 管理路徑拒絕（DoD 1.6：ALB listener 規則與 Traefik 都拒絕 /admin*、/api/v1/admin/*）。
+# Traefik 無「deny-all」middleware：以 ipAllowList＋ never-assigned 的 TEST-NET 網段
+# （RFC 5737／RFC 3849，實體網際網路不会出現）達成拒絕——任何真實來源 IP 都不符合 → 403。
+# 第一層為 ALB fixed-response 403（見 lab/UA5-EDGE-CHANGES.md）；本層為第二道防线
+# （防 NodePort/NLB 直連、防 ALB 規則日後 drift）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: console-admin-deny
+  namespace: hwyuan-portal
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.0.2.0/24      # TEST-NET-1（RFC 5737， never assigned）
+      - 198.51.100.0/24   # TEST-NET-2（RFC 5737）
+      - 203.0.113.0/24    # TEST-NET-3（RFC 5737）
+    rejectStatusCode: 403
+---
+# console IngressRoute（DoD 1.6：console.hwyuan.uk → ALB → Traefik websecure → frontend）。
+# ALB 端配套（cloud 側，指令見 lab/UA5-EDGE-CHANGES.md）：
+# - 新 forward rule：host=console.hwyuan.uk → hwyuan-console-traefik-tg（HTTPS:30091，
+#   4 個 worker 節點之 traefik websecure NodePort）。
+# - 新 deny rule（priority 較高）：host=console.hwyuan.uk 且 path /admin*、/api/v1/admin*、
+#   /v1/admin* → fixed-response 403。
+# - 原 default rule（direct console-tg-http NodePort 30090）改 fixed-response 403 →
+#   tenant/未知 Host 在 ALB 层即被拒（DoD：租戶子網域無法經 ALB 存取 console）。
+# backend 引用 hwyuan-portal 现有 Service：frontend(3000)；/api/*、/v1/* 的 rewrite 由
+# frontend next.config.js 处理（與現況相同，本 route 不改應用層路徑）。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: console
+  namespace: hwyuan-portal
+  labels:
+    app.kubernetes.io/instance: platform-traefik-security
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    # 管理路徑拒絕（priority 100 高於主路由 10）
+    - kind: Rule
+      match: Host(`console.hwyuan.uk`) && PathPrefix(`/admin`)
+      priority: 100
+      middlewares:
+        - name: console-admin-deny
+      services:
+        - name: frontend
+          port: 3000
+    - kind: Rule
+      match: Host(`console.hwyuan.uk`) && PathPrefix(`/api/v1/admin`)
+      priority: 100
+      middlewares:
+        - name: console-admin-deny
+      services:
+        - name: frontend
+          port: 3000
+    - kind: Rule
+      match: Host(`console.hwyuan.uk`) && PathPrefix(`/v1/admin`)
+      priority: 100
+      middlewares:
+        - name: console-admin-deny
+      services:
+        - name: frontend
+          port: 3000
+    # console 主路由：1.6b 安全鏈（標头 → 限流 → 請求大小）
+    - kind: Rule
+      match: Host(`console.hwyuan.uk`)
+      priority: 10
+      middlewares:
+        - name: console-chain
+      services:
+        - name: frontend
+          port: 3000

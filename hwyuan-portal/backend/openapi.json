@@ -1,0 +1,7345 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "hwyuan-portal-api",
+    "description": "hwyuan-portal backend API (skeleton for tasks 1.31/1.32/1.33/1.38/1.39, extended with 1.43d/1.53/1.54/1.62)",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenants": {
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "Register Tenant",
+        "description": "First-login tenant creation: validate username, create tenant,\nnamespace and quota ready.",
+        "operationId": "register_tenant_v1_tenants_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/me": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "Get My Tenant",
+        "operationId": "get_my_tenant_v1_tenants_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Request Account Deletion",
+        "description": "帳號刪除申請：回傳清理 task list，不真刪。\n\n实际资源清理（k8s namespace、ECR、Secrets Manager、DNS、Cognito）\n由部署層的非同步 worker 依 tasks 執行；API 層只負責盤點與記錄。",
+        "operationId": "request_account_deletion_v1_tenants_me_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/{username}": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "Get Tenant",
+        "operationId": "get_tenant_v1_tenants__username__get",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/export": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Export My Data",
+        "description": "匯出租戶自己的 apps 與 settings（不含任何秘密素材）。",
+        "operationId": "export_my_data_v1_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tenants/me/audit-logs": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "My Audit Logs",
+        "description": "租戶查詢自身範圍之稽核紀錄（不含平台內部條目；上限 1000）。",
+        "operationId": "my_audit_logs_v1_tenants_me_audit_logs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "List Apps",
+        "operationId": "list_apps_v1_apps_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Apps V1 Apps Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Create App",
+        "operationId": "create_app_v1_apps_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{app_id}:preview": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Preview App",
+        "description": "1.53 preview: cost delta + quota check for a candidate change.\n\nRegistered before /{app_id} on purpose: Starlette matches routes in\nregistration order and /{app_id} would otherwise swallow \"<id>:preview\".\n\nNothing is written. Over-quota candidates are rejected with 403;\nmanual replica changes are rejected with 400 while HPA (autoscaling)\nis enabled on the app.",
+        "operationId": "preview_app_v1_apps__app_id__preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Preview App",
+        "description": "1.53 preview: cost delta + quota check for a candidate change.\n\nRegistered before /{app_id} on purpose: Starlette matches routes in\nregistration order and /{app_id} would otherwise swallow \"<id>:preview\".\n\nNothing is written. Over-quota candidates are rejected with 403;\nmanual replica changes are rejected with 400 while HPA (autoscaling)\nis enabled on the app.",
+        "operationId": "preview_app_v1_apps__app_id__preview_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}:restart": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Restart App",
+        "description": "1.43／工作包 MJ：重啟应用。\n\n語意：不變更期望規格（desired state），而是（1）累計 ``run_options``\n的重啟計數與時間戳、（2）寫 audit（``app.restart``）＋事件\n（``app.restarted``）、（3）best-effort 向 Argo CD 重新 apply\n（memory backend 預設；失败只寫 ``app.reconcile_failed`` audit）。\n實際 pod 重建由 operator／reconciler 端接手（DB 為 source of truth）。",
+        "operationId": "restart_app_v1_apps__app_id__restart_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppRestartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}:run-job": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Run Job",
+        "description": "1.43／工作包 MJ：對应用触发一次 job 執行。\n\n建立一筆 ``JobRun``（status=queued）作為执行記錄；實際執行由\noperator／排程端接手（與 builds、app_reconciler 相同的委派邊界：\n本機無叢集、不得对外動作）。audit ``app.run_job``＋事件\n``app.job_queued``。不限 mode（service 应用亦可以其映像跑一次性\njob）；mode／image 快照寫入 ``detail``。",
+        "operationId": "run_job_v1_apps__app_id__run_job_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRunOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}/metrics": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "App Metrics",
+        "description": "1.43／工作包 MJ：应用資源用量指標（從 DB 聚合，无即時叢集指標）。\n\n資料來源：``usage_records``（計費管線已聚合的週期記錄）＋ ``App``\n当前配置。與 ``GET /v1/usage/summary`` 同一「portal reads its own DB\nonly」原則；``series`` 依 ``period_start`` 排序供前端畫曲線。\n``days``（1–365，預設 30）界定查詢視窗。",
+        "operationId": "app_metrics_v1_apps__app_id__metrics_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMetricsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Get App",
+        "operationId": "get_app_v1_apps__app_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Update App",
+        "operationId": "update_app_v1_apps__app_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Delete App",
+        "operationId": "delete_app_v1_apps__app_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/catalog/search": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Catalog Search",
+        "description": "Docker Hub repository search backed by the cached search service.",
+        "operationId": "catalog_search_v1_catalog_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Docker Hub 搜尋關鍵字",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Docker Hub 搜尋關鍵字"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "回傳筆數上限（1-100）",
+              "default": 20,
+              "title": "Limit"
+            },
+            "description": "回傳筆數上限（1-100）"
+          },
+          {
+            "name": "use_cache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "是否使用 TTL 快取",
+              "default": true,
+              "title": "Use Cache"
+            },
+            "description": "是否使用 TTL 快取"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Catalog Search V1 Catalog Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/catalog/templates": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Templates",
+        "description": "List (optionally filtered) curated templates.",
+        "operationId": "list_templates_v1_catalog_templates_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "free-text 比對 id/name/image/description",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "free-text 比對 id/name/image/description"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "web/database/queue/devops/tool",
+              "title": "Category"
+            },
+            "description": "web/database/queue/devops/tool"
+          },
+          {
+            "name": "plan",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "free/standard/pro",
+              "title": "Plan"
+            },
+            "description": "free/standard/pro"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Templates V1 Catalog Templates Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/catalog/templates/{template_id}": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Get Template",
+        "description": "Return one curated template by id; 404 when not found.",
+        "operationId": "get_template_v1_catalog_templates__template_id__get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Template V1 Catalog Templates  Template Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/registries": {
+      "get": {
+        "tags": [
+          "registries"
+        ],
+        "summary": "List Registries",
+        "operationId": "list_registries_v1_registries_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RegistryOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Registries V1 Registries Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "registries"
+        ],
+        "summary": "Create Registry",
+        "operationId": "create_registry_v1_registries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/registries/{registry_id}": {
+      "delete": {
+        "tags": [
+          "registries"
+        ],
+        "summary": "Delete Registry",
+        "operationId": "delete_registry_v1_registries__registry_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "registry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Registry Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/registries/{registry_id}/credentials": {
+      "put": {
+        "tags": [
+          "registry-credentials"
+        ],
+        "summary": "Put Credentials",
+        "description": "寫入／輪換憑證：明文進 Secrets Manager，DB 只留 reference。",
+        "operationId": "put_credentials_v1_registries__registry_id__credentials_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "registry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Registry Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryCredentialPut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryCredentialStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "registry-credentials"
+        ],
+        "summary": "Get Credentials",
+        "description": "只回狀態；任何情況下都不回明文。",
+        "operationId": "get_credentials_v1_registries__registry_id__credentials_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "registry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Registry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryCredentialStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "registry-credentials"
+        ],
+        "summary": "Delete Credentials",
+        "description": "revoke 憑證：刪除 SM secret、清空 secret_ref（冪等）。",
+        "operationId": "delete_credentials_v1_registries__registry_id__credentials_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "registry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Registry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryCredentialStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/subdomains/check/{label}": {
+      "get": {
+        "tags": [
+          "subdomains"
+        ],
+        "summary": "Check Label",
+        "description": "Validate a <app>-<user> label and report availability.",
+        "operationId": "check_label_v1_subdomains_check__label__get",
+        "parameters": [
+          {
+            "name": "label",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Label"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubdomainCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/balance": {
+      "get": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Get Balance",
+        "operationId": "get_balance_v1_billing_balance_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/topup": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Topup",
+        "description": "Stub: real top-up goes through the payment provider.",
+        "operationId": "topup_v1_billing_topup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/checkout": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Create Checkout",
+        "description": "建立儲值結帳（1.47）：回傳訂單與 ``checkout_url``。",
+        "operationId": "create_checkout_v1_billing_checkout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/webhook": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Billing Webhook",
+        "description": "服務商回呼入帳（1.47）。公開端點：安全性由服務層驗章承担。\n\n成功入帳回 200＋新餘額；重複送達冪等（不再入帳）；任何失敗回 400\n（失敗已寫 ``billing.webhook_failed`` AuditLog）。",
+        "operationId": "billing_webhook_v1_billing_webhook_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/refund": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Refund",
+        "description": "退款（1.47）：自錢包餘額扣除，寫 ``billing.refund_processed``。",
+        "operationId": "refund_v1_billing_refund_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/abuse/reports": {
+      "post": {
+        "tags": [
+          "abuse"
+        ],
+        "summary": "Create Report",
+        "description": "公開檢舉入口（任務 1.49；工作包 IM 收尾）。\n\n- ``target_app_id`` 有值時驗證應用存在（404），並記入被檢舉租戶。\n- 處理紀錄寫入 audit_logs（``abuse.report_created``，1.49 DoD）。\n- ``reporter_contact`` 可選（前端表單聯絡欄），只存 abuse_reports。",
+        "operationId": "create_report_v1_abuse_reports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbuseReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/abuse/high-risk-images": {
+      "get": {
+        "tags": [
+          "abuse"
+        ],
+        "summary": "List High Risk Images",
+        "description": "回傳 ``data/abuse.yaml`` 的高風險映像清單（deny list）。\n\n公開端點：清單內容為通用工具名稱，供部署精靈顯示與前端提示；\n實際擋線在 ``POST /v1/apps`` 與准入層（Kyverno／image-inspector）。",
+        "operationId": "list_high_risk_images_v1_abuse_high_risk_images_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HighRiskImageOut"
+                  },
+                  "type": "array",
+                  "title": "Response List High Risk Images V1 Abuse High Risk Images Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/abuse/check-image": {
+      "post": {
+        "tags": [
+          "abuse"
+        ],
+        "summary": "Check Image",
+        "description": "部署精靈 pre-check：映像引用是否命中高風險清單。",
+        "operationId": "check_image_v1_abuse_check_image_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckImageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/abuse/alerts/check": {
+      "post": {
+        "tags": [
+          "abuse"
+        ],
+        "summary": "Check Alerts",
+        "description": "依 ``data/abuse.yaml`` 門檻檢制單租戶的流量／CPU 量測。\n\n- ``metric=egress``：``value`` 為每小時出網 GiB。\n- ``metric=cpu``：``value`` 為 CPU 使用率（%），``duration_minutes``\n  為持續分鐘數（必填）。\n告警成立時寫 AuditLog（``abuse.alert_raised``）。\n物件归属：以認證 principal 对应的租戶為准（监控 ingest 可另開\nsystem 端點，見 WORKPKG-Z.md 未解決事項）。",
+        "operationId": "check_alerts_v1_abuse_alerts_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/account/verification/phone/start": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Phone Start",
+        "description": "開始手機驗證：產生 OTP 並經 ``SmsSender``（預設 Mock，**不真送 SMS**）送達。\n\n回應不含驗證碼；OTP 只存雜湊入庫（``phone_verifications``）。",
+        "operationId": "phone_start_v1_account_verification_phone_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneStartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/account/verification/phone/verify": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Phone Verify",
+        "description": "驗證 OTP。成功：``verified_at`` 落章，TrustLevel 由 new 升 standard。\n\n失敗（過期／錯誤／鎖定）回 400；尝试次數达上限時 ``detail`` 標明鎖定。",
+        "operationId": "phone_verify_v1_account_verification_phone_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneVerifyOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/audit-logs": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Audit Logs",
+        "operationId": "list_audit_logs_v1_admin_audit_logs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/nodes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Nodes",
+        "operationId": "list_nodes_v1_admin_nodes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NodeOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Nodes V1 Admin Nodes Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/nodes/{node_id}:cordon": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Cordon Node",
+        "description": "1.54: mark a node unschedulable.\n\n工作包 MF：同时对集群执行 ``kubectl cordon``（PORTAL_CLUSTER_BACKEND\n=kubectl 时；预设 mock 只记录）。集群失败回 502，portal DB 状态不变。",
+        "operationId": "cordon_node_v1_admin_nodes__node_id__cordon_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/nodes/{node_id}:uncordon": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Uncordon Node",
+        "description": "工作包 MF：同时对集群执行 ``kubectl uncordon``。",
+        "operationId": "uncordon_node_v1_admin_nodes__node_id__uncordon_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/nodes/{node_id}:drain": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Drain Node",
+        "description": "1.54: evict Pods from a node.\n\n工作包 MF：同时对集群执行 ``kubectl drain``（--ignore-daemonsets\n--delete-emptydir-data）；集群失败回 502，portal DB 状态不变。",
+        "operationId": "drain_node_v1_admin_nodes__node_id__drain_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/autoscaling/groups/{asg_name}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Autoscaling Group",
+        "operationId": "get_autoscaling_group_v1_admin_autoscaling_groups__asg_name__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asg_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Asg Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsgOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Autoscaling Group",
+        "operationId": "update_autoscaling_group_v1_admin_autoscaling_groups__asg_name__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asg_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Asg Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsgUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsgOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/rebalance": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Rebalance",
+        "description": "1.54: plan / execute / pause / resume rebalance.\n\nThreshold and pause state persist per scope (``rebalance_states``);\nevery action writes audit_logs.\n\n工作包 MF：``execute`` 不再只記錄意圖——经\n``app.services.cluster_executor.execute_rebalance()`` 對候選節點\n实际执行 cordon→drain（kubectl 或 mock，见 ``PORTAL_CLUSTER_BACKEND``），\n并把搬移结果（moved_nodes／moves）写入 audit detail 与回应。",
+        "operationId": "rebalance_v1_admin_rebalance_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebalanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebalanceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/abuse-reports": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Abuse Reports",
+        "operationId": "list_abuse_reports_v1_admin_abuse_reports_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "依狀態過濾（open/resolved/dismissed）",
+              "title": "Status"
+            },
+            "description": "依狀態過濾（open/resolved/dismissed）"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminAbuseReportOut"
+                  },
+                  "title": "Response List Abuse Reports V1 Admin Abuse Reports Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/abuse-reports/{report_id}:resolve": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resolve Abuse Report",
+        "operationId": "resolve_abuse_report_v1_admin_abuse_reports__report_id__resolve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbuseReportResolve"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAbuseReportOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/retention": {
+      "get": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Get Retention",
+        "description": "目前保留政策：各類別之保留期、刪除方式、最後 purge 時間與刪除筆數。",
+        "operationId": "get_retention_v1_admin_retention_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/retention/policies": {
+      "post": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Create Or Update Policy",
+        "description": "建立／修改保留政策（依 category upsert）；每次修改寫入 audit_logs。",
+        "operationId": "create_or_update_policy_v1_admin_retention_policies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/retention/policies/{category}": {
+      "patch": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Patch Policy",
+        "operationId": "patch_policy_v1_admin_retention_policies__category__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Category"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/retention/purge": {
+      "post": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Trigger Purge",
+        "description": "手動觸發一次性 purge。\n\n預設 ``dry_run=true`` 只回傳將刪除之筆數與範圍，不實際刪除；\n僅 ``delete_method=purge_job`` 的類別（目前僅 audit_logs）可由 API purge，\n其他類別由基礎設施端（compactor／lifecycle）執行刪除。",
+        "operationId": "trigger_purge_v1_admin_retention_purge_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "audit_logs",
+              "title": "Category"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Dry Run"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/audit-logs/export": {
+      "get": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Export Audit Logs",
+        "description": "依條件（時間範圍、租戶、action）匯出稽核日誌，供法律程序與外部稽核。",
+        "operationId": "export_audit_logs_v1_admin_audit_logs_export_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant Id"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1000,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/legal-holds": {
+      "get": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "List Legal Holds",
+        "operationId": "list_legal_holds_v1_admin_legal_holds_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "include_released",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Released"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Create Legal Hold",
+        "description": "設定 legal hold（案號、範圍、起始日）；生效中暫停自動刪除。",
+        "operationId": "create_legal_hold_v1_admin_legal_holds_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/legal-holds/{hold_id}": {
+      "delete": {
+        "tags": [
+          "retention"
+        ],
+        "summary": "Release Legal Hold",
+        "description": "解除 legal hold；解除後，超過保留期之資料於下次 purge 刪除。",
+        "operationId": "release_legal_hold_v1_admin_legal_holds__hold_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hold_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Hold Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/cost-guard": {
+      "get": {
+        "tags": [
+          "cost-guard"
+        ],
+        "summary": "Get Guard",
+        "operationId": "get_guard_v1_admin_cost_guard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/cost-guard/check": {
+      "post": {
+        "tags": [
+          "cost-guard"
+        ],
+        "summary": "Run Check",
+        "description": "執行成本保護檢查；任一項超過上限 → PAUSE 並寫 audit_logs。",
+        "operationId": "run_check_v1_admin_cost_guard_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/cost-guard/{tenant_id}/resume": {
+      "post": {
+        "tags": [
+          "cost-guard"
+        ],
+        "summary": "Resume Guard",
+        "description": "人工／帳務恢復：解除 PAUSE（叢集端實際恢復由 operators 接手）。",
+        "operationId": "resume_guard_v1_admin_cost_guard__tenant_id__resume_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/stream": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Stream Events",
+        "operationId": "stream_events_v1_events_stream_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/events/stream": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Stream Admin Events",
+        "operationId": "stream_admin_events_v1_admin_events_stream_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/stacks": {
+      "get": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "List Stacks",
+        "operationId": "list_stacks_v1_stacks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StackOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Stacks V1 Stacks Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Create Stack",
+        "operationId": "create_stack_v1_stacks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/stacks/{stack_id}": {
+      "get": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Get Stack",
+        "operationId": "get_stack_v1_stacks__stack_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stack Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Delete Stack",
+        "operationId": "delete_stack_v1_stacks__stack_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stack Id"
+            }
+          },
+          {
+            "name": "confirm_persistent_volumes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Confirm Persistent Volumes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stacks/{stack_id}:update": {
+      "patch": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Update Stack",
+        "operationId": "update_stack_v1_stacks__stack_id__update_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stack Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StackUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stacks/{stack_id}:diff": {
+      "post": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Diff Stack",
+        "operationId": "diff_stack_v1_stacks__stack_id__diff_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stack Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StackUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackDiffOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stacks/{stack_id}/compose.yaml": {
+      "get": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Export Compose",
+        "operationId": "export_compose_v1_stacks__stack_id__compose_yaml_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stack Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stacks:convert": {
+      "post": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Convert Compose",
+        "description": "Convert a docker-compose style JSON body into a stack definition.\n\nInput: {\"services\": {\"web\": {\"image\": ..., \"environment\": {...}, ...}},\n        \"volumes\": {\"data\": {...}}}\nOutput: {\"services\": [...], \"volumes\": [...]}",
+        "operationId": "convert_compose_v1_stacks_convert_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/logs": {
+      "get": {
+        "tags": [
+          "streams"
+        ],
+        "summary": "App Logs Snapshot",
+        "description": "REST 日誌快照（task 1.40）：收集 streamer 的 frames 一次回傳。\n\n後端由 ``K8S_LOG_BACKEND`` 決定（mock／kubectl）；``follow`` 在 REST\n語意下恆為 false（快照）。kubectl 後端失敗時回 502。",
+        "operationId": "app_logs_snapshot_v1_apps__app_id__logs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          },
+          {
+            "name": "tail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 0,
+              "default": 100,
+              "title": "Tail"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "RFC3339 起時時間",
+              "title": "Since"
+            },
+            "description": "RFC3339 起時時間"
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Container"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response App Logs Snapshot V1 Apps  App Id  Logs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}/attach": {
+      "post": {
+        "tags": [
+          "streams"
+        ],
+        "summary": "App Attach",
+        "description": "interactive 模式 attach 入口（工作包 MK：真實 exec 已接線）。\n\n授權檢查完整執行（401／404 語意同其他 REST 端點）；attach 只允許\n``mode=INTERACTIVE`` 的應用（其他模式回 400）。\n\nBackend 由 ``K8S_EXEC_BACKEND`` 決定（預設 ``mock``）：\n\n- ``mock``（預設）：``get_exec_client()`` 回傳\n  ``NotImplementedExecClient`` → 授權通過後回 501，意圖寫入 audit\n  （``app.attach``，``implemented: false``）。\n- ``kubernetes``：``KubernetesExecClient``（``k8s_exec_real.py``，\n  kubernetes.aio WebSocket ``v4.channel.k8s.io``）解析 tenant\n  namespace 內的 Running pod 後開啟 exec／attach session：\n  * 有 ``command``：等待執行結束（``timeout`` 秒上限），回 200 附\n    ``exit_code``／``timed_out``／``stdout``／``stderr``；\n  * 無 ``command``：attach-to-main-process 探測（開啟即驗證、不讀\n    串流），回 200。\n  audit 記錄 ``implemented: true`` 與 pod／結束碼。\n\n錯誤映射：pod 不存在 → 404；k8s API／WS 連線失敗 → 502；\nkubeconfig 缺失／kubernetes 套件未裝 → 503。",
+        "operationId": "app_attach_v1_apps__app_id__attach_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Container"
+            }
+          },
+          {
+            "name": "command",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "attach 指令（空白分隔）",
+              "title": "Command"
+            },
+            "description": "attach 指令（空白分隔）"
+          },
+          {
+            "name": "timeout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 300,
+              "exclusiveMinimum": 0,
+              "description": "指令模式等待上限（秒）",
+              "default": 30.0,
+              "title": "Timeout"
+            },
+            "description": "指令模式等待上限（秒）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response App Attach V1 Apps  App Id  Attach Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}/domains": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Add Domain",
+        "operationId": "add_domain_v1_apps__app_id__domains_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "List Domains",
+        "operationId": "list_domains_v1_apps__app_id__domains_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DomainOut"
+                  },
+                  "title": "Response List Domains V1 Apps  App Id  Domains Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}/domains/{domain_id}:verify": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Verify Domain",
+        "operationId": "verify_domain_v1_apps__app_id__domains__domain_id__verify_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          },
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Domain Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainVerifyOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps/{app_id}/domains/{domain_id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Delete Domain",
+        "operationId": "delete_domain_v1_apps__app_id__domains__domain_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          },
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Domain Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dns/zones": {
+      "get": {
+        "tags": [
+          "dns"
+        ],
+        "summary": "List Zones",
+        "description": "Delegated zones and which of them are wildcard-served.",
+        "operationId": "list_zones_v1_dns_zones_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dns/records": {
+      "get": {
+        "tags": [
+          "dns"
+        ],
+        "summary": "List Records",
+        "operationId": "list_records_v1_dns_records_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Zone"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "dns"
+        ],
+        "summary": "Upsert Record",
+        "operationId": "upsert_record_v1_dns_records_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "dns"
+        ],
+        "summary": "Delete Record",
+        "operationId": "delete_record_v1_dns_records_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Zone"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "A",
+              "title": "Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/usage/summary": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Usage Summary",
+        "operationId": "usage_summary_v1_usage_summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只統計單一應用",
+              "title": "App Id"
+            },
+            "description": "只統計單一應用"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stacks:validate": {
+      "post": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Validate Compose",
+        "operationId": "validate_compose_v1_stacks_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComposeValidateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/stacks:convert-advanced": {
+      "post": {
+        "tags": [
+          "stacks"
+        ],
+        "summary": "Convert Compose Advanced",
+        "operationId": "convert_compose_advanced_v1_stacks_convert_advanced_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComposeConvertOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/builds": {
+      "get": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "List Builds",
+        "operationId": "list_builds_v1_builds_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BuildOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Builds V1 Builds Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Create Build",
+        "operationId": "create_build_v1_builds_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/builds/{job_id}": {
+      "get": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Get Build",
+        "operationId": "get_build_v1_builds__job_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/builds/{job_id}:cancel": {
+      "post": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Cancel Build",
+        "operationId": "cancel_build_v1_builds__job_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/quotas/limits": {
+      "get": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Get Limits",
+        "operationId": "get_limits_v1_quotas_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanLimitsOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/quotas/check": {
+      "post": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Check Quota",
+        "description": "驗証 kind=image（MB）或 kind=volume（GiB）是否超過方案上限。",
+        "operationId": "check_quota_v1_quotas_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/docker-run/parse": {
+      "post": {
+        "tags": [
+          "docker-run"
+        ],
+        "summary": "Parse Docker Run",
+        "description": "解析 docker run 指令＋計算派送決策（host 參數自動改派專屬節點）。",
+        "operationId": "parse_docker_run_v1_docker_run_parse_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerRunParseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DockerRunParseOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AbuseReportCreate": {
+        "properties": {
+          "target_app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target App Id"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "reporter_contact": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 253
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter Contact"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "AbuseReportCreate"
+      },
+      "AbuseReportOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "status",
+          "created_at"
+        ],
+        "title": "AbuseReportOut"
+      },
+      "AbuseReportResolve": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "pattern": "^(resolved|dismissed)$",
+            "title": "Status"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AbuseReportResolve",
+        "description": "工作包 NZ（1.49 處理紀錄）：營運結案檢舉。status 只接受 resolved／dismissed。"
+      },
+      "AccountDeletionOut": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace"
+          },
+          "ecr_prefix": {
+            "type": "string",
+            "title": "Ecr Prefix"
+          },
+          "secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Secrets"
+          },
+          "dns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dns"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/CleanupTask"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "namespace",
+          "ecr_prefix",
+          "secrets",
+          "dns",
+          "tasks"
+        ],
+        "title": "AccountDeletionOut"
+      },
+      "AdminAbuseReportOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "target_tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Tenant Id"
+          },
+          "target_app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target App Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "handled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handled By"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "status",
+          "created_at"
+        ],
+        "title": "AdminAbuseReportOut",
+        "description": "檢舉的營運視圖（含處理紀錄欄位，1.49 DoD「處理紀錄」）。"
+      },
+      "AlertCheckOut": {
+        "properties": {
+          "alerted": {
+            "type": "boolean",
+            "title": "Alerted"
+          },
+          "alert_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Type"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alerted",
+          "value",
+          "detail"
+        ],
+        "title": "AlertCheckOut"
+      },
+      "AlertCheckRequest": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "value"
+        ],
+        "title": "AlertCheckRequest"
+      },
+      "AppAutoscaling": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "min_replicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Replicas"
+          },
+          "max_replicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Replicas"
+          },
+          "target_utilization": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Utilization"
+          }
+        },
+        "type": "object",
+        "title": "AppAutoscaling",
+        "description": "1.53：PATCH /v1/apps/{id} 接受的 HPA 設定（存入 run_options）.\n\n工作包 ML：新增 target_utilization（HPA CPU 目標利用率百分比，1–100）。\n未提供時由 router 以預設值 70 補齊（僅當 enabled=True）。"
+      },
+      "AppCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "os": {
+            "$ref": "#/components/schemas/AppOS",
+            "default": "linux"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AppMode",
+            "default": "service"
+          },
+          "run_options": {
+            "$ref": "#/components/schemas/RunOptions"
+          },
+          "replicas": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Replicas",
+            "default": 1
+          },
+          "cpu_millicores": {
+            "type": "integer",
+            "maximum": 32000.0,
+            "minimum": 50.0,
+            "title": "Cpu Millicores",
+            "default": 250
+          },
+          "memory_mb": {
+            "type": "integer",
+            "maximum": 131072.0,
+            "minimum": 64.0,
+            "title": "Memory Mb",
+            "default": 256
+          },
+          "persistent": {
+            "type": "boolean",
+            "title": "Persistent",
+            "default": false
+          },
+          "image_size_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Size Mb"
+          },
+          "docker_run_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docker Run Command"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "image"
+        ],
+        "title": "AppCreate"
+      },
+      "AppMetricsOut": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "app_name": {
+            "type": "string",
+            "title": "App Name"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppStatus"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "allocation": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Allocation"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageTotalsOut"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/MetricsPoint"
+            },
+            "type": "array",
+            "title": "Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id",
+          "app_name",
+          "status",
+          "window_start",
+          "window_end",
+          "days",
+          "allocation",
+          "totals",
+          "series"
+        ],
+        "title": "AppMetricsOut",
+        "description": "``GET /v1/apps/{id}/metrics``：從 DB（usage_records＋App 配置）聚合。\n\n骨架階段无即時叢集指標（portal reads its own DB only，與 usage 服務一致）；\n``series`` 為時間序列（供前端 CPU／用量曲線），``allocation`` 為当前配置。"
+      },
+      "AppMode": {
+        "type": "string",
+        "enum": [
+          "service",
+          "job",
+          "interactive"
+        ],
+        "title": "AppMode",
+        "description": "Deployment mode of the app."
+      },
+      "AppOS": {
+        "type": "string",
+        "enum": [
+          "linux",
+          "windows"
+        ],
+        "title": "AppOS"
+      },
+      "AppOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "os": {
+            "$ref": "#/components/schemas/AppOS"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AppMode"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppStatus"
+          },
+          "run_options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Run Options"
+          },
+          "replicas": {
+            "type": "integer",
+            "title": "Replicas"
+          },
+          "cpu_millicores": {
+            "type": "integer",
+            "title": "Cpu Millicores"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "title": "Memory Mb"
+          },
+          "persistent": {
+            "type": "boolean",
+            "title": "Persistent"
+          },
+          "subdomain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdomain"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "image",
+          "os",
+          "mode",
+          "status",
+          "run_options",
+          "replicas",
+          "cpu_millicores",
+          "memory_mb",
+          "persistent",
+          "subdomain",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AppOut"
+      },
+      "AppRestartOut": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppStatus"
+          },
+          "restart_count": {
+            "type": "integer",
+            "title": "Restart Count"
+          },
+          "restarted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Restarted At"
+          },
+          "synced": {
+            "type": "boolean",
+            "title": "Synced"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id",
+          "status",
+          "restart_count",
+          "restarted_at",
+          "synced"
+        ],
+        "title": "AppRestartOut",
+        "description": "``POST /v1/apps/{id}:restart`` 的回應。\n\n``synced`` 為 best-effort Argo CD（memory backend 預設）同步結果；\n``restart_count`` 為累計重啟次數（存於 run_options）。"
+      },
+      "AppStatus": {
+        "type": "string",
+        "enum": [
+          "creating",
+          "running",
+          "stopped",
+          "error",
+          "deleting"
+        ],
+        "title": "AppStatus"
+      },
+      "AppUpdate": {
+        "properties": {
+          "run_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replicas"
+          },
+          "cpu_millicores": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 32000.0,
+                "minimum": 50.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Millicores"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 131072.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "autoscaling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppAutoscaling"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rebalance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance"
+          }
+        },
+        "type": "object",
+        "title": "AppUpdate"
+      },
+      "AsgOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "asg_name": {
+            "type": "string",
+            "title": "Asg Name"
+          },
+          "min_size": {
+            "type": "integer",
+            "title": "Min Size"
+          },
+          "max_size": {
+            "type": "integer",
+            "title": "Max Size"
+          },
+          "desired_size": {
+            "type": "integer",
+            "title": "Desired Size"
+          },
+          "instance_type": {
+            "type": "string",
+            "title": "Instance Type"
+          },
+          "node_ids": {
+            "items": {},
+            "type": "array",
+            "title": "Node Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "asg_name",
+          "min_size",
+          "max_size",
+          "desired_size",
+          "instance_type",
+          "node_ids"
+        ],
+        "title": "AsgOut"
+      },
+      "AsgUpdate": {
+        "properties": {
+          "min_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Size"
+          },
+          "max_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Size"
+          },
+          "desired_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desired Size"
+          }
+        },
+        "type": "object",
+        "title": "AsgUpdate"
+      },
+      "BalanceOut": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "balance_cents": {
+            "type": "integer",
+            "title": "Balance Cents"
+          },
+          "low_balance_alert_cents": {
+            "type": "integer",
+            "title": "Low Balance Alert Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "balance_cents",
+          "low_balance_alert_cents"
+        ],
+        "title": "BalanceOut"
+      },
+      "BuildCreate": {
+        "properties": {
+          "repo_url": {
+            "type": "string",
+            "title": "Repo Url"
+          },
+          "repo_ref": {
+            "type": "string",
+            "title": "Repo Ref",
+            "default": "main"
+          },
+          "context": {
+            "type": "string",
+            "title": "Context",
+            "default": "."
+          },
+          "dockerfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dockerfile"
+          },
+          "image_name": {
+            "type": "string",
+            "title": "Image Name",
+            "default": "app"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo_url"
+        ],
+        "title": "BuildCreate"
+      },
+      "BuildOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "repo_url": {
+            "type": "string",
+            "title": "Repo Url"
+          },
+          "repo_ref": {
+            "type": "string",
+            "title": "Repo Ref"
+          },
+          "context": {
+            "type": "string",
+            "title": "Context"
+          },
+          "dockerfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dockerfile"
+          },
+          "image_name": {
+            "type": "string",
+            "title": "Image Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "repo_url",
+          "repo_ref",
+          "context",
+          "dockerfile",
+          "image_name",
+          "status",
+          "created_at"
+        ],
+        "title": "BuildOut"
+      },
+      "CheckImageOut": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "high_risk": {
+            "type": "boolean",
+            "title": "High Risk"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HighRiskImageOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "image",
+          "high_risk"
+        ],
+        "title": "CheckImageOut"
+      },
+      "CheckImageRequest": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "CheckImageRequest"
+      },
+      "CheckIn": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "used_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Gb"
+          },
+          "open_ports": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Ports"
+          },
+          "month_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id"
+        ],
+        "title": "CheckIn"
+      },
+      "CheckoutOut": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "checkout_url": {
+            "type": "string",
+            "title": "Checkout Url"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "checkout_url",
+          "amount_cents",
+          "status"
+        ],
+        "title": "CheckoutOut"
+      },
+      "CheckoutRequest": {
+        "properties": {
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Amount Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount_cents"
+        ],
+        "title": "CheckoutRequest"
+      },
+      "CleanupTask": {
+        "properties": {
+          "resource": {
+            "type": "string",
+            "title": "Resource"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource",
+          "action",
+          "detail"
+        ],
+        "title": "CleanupTask"
+      },
+      "ComposeConvertOut": {
+        "properties": {
+          "definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Definition"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ComposeEntryOut"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "definition",
+          "entries"
+        ],
+        "title": "ComposeConvertOut"
+      },
+      "ComposeEntryOut": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service",
+          "field",
+          "status",
+          "detail"
+        ],
+        "title": "ComposeEntryOut"
+      },
+      "ComposeValidateOut": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ComposeEntryOut"
+            },
+            "type": "array",
+            "title": "Services"
+          },
+          "blocked": {
+            "items": {
+              "$ref": "#/components/schemas/ComposeEntryOut"
+            },
+            "type": "array",
+            "title": "Blocked"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "services",
+          "blocked",
+          "ok"
+        ],
+        "title": "ComposeValidateOut"
+      },
+      "CostDelta": {
+        "properties": {
+          "current_cents": {
+            "type": "integer",
+            "title": "Current Cents"
+          },
+          "proposed_cents": {
+            "type": "integer",
+            "title": "Proposed Cents"
+          },
+          "delta_cents": {
+            "type": "integer",
+            "title": "Delta Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_cents",
+          "proposed_cents",
+          "delta_cents"
+        ],
+        "title": "CostDelta",
+        "description": "Monthly cost change in cents for a preview."
+      },
+      "DockerRunParseOut": {
+        "properties": {
+          "run_options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Run Options"
+          },
+          "dispatch": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Dispatch"
+          },
+          "assumed_image": {
+            "type": "boolean",
+            "title": "Assumed Image",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_options",
+          "dispatch"
+        ],
+        "title": "DockerRunParseOut"
+      },
+      "DockerRunParseRequest": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "image_info": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Info"
+          }
+        },
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "title": "DockerRunParseRequest",
+        "description": "部署精靈步驟 4 的解析請求。image_info 省略時以 linux/amd64 假設。"
+      },
+      "DomainCreate": {
+        "properties": {
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          }
+        },
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "title": "DomainCreate"
+      },
+      "DomainOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "verification_token": {
+            "type": "string",
+            "title": "Verification Token"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "txt_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Txt Verified At"
+          },
+          "cname_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cname Verified At"
+          },
+          "certificate_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certificate Ref"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "app_id",
+          "domain",
+          "verification_token",
+          "status",
+          "created_at"
+        ],
+        "title": "DomainOut"
+      },
+      "DomainVerifyOut": {
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "title": "Domain Id"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "domain_id",
+          "domain",
+          "status",
+          "detail"
+        ],
+        "title": "DomainVerifyOut"
+      },
+      "ExportOut": {
+        "properties": {
+          "tenant": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Tenant"
+          },
+          "apps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Apps"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Settings"
+          },
+          "audit_logs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Audit Logs",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant",
+          "apps",
+          "settings"
+        ],
+        "title": "ExportOut"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "ok"
+          }
+        },
+        "type": "object",
+        "title": "HealthOut"
+      },
+      "HighRiskImageOut": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "title": "Pattern"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pattern",
+          "reason",
+          "severity"
+        ],
+        "title": "HighRiskImageOut"
+      },
+      "HoldIn": {
+        "properties": {
+          "case_number": {
+            "type": "string",
+            "title": "Case Number"
+          },
+          "scope_type": {
+            "type": "string",
+            "title": "Scope Type",
+            "default": "tenant"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_number"
+        ],
+        "title": "HoldIn"
+      },
+      "JobRunOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobRunStatus"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "app_id",
+          "status",
+          "detail",
+          "created_at"
+        ],
+        "title": "JobRunOut",
+        "description": "``POST /v1/apps/{id}:run-job`` 建立的 job 執行記錄。"
+      },
+      "JobRunStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "title": "JobRunStatus",
+        "description": "Job 執行狀態機（骨架：queued 由 operator 端接手執行）。\n\nqueued -> running -> succeeded | failed"
+      },
+      "MetricsPoint": {
+        "properties": {
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period End"
+          },
+          "cpu_core_hours": {
+            "type": "number",
+            "title": "Cpu Core Hours"
+          },
+          "memory_gb_hours": {
+            "type": "number",
+            "title": "Memory Gb Hours"
+          },
+          "storage_gb_hours": {
+            "type": "number",
+            "title": "Storage Gb Hours"
+          },
+          "network_gb": {
+            "type": "number",
+            "title": "Network Gb"
+          },
+          "cost_cents": {
+            "type": "integer",
+            "title": "Cost Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period_start",
+          "period_end",
+          "cpu_core_hours",
+          "memory_gb_hours",
+          "storage_gb_hours",
+          "network_gb",
+          "cost_cents"
+        ],
+        "title": "MetricsPoint",
+        "description": "metrics 時間序列上的單一計費週期聚合點（源自 usage_records）。"
+      },
+      "NodeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "instance_type": {
+            "type": "string",
+            "title": "Instance Type"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "cpu_capacity_millicores": {
+            "type": "integer",
+            "title": "Cpu Capacity Millicores"
+          },
+          "memory_capacity_mb": {
+            "type": "integer",
+            "title": "Memory Capacity Mb"
+          },
+          "cpu_used_millicores": {
+            "type": "integer",
+            "title": "Cpu Used Millicores",
+            "default": 0
+          },
+          "memory_used_mb": {
+            "type": "integer",
+            "title": "Memory Used Mb",
+            "default": 0
+          },
+          "pod_count": {
+            "type": "integer",
+            "title": "Pod Count",
+            "default": 0
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "instance_type",
+          "status",
+          "cpu_capacity_millicores",
+          "memory_capacity_mb",
+          "zone"
+        ],
+        "title": "NodeOut"
+      },
+      "PhoneStartOut": {
+        "properties": {
+          "verification_id": {
+            "type": "string",
+            "title": "Verification Id"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds"
+          },
+          "delivery": {
+            "type": "string",
+            "title": "Delivery",
+            "default": "mock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verification_id",
+          "phone",
+          "expires_in_seconds"
+        ],
+        "title": "PhoneStartOut"
+      },
+      "PhoneStartRequest": {
+        "properties": {
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 8,
+            "title": "Phone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone"
+        ],
+        "title": "PhoneStartRequest"
+      },
+      "PhoneVerifyOut": {
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "trust_level": {
+            "type": "string",
+            "title": "Trust Level"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Verified At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verified",
+          "trust_level",
+          "verified_at"
+        ],
+        "title": "PhoneVerifyOut"
+      },
+      "PhoneVerifyRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 4,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "PhoneVerifyRequest"
+      },
+      "PlanLimitsOut": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "image_max_size_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Max Size Mb"
+          },
+          "volume_max_size_gib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Max Size Gib"
+          },
+          "requests_storage_gib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Storage Gib"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id"
+        ],
+        "title": "PlanLimitsOut"
+      },
+      "PolicyIn": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
+          "delete_method": {
+            "type": "string",
+            "title": "Delete Method",
+            "default": "manual"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "PolicyIn"
+      },
+      "PolicyPatch": {
+        "properties": {
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
+          "delete_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Method"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "legal_hold": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legal Hold"
+          },
+          "hold_case": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Case"
+          }
+        },
+        "type": "object",
+        "title": "PolicyPatch"
+      },
+      "PreviewOut": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "quota_checks": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaCheck"
+            },
+            "type": "array",
+            "title": "Quota Checks"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/CostDelta"
+          },
+          "quota_ok": {
+            "type": "boolean",
+            "title": "Quota Ok"
+          },
+          "hpa_enabled": {
+            "type": "boolean",
+            "title": "Hpa Enabled",
+            "default": false
+          },
+          "rejected_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id",
+          "quota_checks",
+          "cost",
+          "quota_ok"
+        ],
+        "title": "PreviewOut"
+      },
+      "PreviewRequest": {
+        "properties": {
+          "replicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replicas"
+          },
+          "cpu_millicores": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 32000.0,
+                "minimum": 50.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Millicores"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 131072.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          }
+        },
+        "type": "object",
+        "title": "PreviewRequest",
+        "description": "Candidate change for PATCH /v1/apps/{id}:preview. Mirrors AppUpdate."
+      },
+      "QuotaCheck": {
+        "properties": {
+          "resource": {
+            "type": "string",
+            "title": "Resource"
+          },
+          "current_total": {
+            "type": "integer",
+            "title": "Current Total"
+          },
+          "proposed_total": {
+            "type": "integer",
+            "title": "Proposed Total"
+          },
+          "quota": {
+            "type": "integer",
+            "title": "Quota"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "over_by": {
+            "type": "integer",
+            "title": "Over By",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource",
+          "current_total",
+          "proposed_total",
+          "quota",
+          "ok"
+        ],
+        "title": "QuotaCheck",
+        "description": "Per-resource quota check result for a preview."
+      },
+      "QuotaCheckOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "kind",
+          "size",
+          "limit",
+          "unit"
+        ],
+        "title": "QuotaCheckOut"
+      },
+      "QuotaCheckRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "size"
+        ],
+        "title": "QuotaCheckRequest"
+      },
+      "RebalanceOut": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "candidates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "audit_log_id": {
+            "type": "string",
+            "title": "Audit Log Id"
+          },
+          "threshold_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Percent"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused",
+            "default": false
+          },
+          "moves": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Moves",
+            "default": []
+          },
+          "moved_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Moved Nodes",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "candidates",
+          "audit_log_id"
+        ],
+        "title": "RebalanceOut"
+      },
+      "RebalanceRequest": {
+        "properties": {
+          "asg_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asg Name"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "execute",
+              "pause",
+              "resume"
+            ],
+            "title": "Action",
+            "default": "plan"
+          },
+          "threshold_percent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Percent"
+          }
+        },
+        "type": "object",
+        "title": "RebalanceRequest",
+        "description": "Rebalance request: optionally restrict to one ASG / node pool.\n\n1.54 DoD actions：plan（預設，僅建議）、execute（立即執行）、\npause（暫停）、resume（恢復）；threshold_percent 改動觸發\nrebalance 建議的利用率門檻（持久化於 rebalance_states）。"
+      },
+      "RecordIn": {
+        "properties": {
+          "zone": {
+            "type": "string",
+            "title": "Zone"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "A"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "ttl": {
+            "type": "integer",
+            "title": "Ttl",
+            "default": 300
+          }
+        },
+        "type": "object",
+        "required": [
+          "zone",
+          "name",
+          "values"
+        ],
+        "title": "RecordIn"
+      },
+      "RefundOut": {
+        "properties": {
+          "refunded": {
+            "type": "boolean",
+            "title": "Refunded"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents"
+          },
+          "balance_cents": {
+            "type": "integer",
+            "title": "Balance Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "refunded",
+          "order_id",
+          "amount_cents",
+          "balance_cents"
+        ],
+        "title": "RefundOut"
+      },
+      "RefundRequest": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Order Id"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Amount Cents"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "amount_cents",
+          "reason"
+        ],
+        "title": "RefundRequest"
+      },
+      "RegistryCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "registry_host": {
+            "type": "string",
+            "title": "Registry Host"
+          },
+          "secret_ref": {
+            "type": "string",
+            "title": "Secret Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "registry_host",
+          "secret_ref"
+        ],
+        "title": "RegistryCreate"
+      },
+      "RegistryCredentialPut": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "RegistryCredentialPut"
+      },
+      "RegistryCredentialStatus": {
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "title": "Registry Id"
+          },
+          "secret_ref": {
+            "type": "string",
+            "title": "Secret Ref"
+          },
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "revoked": {
+            "type": "boolean",
+            "title": "Revoked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registry_id",
+          "secret_ref",
+          "exists",
+          "revoked"
+        ],
+        "title": "RegistryCredentialStatus"
+      },
+      "RegistryOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "registry_host": {
+            "type": "string",
+            "title": "Registry Host"
+          },
+          "secret_ref": {
+            "type": "string",
+            "title": "Secret Ref"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "registry_host",
+          "secret_ref",
+          "created_at"
+        ],
+        "title": "RegistryOut"
+      },
+      "RunOptions": {
+        "properties": {
+          "ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Ports"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Env"
+          },
+          "volumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Volumes"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          }
+        },
+        "type": "object",
+        "title": "RunOptions"
+      },
+      "StackCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/StackServiceIn"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Services"
+          },
+          "volumes": {
+            "items": {
+              "$ref": "#/components/schemas/StackVolumeIn"
+            },
+            "type": "array",
+            "title": "Volumes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "services"
+        ],
+        "title": "StackCreate"
+      },
+      "StackDeleteOut": {
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "title": "Stack Id"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "persistent_volumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Persistent Volumes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stack_id",
+          "deleted",
+          "persistent_volumes"
+        ],
+        "title": "StackDeleteOut"
+      },
+      "StackDiffOut": {
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "title": "Stack Id"
+          },
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "changed": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Changed"
+          },
+          "volume_added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Volume Added"
+          },
+          "volume_removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Volume Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stack_id",
+          "added",
+          "removed",
+          "changed",
+          "volume_added",
+          "volume_removed"
+        ],
+        "title": "StackDiffOut"
+      },
+      "StackOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Definition"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "definition",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StackOut"
+      },
+      "StackServiceIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "replicas": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Replicas",
+            "default": 1
+          },
+          "cpu_millicores": {
+            "type": "integer",
+            "maximum": 32000.0,
+            "minimum": 50.0,
+            "title": "Cpu Millicores",
+            "default": 250
+          },
+          "memory_mb": {
+            "type": "integer",
+            "maximum": 131072.0,
+            "minimum": 64.0,
+            "title": "Memory Mb",
+            "default": 256
+          },
+          "command": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Env"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "image"
+        ],
+        "title": "StackServiceIn"
+      },
+      "StackUpdate": {
+        "properties": {
+          "services": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StackServiceIn"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Services"
+          },
+          "volumes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StackVolumeIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volumes"
+          }
+        },
+        "type": "object",
+        "title": "StackUpdate"
+      },
+      "StackVolumeIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size_mb": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Size Mb",
+            "default": 1024
+          },
+          "persistent": {
+            "type": "boolean",
+            "title": "Persistent",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "StackVolumeIn"
+      },
+      "SubdomainCheckOut": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "available"
+        ],
+        "title": "SubdomainCheckOut"
+      },
+      "TenantCreate": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "cognito_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cognito Sub"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "title": "TenantCreate"
+      },
+      "TenantOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace"
+          },
+          "trust_level": {
+            "$ref": "#/components/schemas/TrustLevel"
+          },
+          "quota_apps": {
+            "type": "integer",
+            "title": "Quota Apps"
+          },
+          "quota_cpu": {
+            "type": "integer",
+            "title": "Quota Cpu"
+          },
+          "quota_memory_mb": {
+            "type": "integer",
+            "title": "Quota Memory Mb"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "namespace",
+          "trust_level",
+          "quota_apps",
+          "quota_cpu",
+          "quota_memory_mb",
+          "created_at"
+        ],
+        "title": "TenantOut"
+      },
+      "TopupRequest": {
+        "properties": {
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Amount Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount_cents"
+        ],
+        "title": "TopupRequest"
+      },
+      "TrustLevel": {
+        "type": "string",
+        "enum": [
+          "new",
+          "standard",
+          "trusted"
+        ],
+        "title": "TrustLevel",
+        "description": "Tenant trust level; gates outbound network policy and plans."
+      },
+      "UsageAppOut": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "title": "App Id"
+          },
+          "app_name": {
+            "type": "string",
+            "title": "App Name"
+          },
+          "cpu_core_hours": {
+            "type": "number",
+            "title": "Cpu Core Hours"
+          },
+          "memory_gb_hours": {
+            "type": "number",
+            "title": "Memory Gb Hours"
+          },
+          "storage_gb_hours": {
+            "type": "number",
+            "title": "Storage Gb Hours"
+          },
+          "network_gb": {
+            "type": "number",
+            "title": "Network Gb"
+          },
+          "cost_cents": {
+            "type": "integer",
+            "title": "Cost Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id",
+          "app_name",
+          "cpu_core_hours",
+          "memory_gb_hours",
+          "storage_gb_hours",
+          "network_gb",
+          "cost_cents"
+        ],
+        "title": "UsageAppOut"
+      },
+      "UsageSummaryOut": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period End"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageTotalsOut"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/UsageAppOut"
+            },
+            "type": "array",
+            "title": "Apps"
+          },
+          "plan_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Code"
+          },
+          "plan_base_price_cents": {
+            "type": "integer",
+            "title": "Plan Base Price Cents",
+            "default": 0
+          },
+          "estimated_total_cents": {
+            "type": "integer",
+            "title": "Estimated Total Cents",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "period_start",
+          "period_end",
+          "totals",
+          "apps"
+        ],
+        "title": "UsageSummaryOut"
+      },
+      "UsageTotalsOut": {
+        "properties": {
+          "cpu_core_hours": {
+            "type": "number",
+            "title": "Cpu Core Hours"
+          },
+          "memory_gb_hours": {
+            "type": "number",
+            "title": "Memory Gb Hours"
+          },
+          "storage_gb_hours": {
+            "type": "number",
+            "title": "Storage Gb Hours"
+          },
+          "network_gb": {
+            "type": "number",
+            "title": "Network Gb"
+          },
+          "cost_cents": {
+            "type": "integer",
+            "title": "Cost Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu_core_hours",
+          "memory_gb_hours",
+          "storage_gb_hours",
+          "network_gb",
+          "cost_cents"
+        ],
+        "title": "UsageTotalsOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WebhookOut": {
+        "properties": {
+          "credited": {
+            "type": "boolean",
+            "title": "Credited"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "balance_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "credited"
+        ],
+        "title": "WebhookOut"
+      },
+      "WebhookRequest": {
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "WebhookRequest"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

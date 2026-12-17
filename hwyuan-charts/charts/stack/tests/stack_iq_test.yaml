@@ -1,0 +1,227 @@
+suite: "stack chart IQ 工作包（1.59 dind sidecar／volume-seed／runtimeClassName）"
+release:
+  name: s-iq
+  namespace: t-iq--test
+set:
+  tenant: iq
+  stack: test
+tests:
+  # ── 1.59 dockerSocket → 私有 dind sidecar ────────────────────────
+  - it: "dockerSocket: true 産生 Pod 內 dind sidecar（privileged＋unix socket，不暴露 TCP）（1.59）"
+    template: deployment.yaml
+    set:
+      services:
+        ci:
+          image: { repository: example/ci, tag: "1" }
+          dockerSocket: true
+    documentSelector:
+      path: metadata.name
+      value: ci
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1]
+          value:
+            name: dind
+            image: docker:27-dind
+            args:
+              - --host=unix:///var/run/docker/docker.sock
+            securityContext:
+              privileged: true
+            volumeMounts:
+              - name: dind-socket
+                mountPath: /var/run/docker
+              - name: dind-lib
+                mountPath: /var/lib/docker
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+                ephemeral-storage: 1Gi
+              limits:
+                cpu: "1"
+                memory: 1Gi
+                ephemeral-storage: 4Gi
+      - equal:
+          path: spec.template.spec.containers[0].env[0]
+          value:
+            name: DOCKER_HOST
+            value: unix:///var/run/docker/docker.sock
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value:
+            name: dind-socket
+            mountPath: /var/run/docker
+      - equal:
+          path: spec.template.spec.volumes[0]
+          value:
+            name: dind-socket
+            emptyDir: {}
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: dind-lib
+            emptyDir: {}
+
+  - it: "dockerSocket 與 configFiles 併用：seed 與 dind 共存（1.59）"
+    template: deployment.yaml
+    set:
+      services:
+        ci:
+          image: { repository: example/ci, tag: "1" }
+          dockerSocket: true
+          configFiles:
+            - name: daemon.json
+              path: /etc/docker/daemon.json
+              content: "{}"
+    documentSelector:
+      path: metadata.name
+      value: ci
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: seed-ci-0
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: dind
+      - equal:
+          path: spec.template.spec.volumes[0].configMap.name
+          value: ci-config-files
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: cfgseed-ci-0
+            emptyDir: {}
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value:
+            name: dind-socket
+            emptyDir: {}
+      - equal:
+          path: spec.template.spec.volumes[3]
+          value:
+            name: dind-lib
+            emptyDir: {}
+
+  # ── runtimeClassName（共享池 privileged dind 需要 kata）────────────
+  - it: "runtimeClassName 渲染到 Deployment（共享池 privileged dind 需 kata）"
+    template: deployment.yaml
+    set:
+      runtimeClassName: kata
+      services:
+        app:
+          image: { repository: example/app, tag: "1" }
+    documentSelector:
+      path: metadata.name
+      value: app
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: kata
+
+  - it: "runtimeClassName 渲染到 Job（1.58）"
+    template: job.yaml
+    set:
+      runtimeClassName: kata
+      services:
+        seed:
+          image: { repository: example/seed, tag: "1" }
+          mode: job
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: kata
+
+  # ── 負例：驗證函式 ───────────────────────────────────────────────
+  - it: "Job 服務設 dockerSocket 應 fail（dind 只支援 Deployment）"
+    template: job.yaml
+    set:
+      services:
+        j:
+          image: { repository: example/j, tag: "1" }
+          mode: job
+          dockerSocket: true
+    asserts:
+      - failedTemplate:
+          errorMessage: 'stack chart: 服務 "j" 設定 dockerSocket 但為 Job；dind sidecar 目前只支援 Deployment 服務'
+
+  - it: "configFiles mode 須為八進位字串（999 拒绝）"
+    template: deployment.yaml
+    set:
+      services:
+        w:
+          image: { repository: example/w, tag: "1" }
+          configFiles:
+            - name: a.conf
+              path: /etc/a.conf
+              content: "x"
+              mode: "999"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'stack chart: 服務 "w" 的 configFiles["a.conf"] mode 須為八進位字串（如 "0644"）'
+
+  # ── WORKPKG-IQ 收尾補作（0.3.0）：imagePullSecrets／tier／dind digest ──
+  - it: "imagePullSecrets 渲染到 Deployment Pod spec"
+    template: deployment.yaml
+    set:
+      imagePullSecrets:
+        - name: ecr-pull
+      services:
+        w:
+          image: { repository: example/w, tag: "1" }
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets[0].name
+          value: ecr-pull
+
+  - it: "imagePullSecrets 渲染到 Job Pod spec"
+    template: job.yaml
+    set:
+      imagePullSecrets:
+        - name: ecr-pull
+      services:
+        j:
+          image: { repository: example/j, tag: "1" }
+          mode: job
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets[0].name
+          value: ecr-pull
+
+  - it: "tier 渲染 platform.hwyuan.uk/tier 標籤到 namespace"
+    template: namespace.yaml
+    set:
+      tenant: iqtest
+      stack: demo
+      tier: shared
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/instance: s-iq
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: stack-0.3.1
+            platform.hwyuan.uk/stack: demo
+            platform.hwyuan.uk/tenant: iqtest
+            platform.hwyuan.uk/tier: shared
+            pod-security.kubernetes.io/audit: privileged
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/warn: privileged
+
+  - it: "dind 支援 digest 參照（tenant-images 准入要求）"
+    template: deployment.yaml
+    set:
+      dind:
+        repository: 175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/library-dind
+        digest: "sha256:aaaabbbbccccdddd"
+        resources:
+          requests: { cpu: 100m, memory: 128Mi }
+          limits: { cpu: "1", memory: 1Gi }
+      services:
+        w:
+          image: { repository: example/w, tag: "1" }
+          dockerSocket: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].image
+          pattern: "library-dind@sha256:aaaabbbbccccdddd"

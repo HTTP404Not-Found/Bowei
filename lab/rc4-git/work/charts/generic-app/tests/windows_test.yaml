@@ -1,0 +1,160 @@
+suite: "generic-app Windows 模式（2.19：os.name／RuntimeClass／toleration／不產生 dind）"
+templates:
+  - templates/deployment.yaml
+release:
+  name: win-app
+  namespace: default
+tests:
+  - it: "os: windows 產生 spec.os.name: windows 與預設 RuntimeClass windows-2022"
+    set:
+      os: windows
+      image:
+        repository: registry.example.com/win
+        digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.os.name
+          value: windows
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: windows-2022
+
+  - it: "runtimeClassName 可自訂覆寫預設"
+    set:
+      os: windows
+      runtimeClassName: windows-2022-hyperv
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: windows-2022-hyperv
+
+  - it: "os: windows 預設附加 os=windows NoSchedule toleration（Windows 節點 taint）"
+    set:
+      os: windows
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: os
+            operator: Equal
+            value: windows
+            effect: NoSchedule
+
+  - it: "使用者自訂 tolerations 保留，且 os=windows 預設仍附加"
+    set:
+      os: windows
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: alice
+          effect: NoSchedule
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: dedicated
+            operator: Equal
+            value: alice
+            effect: NoSchedule
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: os
+            operator: Equal
+            value: windows
+            effect: NoSchedule
+
+  - it: "使用者已自帶 os=windows toleration 時不重複附加"
+    set:
+      os: windows
+      tolerations:
+        - key: os
+          operator: Equal
+          value: windows
+          effect: NoSchedule
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: os
+              operator: Equal
+              value: windows
+              effect: NoSchedule
+
+  - it: "nodeSelector 透傳至 Pod spec（可設 kubernetes.io/os: windows 等）"
+    set:
+      os: windows
+      nodeSelector:
+        kubernetes.io/os: windows
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/os: windows
+
+  - it: "linux 模式不注入 os=windows 預設 toleration（無自訂值時不渲染 tolerations）"
+    set:
+      image:
+        repository: registry.example.com/app
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+
+  - it: "os: windows 且 dockerSocket: true 時算繪失敗（2.19 DoD：不產生 dind）"
+    set:
+      os: windows
+      runOptions:
+        dockerSocket: true
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - failedTemplate:
+          errorMessage: "os: windows 不支援 runOptions.dockerSocket（2.19 DoD：Windows 模式不產生 dind）"
+
+  - it: "os: windows 且 privileged: true 時算繪失敗（沿用 1.21 防呆）"
+    set:
+      os: windows
+      runOptions:
+        privileged: true
+      image:
+        repository: registry.example.com/win
+    asserts:
+      - failedTemplate:
+          errorMessage: "os: windows 不支援 runOptions.privileged（Windows 一律 false）"
+  - it: "os: windows＋CMD-SHELL healthcheck → powershell -Command wrapper（Windows 容器無 /bin/sh，2.19 DoD 健康檢查）"
+    set:
+      os: windows
+      image:
+        repository: registry.example.com/win
+      healthcheck:
+        source: custom
+        test: ["CMD-SHELL", "powershell -Command \"exit 0\""]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["powershell", "-Command", "powershell -Command \"exit 0\""]
+
+  - it: "os: windows＋CMD healthcheck → 直接 exec，不加 shell wrapper"
+    set:
+      os: windows
+      image:
+        repository: registry.example.com/win
+      healthcheck:
+        source: custom
+        test: ["CMD", "powershell", "-Command", "exit 0"]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["powershell", "-Command", "exit 0"]

@@ -1,0 +1,26 @@
+# redis — 任務 1.55 DoD「三台工作節點部署 nginx(3)、whoami(2＋HPA)、redis、postgres(持久化卷)」之 redis（demo ns）
+# 來源：WORKPKG-MX 實測部署（lab/MX-LAB-VERIFY.md §3.1：redis:7-alpine、1 副本、Running）。
+# 本檔將該集群變更固化為可重現 manifest。Lab 已於 19:26 中斷（voc-cancel-cred），未再復驗；
+# 集群恢復後重新套用：kubectl apply -f lab/k8s/30-redis.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: demo
+  labels:
+    app: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379

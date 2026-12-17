@@ -1,0 +1,60 @@
+# 【WORKPKG-EK】已配置狀態（example ECR host）的測試資源。
+# 合規：真实 host 前綴＋digest（mirror 與自己租戶路徑）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: images-ok-mirror
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    - name: sidecar
+      image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ghcr/busybox@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+  initContainers:
+    - name: wait
+      image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/k8s/pause@sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef
+---
+# 合規：自己租戶的 tenants/<ns>/ 路徑＋digest。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: images-ok-tenant
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/tenants/t-shared1/app@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+---
+# 不合規：只有 tag、無 digest。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-no-digest
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/nginx:1.27
+---
+# 不合規：非允許前綴（外部 registry）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-bad-prefix
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: evil.example.com/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 不合規：佔位字映像（已配置狀態下不再放行）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-placeholder-image
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

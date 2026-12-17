@@ -1,0 +1,10 @@
+# 任務 1.3：EBS CSI Driver manifests（helm template aws-ebs-csi-driver/aws-ebs-csi-driver，
+# chart：aws-ebs-csi-driver/aws-ebs-csi-driver；values 骨架見 WORKPKG-E.md）。
+# 由 bootstrap/applicationset-platform.yaml（path: platform/*）自動成為一個 Application。
+# NE 補（2026-12-16）：storageclass-gp3.yaml — DoD「ebs-gp3 預設＋WFC」；chart 渲染
+# 不自動建 SC，集群側既存 gp3 由 WORKPKG-AU／AW 手動建（IY 實測綁定成功），repo 補齊。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests.yaml
+  - storageclass-gp3.yaml

@@ -1,0 +1,49 @@
+# 任務 1.18：專屬池 mutate（親和性注入）。
+# 對應〈介面定義 10〉第 2 列：
+#   tier=dedicated：node-restriction.kubernetes.io/tenant=<租戶> 親和性與租戶 toleration。
+# DoD 1.18：專屬池親和性注入。
+# 【註】tenant 值＝namespace 名稱（本 repo 慣例：namespace 名称＝租戶标签值）。
+# 2026-12-16 修正：kyverno.io/v1 無 request.namespaceObject（CEL 型變數），
+# 改以 request.object.metadata.namespace 取值（KYVERNO-CLI-TESTS.md 建議修正 B）。
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: dedicated-mutate
+  annotations:
+    hwyuan.uk/task: "1.18"
+    policies.kyverno.io/title: 專屬池 Pod 親和性注入
+    policies.kyverno.io/subject: Pod
+spec:
+  rules:
+    - name: inject-tenant-affinity
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: dedicated
+      context:
+        - name: tenant
+          variable:
+            jmesPath: 'request.object.metadata.namespace'
+      mutate:
+        patchStrategicMerge:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: node-restriction.kubernetes.io/tenant
+                          operator: In
+                          values:
+                            - "{{ tenant }}"
+            tolerations:
+              - key: platform.hwyuan.uk/tenant
+                operator: Equal
+                value: "{{ tenant }}"
+                effect: NoSchedule

@@ -1,0 +1,53 @@
+# 3.1 租戶隔離探針 — CI 每日排程（WORKPKG-AA7）
+# 重跑 docs/phase3 歸檔探針（w5-probe/w5-client，源頭 WORKPKG-W5 §2.1 實測拓撲），
+# 驗證 GNP t-ua12-deny 隔離行為無漂移。無叢集／kubeconfig 時 graceful 跳過（不紅）。
+name: isolation-daily
+
+on:
+  schedule:
+    - cron: "30 18 * * *"   # 每日 18:30 UTC（臺北 02:30，離峰）
+  workflow_dispatch:         # 可手動触发（補跑／驗證本 workflow）
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolation-daily
+  cancel-in-progress: false
+
+jobs:
+  isolation-probe:
+    name: 隔離探針（graceful skip 無叢集）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # kubeconfig 以 repository secret 注入；未設定時腳本偵測到即 graceful 跳過。
+      KUBECONFIG: ${{ github.workspace }}/kubeconfig.yaml
+      W5_PROBE_NODE: ${{ vars.W5_PROBE_NODE }}   # Lab 重建後可於 repo variables 覆寫錨定節點
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.30.0
+
+      - name: 寫入 kubeconfig（僅當 secret 存在）
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::notice::未設定 secret KUBECONFIG_B64 — 探針將 graceful 跳過"
+            exit 0
+          fi
+          echo "$KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+
+      - name: 執行隔離探針
+        run: |
+          chmod +x tests/isolation/run-isolation-probe.sh
+          bash tests/isolation/run-isolation-probe.sh
+
+      - name: 清除 kubeconfig
+        if: always()
+        run: rm -f "$KUBECONFIG"

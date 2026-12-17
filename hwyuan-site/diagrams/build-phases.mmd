@@ -1,0 +1,25 @@
+%% 來源：tasks.md 第 1 張圖，改圖請兩邊一起改
+graph LR
+    P0A["0A 決策與帳號"] --> P0B["0B Repo 與 CI"]
+    P0B --> P0C["0C 網路與共用資源"]
+    P0C --> P0D["0D RKE2 控制平面<br/>含 node-attestor"]
+    P0D --> P1A["1A 平台元件<br/>含自架 IRSA"]
+    P1A --> P1B["1B 多租戶執行層"]
+    P1A --> P1C["1C 商店與控制層"]
+    P1B --> P1C
+    P1C --> P1D["1D 計量計費"]
+    P1B --> P1E["1E 濫用防護基線"]
+    P1C --> P1E
+    P1B --> P1F["1F 動態調整分配<br/>含 4 台 EC2 驗收"]
+    P1C --> P1F
+    P1F --> P3
+    P1C --> P1G["1G docker-compose 直接部署"]
+    P1B --> P1G
+    P1G --> P3
+    P1B --> P2A["2A 營運強化"]
+    P1B --> P2B["2B Windows 2022"]
+    P1C --> P2B
+    P1D --> P3["Phase 3 測試與上線"]
+    P1E --> P3
+    P2A --> P3
+    P2C["2C 營運與商業"] --> P3

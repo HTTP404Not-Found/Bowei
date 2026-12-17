@@ -1,0 +1,39 @@
+# Fixture 2/10：wordpress-mysql（awesome-compose/wordpress-mysql 風格）
+# 覆蓋：depends_on condition: service_healthy、具名卷、environment、
+#       ${VAR:-default} 變數（normalizer 應列出缺變數或套用預設）、x-hwyuan 平台擴充。
+name: fixture-wordpress-mysql
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wordpress
+      MYSQL_PASSWORD: placeholder-not-a-real-secret
+      MYSQL_ROOT_PASSWORD: placeholder-not-a-real-secret
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  wordpress:
+    image: wordpress:6.6-php8.3-apache
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: placeholder-not-a-real-secret
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wp_data:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+    x-hwyuan:
+      plan: starter
+      subdomain: blog-demo
+volumes:
+  db_data:
+  wp_data:

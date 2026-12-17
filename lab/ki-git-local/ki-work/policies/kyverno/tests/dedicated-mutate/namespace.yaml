@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t-dedicated1
+  labels:
+    platform.hwyuan.uk/tier: dedicated
+    platform.hwyuan.uk/tenant: t-dedicated1

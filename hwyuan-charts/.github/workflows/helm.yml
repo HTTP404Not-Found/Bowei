@@ -1,0 +1,67 @@
+# Helm chart CI：對 generic-app / tenant / stack 三個 chart 跑 lint、unittest 與 template
+name: helm
+
+on:
+  pull_request:
+    paths:
+      - "charts/**"
+      - ".github/workflows/helm.yml"
+  push:
+    branches: [main]
+    paths:
+      - "charts/**"
+      - ".github/workflows/helm.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-template:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        chart: [generic-app, tenant, stack]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.2
+
+      - name: helm lint ${{ matrix.chart }}
+        run: |
+          # BE 修補（WORKPKG-BE.md 第 5 項附帶）：原 `--set-string tag=ci-test`
+          # 對 generic-app 失敗（values.schema.json 根層 additionalProperties: false，
+          # 不允許根層 tag）；改用 image.tag，三 chart 實測 --strict 全過。
+          helm lint charts/${{ matrix.chart }} \
+            --strict \
+            --set-string image.tag=ci-test
+
+      # BE 修補（WORKPKG-BE.md 第 5 項；AM 未解第 1 點）：補 helm unittest。
+      # plugin 版本釘 1.3.0（本機以 helm v4.3.3 + plugin 1.3.0 實測三 chart 全過：
+      # generic-app 13 suites/48 tests、tenant 1 suite/21 tests、stack 3 suites/26 tests）。
+      # 【不確定】CI 釘 helm v3.16.2，plugin 1.3.0 在 v3.16.2 上未實測
+      # （本機無法執行 helm 3 二進位：Go runtime 與容器內核不相容）。
+      - name: 安裝 helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version 1.3.0
+
+      - name: helm unittest ${{ matrix.chart }}
+        run: helm unittest charts/${{ matrix.chart }}
+
+      - name: helm template ${{ matrix.chart }}（default values）
+        run: |
+          helm template ci-${{ matrix.chart }} charts/${{ matrix.chart }}
+
+      - name: helm template 各 examples
+        run: |
+          shopt -s nullglob
+          found=0
+          for f in charts/${{ matrix.chart }}/examples/*.yaml; do
+            found=1
+            echo "== rendering $f =="
+            helm template ci-${{ matrix.chart }} charts/${{ matrix.chart }} -f "$f" > /dev/null
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "charts/${{ matrix.chart }}/examples/ 沒有 example 檔，跳過"
+          fi

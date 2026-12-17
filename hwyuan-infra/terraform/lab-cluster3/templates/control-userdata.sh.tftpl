@@ -1,0 +1,125 @@
+#!/bin/bash
+# RKE2 控制節點 userdata（任務 2.29 三控制節點方案；WORKPKG-CE 骨架）
+# 與 lab-cluster/templates/control-userdata.sh.tftpl 的差異：
+#   1. etcd 卷 3 顆（每 AZ 一顆）：以「tag 前綴 + 本實例 AZ」匹配自己的卷，
+#      避免跨 AZ 誤掛（lab-cluster 為單卷單 AZ）。
+#   2. bootstrap／加入自適應：探測 NLB 6443 /readyz，已就緒→加入既有叢集
+#      （server: https://NLB:9345）；未就緒→首台 bootstrap。
+#      【推定：rke2 多 server 加入機制以官方文件為準，
+#       three-control-nodes.md §6 第 1 點列為未驗證事項】
+# Terraform 變數注入改用單錢號大括號語法；雙錢號輸出字面量供 shell 執行期展開。
+# shell 自有變數用 $VAR 形式；shell 自有大括號變數（ETCD_VOL_TAG_PREFIX、AZ_LOWER、AWS_REGION）用雙錢號。
+set -euxo pipefail
+
+export PATH=/usr/local/bin:$PATH
+RKE2_VERSION="${rke2_version}"
+RKE2_TOKEN="${rke2_token}"
+TLS_SAN="${tls_san}"
+NLB_DNS="${nlb_dns}"
+ETCD_VOL_TAG_PREFIX="${etcd_vol_tag}"   # 例：hwyuan-etcd-data-
+REGION="$${AWS_REGION:-us-west-2}"
+
+# --- 0. IMDSv2 ---------------------------------------------------------
+TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+AZ_LOWER=$(printf '%s' "$AZ" | tr 'A-Z' 'a-z')
+
+# --- 1. etcd 資料卷：本 AZ 專屬卷，attach、掛載（冪等） ------------------
+# 卷命名規則（main.tf）：<prefix>-etcd-data-<az 小寫>，例 hwyuan-etcd-data-usw2-2a
+# shell 自有大括號變數需 $${...} escaping，否則被 templatefile 視為 TF 插值。
+ETCD_VOL_TAG="$${ETCD_VOL_TAG_PREFIX}$${AZ_LOWER}"
+VOL_ID=$(aws ec2 describe-volumes --region "$REGION" \
+  --filters "Name=tag:Name,Values=$ETCD_VOL_TAG" \
+  --query 'Volumes[0].VolumeId' --output text 2>/dev/null || echo "")
+if [ "$VOL_ID" != "None" ] && [ -n "$VOL_ID" ]; then
+  ATTACHED_TO=$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$VOL_ID" \
+    --query 'Volumes[0].Attachments[0].InstanceId' --output text 2>/dev/null || echo "")
+  if [ "$ATTACHED_TO" != "None" ] && [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+    # 卷被其他實例持有：等其釋放（ASG 替換實例時的交接；冪等重試由 ASG 層承担）
+    aws ec2 detach-volume --region "$REGION" --volume-id "$VOL_ID" || true
+    sleep 20
+  fi
+  if [ "$ATTACHED_TO" != "$INSTANCE_ID" ]; then
+    aws ec2 attach-volume --region "$REGION" --volume-id "$VOL_ID" --instance-id "$INSTANCE_ID" --device /dev/sdf || true
+    for i in $(seq 1 30); do [ -e /dev/sdf ] && break; sleep 2; done
+  fi
+  mkdir -p /var/lib/rancher/rke2
+  if ! blkid /dev/sdf >/dev/null 2>&1; then
+    mkfs.ext4 -L etcd-data /dev/sdf
+  fi
+  if ! mountpoint -q /var/lib/rancher/rke2; then
+    echo "/dev/sdf /var/lib/rancher/rke2 ext4 defaults,nofail 0 2" >> /etc/fstab
+    mount /var/lib/rancher/rke2 || true
+  fi
+fi
+
+# --- 2. RKE2 安裝 -------------------------------------------------------
+curl -sfL https://get.rke2.io | sh -s - server --version "$RKE2_VERSION"
+systemctl enable rke2-server.service
+
+mkdir -p /etc/rancher/rke2
+
+# --- 3. bootstrap／加入判定 ----------------------------------------------
+# 探測既有集群（經 NLB 6443）：就緒→加入模式；等待上限約 20 分鐘
+# （90 次×20 秒，i>60 即提前判定）；超時仍未就緒→以首台 bootstrap 模式啟動。
+# 【推定】rke2 多 server 加入機制以官方文件為準（three-control-nodes.md §6 第 1 點）。
+# ⚠️ 已知競態：若多台控制節點「同時」開機且集群尚未就緒，全部會走 bootstrap
+#   → 多重孤立叢集（split-brain）。規避方式＝滾動逐步上線
+#   （WORKPKG-CE.md §上線流程：1 台就緒後才擴到 2、3 台），
+#   此時新節點開機即探測到 NLB 6443 就緒，直接走加入模式。
+JOIN_MODE="false"
+if [ -n "$NLB_DNS" ]; then
+  for i in $(seq 1 90); do
+    if curl -sk --max-time 5 "https://$NLB_DNS:6443/readyz" 2>/dev/null | grep -q ok; then
+      JOIN_MODE="true"
+      break
+    fi
+    [ "$i" -gt 60 ] && break
+    sleep 20
+  done
+fi
+
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+tls-san:
+  - $TLS_SAN
+# 0.26 資源硬化（參數名依 WORKPKG-CF.md 修正版，SSM 實套驗證 2026-12-16）：
+kubelet-arg:
+  - "system-reserved=cpu=200m,memory=500Mi,ephemeral-storage=1Gi"
+  - "kube-reserved=cpu=200m,memory=500Mi"
+  - "eviction-hard=nodefs.available<1Gi,imagefs.available<1Gi"
+  - "pod-max-pids=4096"
+  # WORKPKG-RC5（PD-2 緊急5）：根碟 30G→60G 線上擴容；image GC 門檻收緊（kubelet 預設 high=85/low=80）。
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+EOF
+
+if [ "$JOIN_MODE" = "true" ]; then
+  # 加入既有叢集：經 NLB 9345 發現集群，etcd 自動成為第 2／3 成員
+  # （three-control-nodes.md §3 第 3 點；【推定】實际以 rke2 文件為准）
+  cat >> /etc/rancher/rke2/config.yaml <<EOF
+server: https://$NLB_DNS:9345
+EOF
+else
+  # 首台：bootstrap 新集群（既有單節點叢集升級場景不用此路徑，
+  # 見 WORKPKG-CE.md「與既有叢集共存」一節）
+  :
+fi
+
+# 註意（Lab 實測教訓，見 lab/DEPLOY_STATE.md）：
+# 不设 node-external-ip —— 會导致 kube-proxy 把 ClusterIP 指向公网 IP，
+# hairpin 不通使 CNI 安裝失败。外部存取靠 NLB/NodePort。
+cat >> /etc/rancher/rke2/config.yaml <<EOF
+write-kubeconfig-mode: "0644"
+node-label:
+  - "node-role.hwyuan.uk/control-plane=true"
+EOF
+
+systemctl start rke2-server.service
+
+# --- 4. 等待本地 API 就绪 -------------------------------------------------
+for i in $(seq 1 60); do
+  if curl -sk https://127.0.0.1:6443/readyz | grep -q ok; then break; fi
+  sleep 10
+done

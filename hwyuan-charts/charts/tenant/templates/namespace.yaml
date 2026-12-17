@@ -1,0 +1,13 @@
+{{- if .Values.tenant -}}
+# 任務 1.19：租戶 namespace；〈介面定義 10〉PSA 設為 privileged（實際把關由 Kyverno＋VAP）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "tenant.name" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: {{ .Values.podSecurity.enforce }}
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: {{ .Values.podSecurity.audit }}
+    pod-security.kubernetes.io/warn: {{ .Values.podSecurity.warn }}
+{{- end -}}

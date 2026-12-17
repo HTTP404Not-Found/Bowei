@@ -1,0 +1,79 @@
+# retention-purge：2.23 audit_logs 保留期 purge 排程器（工作包 MN）。
+# 呼叫 hwyuan-portal backend 映像內的 app.jobs.retention_purge --once：
+# 刪除 audit_logs 表中超過保留期（預設 365 天，delete_method=purge_job）的
+# 稽核紀錄；legal hold（平台級／類別級）自動跳過（409）不計失敗；每次執行
+# 寫 purge_runs 與 audit_logs 憑證。Loki／S3 lifecycle／CloudWatch 類別由
+# 基礎設施端執行，本 job 不處理（docs/ops/retention-policy.md §3.6 分工）。
+#
+# 安全：不寫任何金鑰。DB 連線由 Secret `backend-secrets/database-url` 注入
+# （與 hwyuan-portal/deploy/backend.yaml 正式上線註解同源）；本 job 不存取
+# K8s API，故只需 ServiceAccount、不需任何 Role／RoleBinding。
+#
+# 注意（lab 過渡）：lab 目前 backend 用 pod 內 SQLite（sqlite:////tmp/dev.db），
+# 独立 pod 無法共用該檔案；lab 要启用排程請改在 backend Deployment 設
+# RETENTION_PURGE_ENABLED=true（行程內排程器，見 WORKPKG-MN.md），或等
+# PostgreSQL DSN 定案後再 enable 本 CronJob。
+#
+# 驗證：kubectl kustomize platform/retention-purge/
+# 套用：kubectl kustomize platform/retention-purge/ | kubectl apply -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: retention-purge
+  namespace: hwyuan-portal
+  labels:
+    app: retention-purge
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: retention-purge
+  namespace: hwyuan-portal
+  labels:
+    app: retention-purge
+spec:
+  # 每日 03:30（UTC）一輪；audit_logs 保留期 365 天，每日執行餘裕極大。
+  # 調整頻率只需改这里，程式端無假設。
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          serviceAccountName: retention-purge
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ecr-pull
+          containers:
+            - name: purge
+              # 與 backend 同映像（含 app 套件與 WORKDIR /app）；正式上線
+              # 建議钉住 digest（參照 hwyuan-portal/deploy/lab-override/backend.yaml）。
+              image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend:latest
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "app.jobs.retention_purge", "--once"]
+              env:
+                # 排程 job 實刪；觀察期可先改 "true" 只算不刪（dry-run）。
+                - name: RETENTION_PURGE_DRY_RUN
+                  value: "false"
+                # DB DSN 由 Secret 注入，不寫金鑰（key 與 deploy/backend.yaml
+                # 正式上線註解一致：backend-secrets/database-url）。
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: backend-secrets
+                      key: database-url
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                allowPrivilegeEscalation: false

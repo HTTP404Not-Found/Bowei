@@ -1,0 +1,18 @@
+# external-dns 命名空間與 IRSA placeholder（任務 2.4）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-dns
+  annotations:
+    hwyuan.uk/task: "2.4"
+---
+# 【推定】IRSA：僅允許讀寫租戶域名的 Route53 權限
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-dns
+  namespace: external-dns
+  annotations:
+    hwyuan.uk/task: "2.4"
+    hwyuan.uk/note: "IRSA placeholder：eks.amazonaws.com/role-arn 待填入"
+    # eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/hwyuan-external-dns"

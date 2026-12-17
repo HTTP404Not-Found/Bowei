@@ -1,0 +1,26 @@
+{{- /* 1.24：backendProtocol: https 或設定 timeouts 的 http 埠 → ServersTransport CRD。
+       timeouts.read → forwardingTimeouts.readTimeout；timeouts.idle → forwardingTimeouts.idleConnTimeout
+       （欄位依 Traefik v3 ServersTransport 文件：doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/serverstransport/） */ -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) .Values.hostname }}
+{{- range .Values.ports }}
+{{- if and (eq .expose "http") (or (eq .backendProtocol "https") .timeouts) }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name .name }}
+  labels:
+    {{- include "generic-app.labels" $ | nindent 4 }}
+spec:
+  {{- with .timeouts }}
+  forwardingTimeouts:
+    {{- with .read }}
+    readTimeout: {{ . }}
+    {{- end }}
+    {{- with .idle }}
+    idleConnTimeout: {{ . }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

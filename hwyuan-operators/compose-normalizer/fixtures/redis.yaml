@@ -1,0 +1,19 @@
+# Fixture 3/10：redis（awesome-compose/redis 風格）
+# 覆蓋：command list 形式、具名卷、healthcheck、restart。
+name: fixture-redis
+services:
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+volumes:
+  redis_data:

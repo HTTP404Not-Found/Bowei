@@ -1,0 +1,37 @@
+{{- /* 1.24：expose: tcp/udp → 入站 NetworkPolicy（ClusterIP Service 已於 service.yaml 產生）。
+       networkPolicy.from 为空＝不限制来源（流量经平台 gateway/NLB 路径进来）；
+       元素格式：{namespaceSelector|podSelector|ipBlock} */ -}}
+{{- /* enabled 用 toString 比較：`false | default true` 會被 Go template 視為空值而失效；
+       nil（未設）＝ true（沿用 chart 預設）（1.24 修正） */ -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) (ne (.Values.networkPolicy.enabled | toString) "false") }}
+{{- $exposed := list }}
+{{- range .Values.ports }}
+{{- if or (eq .expose "tcp") (eq .expose "udp") }}
+{{- $exposed = append $exposed . }}
+{{- end }}
+{{- end }}
+{{- if $exposed }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-ingress
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "generic-app.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- range $exposed }}
+    - ports:
+        - port: {{ .containerPort }}
+          protocol: {{ .protocol | default "TCP" }}
+      {{- with $.Values.networkPolicy.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

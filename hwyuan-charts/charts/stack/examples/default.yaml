@@ -1,0 +1,56 @@
+# stack chart 範例（任務 1.58–1.61）：db＋cache＋web 三服務堆疊
+# 用法：helm template s-demo charts/stack -f charts/stack/examples/default.yaml
+# 展示：depends_on → sync wave 與 initContainer、具名卷 → PVC、
+#       自訂 networks → NetworkPolicy、同名 headless Service、namespace t-alice--blog
+# 注意：以下映像引用為渲染佔位（帳號 123456789012、全零 digest 均非真實映像），仅供 helm template
+#       冒烟測試；實際部署到 t-* ns 須用平台 ECR 鏡像前綴＋digest（VAP tenant-images 准入，
+#       實值由 portal-api 注入；WORKPKG-LB／HF；WORKPKG-OA 2026-12-16 標註）。
+tenant: alice
+stack: blog
+
+networkPolicy:
+  # 严格一点：自定义网络隔离优先（1.60「只有同网络的服务互通」）
+  allowSameNamespace: false
+
+volumes:
+  db-data:
+    size: 10Gi
+    storageClass: ebs-gp3
+
+networks:
+  frontend: {}
+  backend: {}
+
+services:
+  db:
+    image:
+      repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/docker-hub/mariadb
+      digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    ports:
+      - { name: mysql, containerPort: 3306, protocol: TCP }
+    networks: [backend]
+    volumes:
+      - { name: db-data, mountPath: /var/lib/mysql }
+    env:
+      - name: MARIADB_ROOT_PASSWORD
+        value: "change-me"    # 範例佔位；production 由 Secrets Manager 注入
+  cache:
+    image:
+      repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/docker-hub/redis
+      tag: "7"
+    ports:
+      - { name: redis, containerPort: 6379, protocol: TCP }
+    networks: [backend]
+    extraServiceNames:        # aliases／links／container_name → 額外 headless Service（1.60）
+      - redis-primary
+  web:
+    image:
+      repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/docker-hub/nginx
+      tag: "1.27"
+    ports:
+      - { name: http, containerPort: 80, protocol: TCP }
+    networks: [frontend, backend]
+    dependsOn:
+      db:
+        condition: service_healthy
+      cache: service_started

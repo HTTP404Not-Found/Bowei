@@ -1,0 +1,18 @@
+# 任務 1.17（遷移／WORKPKG-HE）：shared-minimal 突變後期望（全量比對）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-minimal
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: nginx
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  runtimeClassName: kata
+  tolerations:
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: shared

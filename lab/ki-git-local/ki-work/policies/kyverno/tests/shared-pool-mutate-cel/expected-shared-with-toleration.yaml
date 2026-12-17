@@ -1,0 +1,23 @@
+# 任務 1.17（遷移／WORKPKG-HE）：shared-with-toleration 突變後期望（全量比對）。
+# 既有 toleration（pool=dedicated）保留，pool=shared 附加於後（GF §3.2 不覆蓋）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-with-toleration
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: nginx
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  runtimeClassName: kata
+  tolerations:
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: dedicated
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: shared

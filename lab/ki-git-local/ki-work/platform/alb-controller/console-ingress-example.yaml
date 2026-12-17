@@ -1,0 +1,41 @@
+# 任務 1.6：console 服務之 ALB Ingress 範例。【未 apply】【推定】
+# 依 plan DoD：console.hwyuan.uk → ALB（ACM）→ 工作節點 console entrypoint → 控制節點 console；
+# /api/* 去前綴轉 portal-api 由 Traefik 處理（見 platform/traefik）。
+# ALB listener 規則拒絕 /admin*、/api/v1/admin/* 属 Terraform 職責
+# （plan/docs/architecture.md〈介面定義 16〉：console 的拒絕路徑）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: console
+  namespace: console          # 【推定】placeholder namespace，實際命名待定
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06   # TLS1.2+（DoD）
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-west-2:REPLACE_ACCOUNT_ID:certificate/REPLACE_CERT_ID
+    # WAF 建議（【推定】）：WebACL 由 Terraform 建立後，以 annotation 挂到 ALB：
+    #   - AWSManagedRulesCommonRuleSet、KnownBadInputsRuleSet、AmazonIpReputationList
+    #   - Rate-based rule（例：5 分鐘 > 2000 request 封鎖來源 IP）
+    alb.ingress.kubernetes.io/wafv2-acl-arn: arn:aws:wafv2:us-west-2:REPLACE_ACCOUNT_ID:regional/webacl/REPLACE_WAF_ACL_ID/REPLACE_WAF_ACL_ID
+spec:
+  ingressClassName: alb
+  rules:
+    - host: console.hwyuan.uk
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: portal-api        # 【推定】placeholder service 名稱
+                port:
+                  number: 8000          # 【推定】placeholder port
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: console-frontend  # 【推定】placeholder service 名稱
+                port:
+                  number: 80

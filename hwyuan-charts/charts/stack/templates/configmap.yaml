@@ -1,0 +1,25 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- include "stack.validateConfigFiles" $ -}}
+{{- range $svcName, $svc := .Values.services }}
+{{/* 1.59：單檔（壓縮檔內檔案／compose 相對路徑掛載）→ ConfigMap，
+     由 deployment 的 seed initContainer 自 /seed-src 讀取後放入 emptyDir，掛到目標路徑
+     （不用 subPath；Kata 不支援 subPath）；單檔 ≤ 1 MiB（validateConfigFiles 檢查）[待實測] */}}
+{{- if $svc.configFiles }}
+{{- $data := dict -}}
+{{- range $f := $svc.configFiles -}}
+{{- $_ := set $data $f.name ($f.content | default "" | toString) -}}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $svcName }}-config-files
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $svcName }}
+data:
+  {{- toYaml $data | nindent 2 }}
+{{ end }}
+{{- end }}
+{{- end -}}

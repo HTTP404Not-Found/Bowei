@@ -1,0 +1,218 @@
+# portal 後端 Deployment＋Service（與 hwyuan-portal/deploy/lab-override/backend.yaml
+# 同步；Namespace 另見 namespace.yaml，避免同 Application 內重複資源）。
+# 工作包 RG1：真 k8s 接線（K8S_LOG_BACKEND/PORTAL_CLUSTER_BACKEND/K8S_EXEC_BACKEND）
+# ＋專屬 SA（RBAC 見 rbac.yaml）＋含 kubectl binary 的後端映像。
+# 工作包 RZ：SQLite 搬上 PVC（backend-data，gp3 1Gi RWO，掛 /data），
+# DATABASE_URL=sqlite:////data/app.db；pod 重啟租戶／應用／稽核資料不丢。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-data
+  namespace: hwyuan-portal
+  labels:
+    app: backend
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: hwyuan-portal
+  labels:
+    app: backend
+spec:
+  replicas: 1
+  # 工作包 RZ：RWO PVC 单副本 —— RollingUpdate 会造成新旧 pod 抢挂载死锁，
+  # 改用 Recreate（先杀旧 pod 再启新 pod）。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      imagePullSecrets:
+        - name: ecr-pull
+      # 工作包 RG1：真 k8s 後端（logs/rebalance/exec）用專屬 SA，
+      # RBAC 見 rbac.yaml（ClusterRole hwyuan-portal-backend）。
+      serviceAccountName: backend
+      # 工作包 RZ：fsGroup 让 EBS 卷根目录 group=10001 可写（runAsUser=10001）。
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: backend
+          # WORKPKG-X1（2026-12-17）：部署 W3（node pod-requests 聚合／per-node pods／
+          # control-plane／autoscaling groups）＋W4b（租戶 quota_apps 配額）程式碼；
+          # tag x1-20261217-r1，digest 取 ECR describe-images 的 imageDigest。
+          # WORKPKG-BG1（2026-12-17）：tag bg1-20261217-r1——build_runner executor
+          # 接集群內 buildkitd（BUILD_RUNNER_BACKEND=buildkit，见下方 env）。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:020790f9961006a114e7c705d4ce399bca3a2d63bfe49abe1284b4f32201d7a1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          env:
+            - name: APP_ENV
+              value: "production"
+            # 工作包 RZ：SQLite 落 PVC（/data），不再是 pod 內 /tmp（重啟即丢）。
+            - name: DATABASE_URL
+              value: "sqlite:////data/app.db"
+            # 工作包 RG1：真 k8s 後端接線（RF2 發現②：預設 mock、真路徑未接）。
+            # 日誌：kubectl logs 子程序讀真 pod 日誌（image 內 kubectl binary，
+            # 見 backend/Dockerfile；RBAC 見 rbac.yaml）。失敗時 API 回 502。
+            - name: K8S_LOG_BACKEND
+              value: "kubectl"
+            # rebalance／cordon／drain：kubectl 子程序對真集群操作。
+            # 注意：execute 模式會實際 cordon/drain 節點，僅 operator 可觸發。
+            - name: PORTAL_CLUSTER_BACKEND
+              value: "kubectl"
+            # exec/attach（網頁終端）：python kubernetes 套件＋in-cluster SA。
+            - name: K8S_EXEC_BACKEND
+              value: "kubernetes"
+            # 工作包 V4：:restart／:run-job 真集群操作（kubectl rollout restart、
+            # kubectl apply Job）。RBAC 見 rbac.yaml（deployments／jobs 動詞）。
+            - name: K8S_APP_OPS_BACKEND
+              value: "kubectl"
+            # 工作包 V4：:run-job 的 Job pod 拉私有 ECR 映像用的 pull secret
+            # （tenant namespace 內既有的 ecr-pull；留空＝不加 imagePullSecrets）
+            - name: K8S_JOB_PULL_SECRET
+              value: "ecr-pull"
+            # 工作包 V1／V1b：POST /v1/apps 真部署——app_reconciler 改採
+            # DirectDeployClient（kubectl apply Deployment／ClusterIP Service／
+            # traefik IngressRoute 到租戶 ns＋等 rollout），取代 InMemory no-op。
+            # RBAC 見 rbac.yaml（namespaces／services／traefik.io／deployments
+            # create）。未設時預設 memory（只寫 DB 不部署）。
+            # 工作包 AA1（1.38 集群內接線，承 WORKPKG-UA7 §5.1）：direct → kubectl
+            # ——改接真 Argo CD client（KubectlArgoCDClient：kubectl 子程序對 argocd ns
+            # 建 Application CR，手動 sync、不自动部署；RBAC 見 rbac.yaml
+            # applications.argoproj.io）。ARGOCD_REPO_URL＝集群內 git-daemon 服務
+            # （與 platform-portal Application 的 repoURL 同源）。
+            # 回退：改回 value: "direct" 即恢復 V1b 已驗證的直部署路徑。
+            - name: ARGOCD_BACKEND
+              value: "kubectl"
+            - name: ARGOCD_REPO_URL
+              value: "git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git"
+            # 工作包 AA1（1.49 集群內接線，承 WORKPKG-UA7 §5.2）：TRUST_SYNC 真
+            # k8s client——信任分級變更時 trust_k8s.py 以 patch_namespace 下發
+            # hwyuan.trust-level 標籤到租戶 ns（RBAC 見 rbac.yaml namespaces patch）。
+            # 未設時預設 memory（只記 audit、不动集群）。
+            - name: TRUST_SYNC_BACKEND
+              value: "kubernetes"
+            # 註（工作包 RG1）：GET /v1/apps/{id}/metrics 依設計由 portal DB
+            # （usage_records）聚合、無叢集後端開關（「portal reads its own DB
+            # only」原則，見 app/routers/apps.py），不在本次接線範圍。
+            # Cognito JWT 验証（工作包 HD；値非密鑰，見 lab/COGNITO-TEST.md §6）
+            - name: COGNITO_ISSUER
+              value: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_XAPWZNwj1"
+            - name: COGNITO_JWKS_URI
+              value: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_XAPWZNwj1/.well-known/jwks.json"
+            - name: COGNITO_CLIENT_ID
+              value: "43imsqu445q9202lagpnidgnu1"
+            # WORKPKG-TB：ALB authenticate-cognito 中繼——admin.hwyuan.uk 的請求
+            # 過 ALB Cognito＋MFA（operators 池）後，ALB 注入 x-amzn-oidc-accesstoken；
+            # backend auth.py 用本組 env 验簽該 token（RS256+iss+exp，JWKS 公鏈），
+            # operators 池組 ops-admin 映射進 operator_group，使 /v1/admin/* 可用。
+            # 値非密鑰（公開池 ID／JWKS URI）。未配置時中繼路徑自動關閉。
+            - name: OPERATORS_COGNITO_ISSUER
+              value: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_zc4kk53iw"
+            - name: OPERATORS_COGNITO_JWKS_URI
+              value: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_zc4kk53iw/.well-known/jwks.json"
+            - name: OPERATORS_POOL_GROUP
+              value: "ops-admin"
+            # JG-01（WORKPKG-MD）：XFF 信任代理數=1。
+            - name: RATE_LIMIT_TRUSTED_PROXY_COUNT
+              value: "1"
+            # WORKPKG-V5：Cognito admin 後端——POST /v1/admin/invites 改走真
+            # cognito-idp AdminCreateUser（app/services/cognito_admin.py 可插拔後端）。
+            # 憑證：pod 经 IMDS 取 LabRole（UE：4 台 worker hop=2；本 ns 非租戶 ns，
+            # 不受租戶 GNP IMDS deny 影響）。COGNITO_USER_POOL_ID 為 boto3 後端必填
+            # （與 COGNITO_ISSUER 同一租戶池）；COGNITO_REGION 供 boto3 session region。
+            # 値非密鑰（公開池 ID／region）；不寫入任何 AWS 金鑰。
+            - name: COGNITO_ADMIN_BACKEND
+              value: "boto3"
+            - name: COGNITO_USER_POOL_ID
+              value: "us-west-2_XAPWZNwj1"
+            - name: COGNITO_REGION
+              value: "us-west-2"
+            # WORKPKG-V3（UA10-B3）：cluster→DB 節點同步——背景執行緒每輪
+            # kubectl get nodes／top nodes／get pods → upsert nodes 表，讓
+            # GET /v1/admin/nodes 有帶用量的真資料（不再是空清單）。手動触发：
+            # POST /v1/admin/nodes:sync（require_operator）。
+            - name: NODE_SYNC_ENABLED
+              value: "true"
+            - name: NODE_SYNC_INTERVAL_SECONDS
+              value: "60"
+            # 工作包 BG1（任務 2.7 最後一哩）：build_runner executor 接集群內
+            # buildkitd（build-system ns、Kata）。executor（app/services/
+            # buildkit_executor.py）以 kubectl exec 进 buildkitd pod 跑 git
+            # clone 公共 repo＋buildctl build→push ECR→回傳 containerimage.
+            # digest；push 憑據＝buildkitd pod 挂载的 DOCKER_CONFIG（ecr-push-
+            # auth secret，ecr-secret-refresh cronjob 刷新），portal 不經手任何
+            # registry 憑證。RBAC：pods get/list（主 ClusterRole）＋pods/exec
+            # create（hwyuan-portal-backend-exec-get）均已 SSAR 実測 allowed。
+            # 未設（或 none）＝不注入 executor，POST /v1/builds 維持骨架
+            # fail-loud（job 標 failed「runner 未設定」）。
+            - name: BUILD_RUNNER_BACKEND
+              value: "buildkit"
+            - name: BUILD_ECR_REGISTRY
+              value: "175827184138.dkr.ecr.us-west-2.amazonaws.com"
+            - name: BUILDKIT_NAMESPACE
+              value: "build-system"
+            - name: BUILD_RUNNER_TIMEOUT_SECONDS
+              value: "600"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+      # 工作包 RZ：SQLite 持久卷（PVC backend-data，gp3 1Gi RWO）。
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: backend-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: hwyuan-portal
+  labels:
+    app: backend
+spec:
+  type: ClusterIP
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

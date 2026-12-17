@@ -1,0 +1,16 @@
+%% 來源：ui-plan.md 第 1 張圖，改圖請兩邊一起改
+graph LR
+    Login["登入<br/>Cognito"] --> Store["商店"]
+    Store --> Wizard["部署精靈<br/>5 個步驟"]
+    Store --> Compose["docker-compose 部署<br/>上傳、轉換報告、資源、確認"]
+    Compose --> Apps
+    Wizard --> Apps["我的應用"]
+    Store --> Apps
+    Apps --> Detail["應用詳情"]
+    Detail --> T1["概覽"]
+    Detail --> T2["擴縮與資源"]
+    Detail --> T3["日誌 / 終端 / attach"]
+    Detail --> T4["設定 / 事件"]
+    Login --> Billing["帳單與用量"]
+    AdminLogin["admin.hwyuan.uk<br/>營運者登入（MFA）"] --> Admin["營運：節點與容器分配總覽"]
+    Admin --> NodeDetail["節點詳情"]

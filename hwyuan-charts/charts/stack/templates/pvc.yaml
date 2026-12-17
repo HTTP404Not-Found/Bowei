@@ -1,0 +1,22 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- range $volName, $vol := .Values.volumes }}
+---
+# 任務 1.59：具名卷 → 每個堆疊各自的 PVC（大小預設依方案，由 portal-api 注入）
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $volName }}
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with $vol.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $vol.size | default "5Gi" }}
+{{- end }}
+{{- end -}}

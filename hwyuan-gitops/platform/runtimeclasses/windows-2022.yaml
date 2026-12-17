@@ -1,0 +1,21 @@
+# 任務 2.17：Windows RuntimeClass（docs/windows/README.md §6）。
+# - scheduling.nodeSelector 固定 Windows 節點與 2022 版號（10.0.20348）。
+# - toleration 對應 node-broker 之 hwyuan.io/os=windows:NoSchedule taint（§7）。
+# 【未實測】handler 命名於 rke2 Windows 節點之 containerd 設定（README §11）；
+#   若實際 handler 不同，只需改 handler 欄位。
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: windows-2022
+  annotations:
+    hwyuan.uk/task: "2.17"
+handler: windows
+scheduling:
+  nodeSelector:
+    kubernetes.io/os: windows
+    node.kubernetes.io/windows-build: "10.0.20348"
+  tolerations:
+    - key: hwyuan.io/os
+      operator: Equal
+      value: windows
+      effect: NoSchedule

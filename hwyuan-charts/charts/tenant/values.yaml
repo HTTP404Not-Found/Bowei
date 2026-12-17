@@ -1,0 +1,94 @@
+# tenant chart 預設 values（任務 1.19；網路政策語義依 architecture.md〈介面定義 10〉「網路政策（修正後）」）。
+# 注意：本 chart 不對租戶字串使用 tpl（避免樣板注入），與 generic-app 同一約定。
+# tenant 為必填；留空時本 chart 算繪不出任何資源（方便 helm lint／dry-run）。
+
+tenant: ""                # 必填：租戶 ID；namespace 名稱預設 t-<tenant>
+name: ""                  # 覆寫 namespace 名稱（預設 t-<tenant>）
+
+# WORKPKG-F 缺口修補：tier 標籤由本 chart 產出（platform.hwyuan.uk/tier）。
+# dedicated-mutate／dedicated-validate 准入政策以 namespaceSelector tier=dedicated 錨定；
+# VAP tier 變數讀 labels['platform.hwyuan.uk/tier']。
+# 值由部署流程（portal-api）注入；預設 shared（tier=dedicated 時同样產出此標籤）。
+tier: shared              # shared | dedicated
+
+# 〈介面定義 10〉：租戶 namespace 的 Pod Security Admission 設為 privileged
+# （否則 privileged 映像會被擋）；實際把關由 Kyverno＋VAP 負責。
+podSecurity:
+  enforce: privileged     # privileged | baseline | restricted
+  audit: privileged
+  warn: privileged
+
+# ResourceQuota（1.61：每個 namespace 有 ResourceQuota；方案配額數值由 portal-api 注入，1.53）
+resourceQuota:
+  enabled: true
+  # 【推定】以下為佔位預設；實際依方案（1.11a）由 portal-api 注入
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    requests.storage: 50Gi
+    persistentvolumeclaims: "10"
+    pods: "20"
+
+limitRange:
+  enabled: true
+  # 〈介面定義 10〉：容器未声明 resources 时的默认值。
+  # LimitRange API 的 default／defaultRequest 是扁平 map[string]Quantity（cpu、memory 等標量），
+  # 不可巢狀 {requests, limits}（WORKPKG-CD 缺陷 B：巢狀渲染被 server-side apply 拒收；
+  # 同 stack chart／WORKPKG-AW 問題 A）。模板 defensively 展平舊版巢狀寫法
+  # （見 templates/_helpers.tpl tenant.flatResource），portal-api 注入巢狀值亦可。
+  default:               # → spec.limits[].default（容器預設上限）
+    cpu: "1"
+    memory: 1Gi
+  defaultRequest:        # → spec.limits[].defaultRequest（容器預設請求）
+    cpu: 100m
+    memory: 128Mi
+
+networkPolicy:
+  enabled: true
+  # 入站：允許 Traefik（租戶 entrypoint）所在 namespace（〈介面定義 10〉）；
+  # 1.19b：Calico GNP 的 ingress allow 規則亦复用此值（單一資料來源）。
+  traefikNamespaces:
+    - traefik
+  # 出站：CoreDNS 所在 namespace（UDP／TCP 53）；
+  # 1.19b：Calico GNP 的 DNS allow 規則亦复用此值（單一資料來源）。
+  kubeSystemNamespace: kube-system
+  # 出站：網際網路（允許列 CIDR）。
+  # 注意：k8s NetworkPolicy 只能做允許列、無法表達「排除」；
+  # 排除 Pod／Service／VPC CIDR 與 IMDS（169.254.0.0/16）由下方 Calico
+  # GlobalNetworkPolicy 處理（〈介面定義 10〉「實作」欄即如此分工）。
+  egressInternetCIDRs:
+    - 0.0.0.0/0
+  # expose: tcp/udp 的對應埠入站政策由 generic-app chart 依應用產生（1.24），不在本 chart。
+
+calicoGlobalPolicy:
+  # 1.19b 正式版（WORKPKG-HU；取代 deny-all 測試版語意）：GNP 同時涵蓋 Ingress＋Egress——
+  # ingress：Allow Traefik（复用 networkPolicy.traefikNamespaces）與同租戶 namespace，
+  # 其餘預設拒絕（跨 ns 入站被擋）；
+  # egress：Allow DNS 53（复用 networkPolicy.kubeSystemNamespace）→ Deny 郵件／UDP 放大埠 →
+  # Allow 同租戶 → Deny IMDS 與 Pod／Service／VPC CIDR（deniedNets，跨 ns 出站被擋）→
+  # Allow 基準（網際網路）。規則順序即語意：同租戶／DNS allow 在 CIDR deny 之前
+  # （Pod IP 落於 Pod CIDR）；郵件／放大埠 deny 在同租戶 allow 之前（維持舊版無條件擋埠語意）。
+  # 〈介面定義 10〉：「拒絕 169.254.0.0/16（含 IMDS）」與「依信任等級拒絕 TCP 25／465／587
+  # 與 UDP 放大埠」由本 GNP 實作，優先序高於租戶政策。
+  # 若平台已依 1.19a 部署全域 GNP，請將 enabled 設為 false 避免重複。
+  enabled: true
+  # GNP 资源的 apiGroup（WORKPKG-BZ 新发现 ①／WORKPKG-ED 修補）：
+  # 標準 Calico CRD 服务於 projectcalico.org/v3（預設）；
+  # rke2-canal（canal chart 安装的 calico CRD）服务於 crd.projectcalico.org/v1，
+  # canal 環境部署時由 portal-api／values 注入 crd.projectcalico.org/v1。
+  apiGroup: projectcalico.org/v3
+  # 拒絕出站到下列網段（IMDS 169.254.169.254 含於 169.254.0.0/16；
+  # Pod／Service／VPC CIDR 的往返阻擋也由這裡處理，數值由 portal-api 依叢集注入）
+  deniedNets:
+    - 169.254.0.0/16      # link-local（含 IMDS）
+    # - 10.44.0.0/16      # Pod CIDR（範例；由 portal-api 注入）
+    # - 10.43.0.0/16      # Service CIDR（範例）
+    # - 10.0.0.0/16       # VPC CIDR（範例）
+  # 依信任等級拒絕的埠（1.19a 也做全域版本）
+  deniedPorts:
+    tcp: [25, 465, 587]
+    # 【推定】常見 UDP 放大埠清單；计划只写「UDP 放大埠」未列舉，實際以營運政策為準
+    udp: [19, 123, 137, 138, 1900, 5353, 11211]
+  order: 100              # 較小＝先評估；搭配 Calico 多政策語義，租戶政策無法覆蓋 deny

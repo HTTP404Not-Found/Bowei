@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+    name: shared-with-nodeselector
+    namespace: t-shared1
+spec:
+    containers:
+        - image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          name: app
+    nodeSelector:
+        kubernetes.io/arch: arm64
+
+---
+

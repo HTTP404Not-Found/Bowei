@@ -1,0 +1,7 @@
+# 任務 1.3：EBS CSI Driver manifests（helm template aws-ebs-csi-driver/aws-ebs-csi-driver，
+# chart：aws-ebs-csi-driver/aws-ebs-csi-driver；values 骨架見 WORKPKG-E.md）。
+# 由 bootstrap/applicationset-platform.yaml（path: platform/*）自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests.yaml

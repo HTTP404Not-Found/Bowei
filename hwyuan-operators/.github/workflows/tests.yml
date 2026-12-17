@@ -1,0 +1,80 @@
+# Operators CI：Python pytest ＋ tenant-backup-api 即時煙霧測試 ＋ Go test
+name: operators-tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python pytest (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 全部 12 個 Python 元件（2026-12-16 補上 plan-controller、tenant-backup-api）
+        service:
+          - billing-worker
+          - tcp-gateway
+          - node-broker
+          - compose-normalizer
+          - image-inspector
+          - image-importer
+          - dispatch-engine
+          - docker-run-parser
+          - abuse-worker
+          - app-reconciler
+          - plan-controller
+          - tenant-backup-api
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安裝依賴
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pyyaml
+          # tenant-backup-api 額外需要 FastAPI／httpx（TestClient）；
+          # uvicorn 供 scripts/live_smoke.py 啟動真實 HTTP 層（WORKPKG-GR／BL-050）
+          if [ "${{ matrix.service }}" = "tenant-backup-api" ]; then
+            pip install "fastapi>=0.110" "httpx>=0.27" "uvicorn>=0.27"
+          fi
+          # 各元件 pyproject.toml 已設 pythonpath=["."]，直接由原始碼跑 pytest，不需 pip install -e
+          # （tenant-backup-api 為 flat-layout：manifests/ 與 tenant_backup_api/ 同層，editable 安裝會失敗）
+
+      - name: pytest
+        run: pytest -v
+        # 裸 pytest（不用 pytest tests/）：dispatch-engine／docker-run-parser／image-inspector 的測試檔在元件根
+
+      - name: 即時煙霧測試（live_smoke --check）
+        if: matrix.service == 'tenant-backup-api'
+        run: python scripts/live_smoke.py --check
+        # 以 offline fake 依賴啟動真實 uvicorn，打全部 HTTP 端點後自動退出；
+        # 不連網、不連叢集、不需任何金鑰（BL-050；WORKPKG-EI §三-6 移交）
+
+  go:
+    name: Go test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod # module github.com/hwyuan/hwyuan-operators, go 1.24
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -v
+        # 涵蓋 node-attestor/ 與 compose-converter/（同一 module 根）

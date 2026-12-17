@@ -1,0 +1,13 @@
+# 還原範例（任務 2.1：還原單一租戶 namespace 成功）
+# 預設不納入 kustomization resources；實際還原演練時取消註解並填入租戶資訊。
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: restore-tenant-example
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1"
+spec:
+  backupName: <BACKUP_NAME> # 例：daily-backup-20261216030000
+  includedNamespaces:
+    - tenant-example # 單一租戶 namespace

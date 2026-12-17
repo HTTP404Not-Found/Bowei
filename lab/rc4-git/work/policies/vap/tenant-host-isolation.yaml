@@ -1,0 +1,70 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——host namespaces、hostPort、privileged、hostPath。
+# DoD：〈介面定義 10〉標示 VAP 的規則：
+#   - 共享池拒絕 hostNetwork、hostPID、hostIPC、hostPath、hostPort
+#   - privileged 只在 kata 或自己租戶的專屬節點允許
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-host-isolation
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "介面定義 10：共享池 host namespaces/hostPath/hostPort 拒絕；privileged 限 kata 或專屬節點"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - { key: platform.hwyuan.uk/tenant, operator: Exists }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: tier
+      expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tier']"
+    - name: hostPorts
+      # 注意：hostPort 實際位置是 containers[].ports[].hostPort（v1 Pod API 沒有
+      # securityContext.ports 欄位）；CEL 亦無 flatMap。原 expr 就算編譯通過也永不觸發。
+      # 另：容器未設定 ports 時存取 c.ports 會 runtime error（no such key），故加 has() 守衛。
+      expression: >-
+        object.spec.containers.exists(c,
+          has(c.ports) && c.ports.exists(p, has(p.hostPort) && p.hostPort > 0))
+  validations:
+    # 共享池：拒絕 hostNetwork/hostPID/hostIPC
+    - expression: >-
+        !(variables.tier == 'shared' &&
+          (has(object.spec.hostNetwork) && object.spec.hostNetwork ||
+           has(object.spec.hostPID) && object.spec.hostPID ||
+           has(object.spec.hostIPC) && object.spec.hostIPC))
+      message: "共享池 Pod 不得使用 hostNetwork／hostPID／hostIPC"
+    # 共享池：拒絕 hostPath
+    - expression: >-
+        !(variables.tier == 'shared' &&
+          has(object.spec.volumes) &&
+          object.spec.volumes.exists(v, has(v.hostPath)))
+      message: "共享池 Pod 不得掛載 hostPath 卷"
+    # 共享池：拒絕 hostPort（hostPorts 變數為 bool：任一容器有 hostPort > 0）
+    - expression: >-
+        !(variables.tier == 'shared' && variables.hostPorts)
+      message: "共享池 Pod 不得使用 hostPort"
+    # privileged 只在 kata 或自己租戶的專屬節點允許
+    - expression: >-
+        !object.spec.containers.exists(c,
+          has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged) ||
+        (variables.tier == 'shared' &&
+          has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata') ||
+        (variables.tier == 'dedicated' &&
+          has(object.spec.nodeSelector) &&
+          'node-restriction.kubernetes.io/tenant' in object.spec.nodeSelector)
+      message: "privileged 只在 kata runtime 或自己租戶的專屬節點允許"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-host-isolation
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: tenant-host-isolation
+  validationActions: [Deny]

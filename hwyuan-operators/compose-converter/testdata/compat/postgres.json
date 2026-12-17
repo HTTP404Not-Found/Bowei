@@ -1,0 +1,66 @@
+{
+  "name": "fixture-postgres",
+  "networks": {
+    "default": {
+      "name": "fixture-postgres_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "deploy": {
+        "resources": {
+          "limits": {
+            "memory": "536870912"
+          },
+          "reservations": {
+            "cpus": 0.5,
+            "memory": "268435456"
+          }
+        },
+        "placement": {}
+      },
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "appdb",
+        "POSTGRES_PASSWORD": "placeholder-not-a-real-secret",
+        "POSTGRES_USER": "app"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U app -d appdb"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 5
+      },
+      "image": "postgres:16-alpine",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5432,
+          "published": "5432",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "pgdata",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "pgdata": {
+      "name": "fixture-postgres_pgdata"
+    }
+  }
+}

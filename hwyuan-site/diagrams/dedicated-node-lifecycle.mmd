@@ -1,0 +1,23 @@
+%% 來源：architecture.md 第 5 張圖，改圖請兩邊一起改
+stateDiagram-v2
+    state "租戶訂閱專屬方案" as Ordered
+    state "建立租戶 IAM 角色（permissions boundary）<br/>與專屬安全群組" as PrepIAM
+    state "以限定 Launch Template 啟動 EC2<br/>user-data 不含任何 token" as Launching
+    state "建立 15 分鐘 bootstrap token<br/>經 SSM Run Command 寫入節點" as Deliver
+    state "加入叢集<br/>帶 startup taint 與租戶 taint" as Joining
+    state "node-attestor 比對 EC2 實例與訂閱<br/>設定 node-restriction 標籤" as Attest
+    state "刪除 bootstrap token" as Revoke
+    state "可排程該租戶 Pod" as Ready
+    state "drain 後終止實例並清除資源" as Draining
+    [*] --> Ordered
+    Ordered --> PrepIAM
+    PrepIAM --> Launching
+    Launching --> Deliver
+    Deliver --> Joining
+    Joining --> Attest
+    Attest --> Revoke
+    Revoke --> Ready
+    Attest --> Draining: 驗證失敗
+    Ready --> Launching: 健康檢查失敗，替換實例
+    Ready --> Draining: 取消訂閱或欠費
+    Draining --> [*]

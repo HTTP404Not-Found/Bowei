@@ -1,0 +1,6 @@
+# retention-purge：audit_logs 保留期 purge CronJob（工作包 MN／2.23）。
+# 驗證：kubectl kustomize platform/retention-purge/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cronjob.yaml

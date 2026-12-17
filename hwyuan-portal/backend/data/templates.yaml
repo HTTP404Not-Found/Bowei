@@ -1,0 +1,555 @@
+# data/templates.yaml — 精選熱門映像範本（task 1.35）
+# 欄位說明：
+#   id:         範本唯一代碼（供 /v1/catalog/templates/{id} 查詢）
+#   name:       顯示名稱
+#   image:      Docker 映像（docker.io 官方庫路徑）
+#   category:   分類（web / database / queue / devops / tool）
+#   ports:      容器連接埠清單（port、protocol 預設 tcp）
+#   env:        環境變數（key、description、default 若有、required 若必填）
+#   volume:     建議掛載點（path、description）；無狀態映像可省略
+#   persistent: 是否為資料庫類/需持久化（預設 true）；無狀態工具為 false
+#   plan:       建議方案（free / standard / pro）【推定：Plan.code 無 seed 可對照】
+#   description: 繁中說明
+templates:
+  # ---------- web ----------
+  - id: nginx
+    name: Nginx
+    image: nginx:latest
+    category: web
+    ports:
+      - {port: 80, protocol: tcp}
+    env: []
+    description: 輕量級網頁伺服器與反向代理，靜態站點首選。
+    persistent: false
+    plan: free
+
+  - id: apache
+    name: Apache HTTP Server
+    image: httpd:latest
+    category: web
+    ports:
+      - {port: 80, protocol: tcp}
+    env: []
+    description: 經典 Apache HTTP 伺服器，模組化網站託管。
+    persistent: false
+    plan: free
+
+  - id: httpd-alpine
+    name: Apache HTTP Server (Alpine)
+    image: httpd:alpine
+    category: web
+    ports:
+      - { port: 80, protocol: tcp }
+    env: []
+    description: Alpine 基底、體積更小的 Apache 映像。
+    persistent: false
+    plan: free
+
+  - id: traefik
+    name: Traefik
+    image: traefik:latest
+    category: web
+    ports:
+      - {port: 80, protocol: tcp}
+    env:
+      - { key: TRAEFIK_PROVIDERS_DOCKER_ENDPOINT, description: Docker socket 位址, default: "unix:///var/run/docker.sock" }
+    description: 自動服務發現反向代理，適合容器集群入口。
+    persistent: false
+    plan: standard
+
+  - id: caddy
+    name: Caddy
+    image: caddy:latest
+    category: web
+    ports:
+      - {port: 80, protocol: tcp}
+      - {port: 443, protocol: tcp}
+      - {port: 443, protocol: udp}
+      - {port: 2019, protocol: tcp}
+    env: []
+    description: 自動 HTTPS 的現代網頁伺服器，設定簡單。
+    persistent: false
+    plan: free
+
+  - id: tomcat
+    name: Apache Tomcat
+    image: tomcat:latest
+    category: web
+    ports:
+      - { port: 8080, protocol: tcp }
+    env: []
+    description: Java Servlet 容器，執行 WAR 格式 Java 應用。
+    persistent: false
+    plan: standard
+
+  - id: ghost
+    name: Ghost
+    image: ghost:latest
+    category: web
+    ports:
+      - { port: 2368, protocol: tcp }
+    env:
+      - { key: url, description: 站點網址, required: true }
+      - { key: database__client, description: 資料庫類型, default: sqlite3 }
+    volume:
+      - { path: /var/lib/ghost/content, description: 內容與設定檔 }
+    description: 現代化專業部落格平台，適合部落格與媒體網站。
+    persistent: true
+    plan: standard
+
+  - id: wordpress
+    name: WordPress
+    image: wordpress:latest
+    category: web
+    ports:
+      - { port: 80, protocol: tcp }
+    env:
+      - { key: WORDPRESS_DB_HOST, description: MySQL 主机位址, required: true }
+      - { key: WORDPRESS_DB_USER, description: 資料庫帳號, required: true }
+      - { key: WORDPRESS_DB_PASSWORD, description: 資料庫密碼, required: true }
+      - { key: WORDPRESS_DB_NAME, description: 資料庫名称, default: wordpress }
+    volume:
+      - { path: /var/www/html, description: 網站檔案與外掛 }
+    description: 全球市占率最高的內容管理系統，外掛生態豐富。
+    persistent: true
+    plan: standard
+
+  - id: joomla
+    name: Joomla
+    image: joomla:latest
+    category: web
+    ports:
+      - { port: 80, protocol: tcp }
+    env:
+      - { key: JOOMLA_DB_HOST, description: MySQL 主机位址, required: true }
+      - { key: JOOMLA_DB_USER, description: 資料庫帳號, required: true }
+      - { key: JOOMLA_DB_PASSWORD, description: 資料庫密碼, required: true }
+      - { key: JOOMLA_DB_NAME, description: 資料庫名称, default: joomla }
+    volume:
+      - { path: /var/www/html, description: 網站檔案 }
+    description: 彈性強大的內容管理系統，多語言網站適用。
+    persistent: true
+    plan: standard
+
+  - id: drupal
+    name: Drupal
+    image: drupal:latest
+    category: web
+    ports:
+      - { port: 80, protocol: tcp }
+    env:
+      - { key: SIMPLETEST_DB, description: 測試資料庫 DSN }
+    volume:
+      - { path: /var/www/html, description: 網站檔案 }
+    description: 企業級內容管理系統，適合複雜站台與多站點。
+    persistent: true
+    plan: pro
+
+  # ---------- database ----------
+  - id: mysql
+    name: MySQL
+    image: mysql:8.4
+    category: database
+    ports:
+      - {port: 3306, protocol: tcp}
+      - {port: 33060, protocol: tcp}
+    env:
+      - { key: MYSQL_ROOT_PASSWORD, description: root 密碼, required: true }
+      - { key: MYSQL_DATABASE, description: 預建資料庫 }
+      - { key: MYSQL_USER, description: 應用帳號 }
+      - { key: MYSQL_PASSWORD, description: 應用帳號密碼 }
+    volume:
+      - { path: /var/lib/mysql, description: 資料目錄 }
+    description: 最流行的開源關聯式資料庫，LAMP 堆疊核心。
+    persistent: true
+    plan: standard
+
+  - id: mariadb
+    name: MariaDB
+    image: mariadb:latest
+    category: database
+    ports:
+      - { port: 3306, protocol: tcp }
+    env:
+      - { key: MARIADB_ROOT_PASSWORD, description: root 密碼, required: true }
+      - { key: MARIADB_DATABASE, description: 預建資料庫 }
+      - { key: MARIADB_USER, description: 應用帳號 }
+      - { key: MARIADB_PASSWORD, description: 應用帳號密碼 }
+    volume:
+      - { path: /var/lib/mysql, description: 資料目錄 }
+    description: MySQL 的社群分支，完全相容且授權寬鬆。
+    persistent: true
+    plan: standard
+
+  - id: postgres
+    name: PostgreSQL
+    image: postgres:17
+    category: database
+    ports:
+      - { port: 5432, protocol: tcp }
+    env:
+      - { key: POSTGRES_PASSWORD, description: superuser 密碼, required: true }
+      - { key: POSTGRES_DB, description: 預建資料庫 }
+      - { key: POSTGRES_USER, description: 應用帳號 }
+    volume:
+      - { path: /var/lib/postgresql/data, description: 資料目錄 }
+    description: 功能最完整的開源關聯式資料庫，GIS 與 JSON 支援佳。
+    persistent: true
+    plan: standard
+
+  - id: mongodb
+    name: MongoDB
+    image: mongo:8
+    category: database
+    ports:
+      - { port: 27017, protocol: tcp }
+    env:
+      - { key: MONGO_INITDB_ROOT_USERNAME, description: root 帳號 }
+      - { key: MONGO_INITDB_ROOT_PASSWORD, description: root 密碼 }
+    volume:
+      - { path: /data/db, description: 資料目錄 }
+    description: 文件導向 NoSQL 資料庫，彈性 schema 適合快速迭代。
+    persistent: true
+    plan: standard
+
+  - id: redis
+    name: Redis
+    image: redis:7
+    category: database
+    ports:
+      - { port: 6379, protocol: tcp }
+    env: []
+    volume:
+      - { path: /data, description: RDB/AOF 持久化目錄 }
+    description: 記憶體資料結構伺服器，快取、session 與佇列常用。
+    persistent: true
+    plan: free
+
+  - id: memcached
+    name: Memcached
+    image: memcached:latest
+    category: database
+    ports:
+      - { port: 11211, protocol: tcp }
+    env: []
+    description: 高效分布式記憶體快取；可選開啟 AOF 持久化。
+    persistent: true
+    plan: free
+
+  - id: elasticsearch
+    name: Elasticsearch
+    image: elasticsearch:8.19.26
+    category: database
+    ports:
+      - {port: 9200, protocol: tcp}
+      - {port: 9300, protocol: tcp}
+    env:
+      - { key: discovery.type, description: 節點發現模式, default: single-node }
+      - { key: xpack.security.enabled, description: 是否启用安全机制, default: "false" }
+    volume:
+      - { path: /usr/share/elasticsearch/data, description: 索引資料目錄 }
+    description: 分布式搜尋與 analytics 引擎，全文搜尋與日誌分析。
+    persistent: true
+    plan: pro
+
+  - id: influxdb
+    name: InfluxDB
+    image: influxdb:2
+    category: database
+    ports:
+      - { port: 8086, protocol: tcp }
+    env:
+      - { key: DOCKER_INFLUXDB_INIT_MODE, description: 初始化模式, default: setup }
+      - { key: DOCKER_INFLUXDB_INIT_USERNAME, description: 初始帳號 }
+      - { key: DOCKER_INFLUXDB_INIT_PASSWORD, description: 初始密碼 }
+      - { key: DOCKER_INFLUXDB_INIT_ORG, description: 組織名称 }
+      - { key: DOCKER_INFLUXDB_INIT_BUCKET, description: 預建 bucket }
+    volume:
+      - { path: /var/lib/influxdb2, description: 資料目錄 }
+    description: 時序資料庫，IoT 監控與 metrics 儲存首選。
+    persistent: true
+    plan: standard
+
+  - id: cassandra
+    name: Apache Cassandra
+    image: cassandra:5
+    category: database
+    ports:
+      - {port: 7000, protocol: tcp}
+      - {port: 7001, protocol: tcp}
+      - {port: 7199, protocol: tcp}
+      - {port: 9042, protocol: tcp}
+      - {port: 9160, protocol: tcp}
+    env:
+      - { key: MAX_HEAP_SIZE, description: JVM heap 上限 }
+      - { key: HEAP_NEWSIZE, description: 年輕代大小 }
+    volume:
+      - { path: /var/lib/cassandra/data, description: 資料目錄 }
+    description: 高可用無單點故障的分布式 NoSQL 資料庫。
+    persistent: true
+    plan: pro
+
+  # ---------- queue / storage ----------
+  - id: rabbitmq
+    name: RabbitMQ
+    image: rabbitmq:4-management
+    category: queue
+    ports:
+      - {port: 4369, protocol: tcp}
+      - {port: 5671, protocol: tcp}
+      - {port: 5672, protocol: tcp, description: AMQP}
+      - {port: 15671, protocol: tcp}
+      - {port: 15672, protocol: tcp, description: management UI}
+      - {port: 15691, protocol: tcp}
+      - {port: 15692, protocol: tcp}
+      - {port: 25672, protocol: tcp}
+    env:
+      - { key: RABBITMQ_DEFAULT_USER, description: 管理帳號 }
+      - { key: RABBITMQ_DEFAULT_PASS, description: 管理密碼 }
+    volume:
+      - { path: /var/lib/rabbitmq, description: 資料目錄 }
+    description: 成熟的訊息佇列 broker，支援 AMQP 多種協議。
+    persistent: true
+    plan: standard
+
+  - id: kafka
+    name: Apache Kafka (KRaft)
+    image: bitnamilegacy/kafka:4.0.0-debian-12-r10
+    category: queue
+    ports:
+      - {port: 9092, protocol: tcp}
+    env:
+      - { key: KAFKA_CFG_NODE_ID, description: 節點 ID, default: "1" }
+      - { key: KAFKA_CFG_PROCESS_ROLES, description: 角色, default: "broker,controller" }
+      - { key: KAFKA_CFG_LISTENERS, description: 監听列表, default: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+      - { key: KAFKA_CFG_CONTROLLER_QUORUM_VOTERS, description: controller 投票者, default: "1@localhost:9093" }
+    volume:
+      - { path: /bitnami/kafka, description: 資料目錄 }
+    description: 高吞吐分散式串流平台，事件驅動架構核心。
+    persistent: true
+    plan: pro
+
+  - id: minio
+    name: MinIO
+    image: bitnamilegacy/minio:latest
+    category: queue
+    ports:
+      - {port: 9000, protocol: tcp, description: S3 API}
+      - {port: 9001, protocol: tcp, description: web console}
+    env:
+      - { key: MINIO_ROOT_USER, description: access key, required: true }
+      - { key: MINIO_ROOT_PASSWORD, description: secret key, required: true }
+    volume:
+      - { path: /data, description: 物件儲存目錄 }
+    description: S3 相容物件儲存，自建雲端儲存輕量方案。
+    persistent: true
+    plan: standard
+
+  # ---------- devops ----------
+  - id: jenkins
+    name: Jenkins
+    image: jenkins/jenkins:lts
+    category: devops
+    ports:
+      - { port: 8080, protocol: tcp }
+      - { port: 50000, protocol: tcp }
+    env:
+      - { key: JENKINS_UC, description: 更新中心位址 }
+    volume:
+      - { path: /var/jenkins_home, description: JENKINS_HOME }
+    description: 老牌 CI/CD 自動化伺服器，外掛生態龐大。
+    persistent: true
+    plan: standard
+
+  - id: gitea
+    name: Gitea
+    image: gitea/gitea:latest
+    category: devops
+    ports:
+      - {port: 22, protocol: tcp, description: SSH}
+      - {port: 3000, protocol: tcp}
+    env:
+      - { key: GITEA__database__DB_TYPE, description: 資料庫類型, default: sqlite3 }
+    volume:
+      - { path: /data, description: Gitea 資料目錄 }
+    description: 輕量自架 Git 服務，資源需求低、易上手。
+    persistent: true
+    plan: free
+
+  - id: gitlab-ce
+    name: GitLab Community Edition
+    image: gitlab/gitlab-ce:latest
+    category: devops
+    ports:
+      - { port: 80, protocol: tcp }
+      - { port: 443, protocol: tcp }
+      - { port: 22, protocol: tcp, description: SSH }
+    env:
+      - { key: GITLAB_OMNIBUS_CONFIG, description: omnibus 额外設定 }
+    volume:
+      - { path: /var/opt/gitlab, description: 應用資料 }
+      - { path: /var/log/gitlab, description: 日誌 }
+      - { path: /etc/gitlab, description: 設定檔 }
+    description: 完整 DevOps 平台，含 CI/CD、代碼審查與安全管理。
+    persistent: true
+    plan: pro
+
+  - id: sonarqube
+    name: SonarQube Community
+    image: sonarqube:community
+    category: devops
+    ports:
+      - { port: 9000, protocol: tcp }
+    env:
+      - { key: SONAR_ES_BOOTSTRAP_CHECKS_DISABLE, description: 關閉 bootstrap 檢查, default: "true" }
+    volume:
+      - { path: /opt/sonarqube/data, description: 資料目錄 }
+      - { path: /opt/sonarqube/extensions, description: 外掛目錄 }
+    description: 程式碼品質與靜態分析平台，技術債視覺化。
+    persistent: true
+    plan: standard
+
+  - id: grafana
+    name: Grafana
+    image: grafana/grafana:latest
+    category: devops
+    ports:
+      - { port: 3000, protocol: tcp }
+    env:
+      - { key: GF_SECURITY_ADMIN_USER, description: 管理員帳號, default: admin }
+      - { key: GF_SECURITY_ADMIN_PASSWORD, description: 管理員密碼 }
+    volume:
+      - { path: /var/lib/grafana, description: dashboard 與資料庫 }
+    description: 開源儀表板平台，整合多種資料源視覺化。
+    persistent: true
+    plan: free
+
+  - id: prometheus
+    name: Prometheus
+    image: prom/prometheus:latest
+    category: devops
+    ports:
+      - { port: 9090, protocol: tcp }
+    env: []
+    volume:
+      - { path: /prometheus, description: TSDB 儲存目錄 }
+      - { path: /etc/prometheus, description: 設定檔目錄 }
+    description: 監控系統與時間序列資料庫，Kubernetes 標準配備。
+    persistent: true
+    plan: standard
+
+  - id: alertmanager
+    name: Alertmanager
+    image: prom/alertmanager:latest
+    category: devops
+    ports:
+      - { port: 9093, protocol: tcp }
+    env: []
+    volume:
+      - { path: /alertmanager, description: 配置與靜默資料 }
+    description: Prometheus Alertmanager，負責告警路由與去重。
+    persistent: true
+    plan: standard
+
+  - id: registry
+    name: Docker Registry
+    image: registry:2
+    category: devops
+    ports:
+      - { port: 5000, protocol: tcp }
+    env: []
+    volume:
+      - { path: /var/lib/registry, description: 映像儲存目錄 }
+    description: 官方 Docker Registry，自建私有映像倉庫。
+    persistent: true
+    plan: standard
+
+  - id: vaultwarden
+    name: Vaultwarden
+    image: vaultwarden/server:latest
+    category: devops
+    ports:
+      - { port: 80, protocol: tcp }
+    env:
+      - { key: SIGNUPS_ALLOWED, description: 是否開放注册, default: "true" }
+      - { key: DOMAIN, description: 伺服器網域 }
+    volume:
+      - { path: /data, description: 資料目錄 }
+    description: 輕量 Bitwarden 相容密碼管理服務，自架首選。
+    persistent: true
+    plan: free
+
+  # ---------- tool ----------
+  - id: uptime-kuma
+    name: Uptime Kuma
+    image: louislam/uptime-kuma:1
+    category: tool
+    ports:
+      - { port: 3001, protocol: tcp }
+    env: []
+    volume:
+      - { path: /app/data, description: 資料目錄 }
+    description: 美觀的服務監控與狀態頁工具，支援多種協議探測。
+    persistent: true
+    plan: free
+
+  - id: n8n
+    name: n8n
+    image: n8nio/n8n:latest
+    category: tool
+    ports:
+      - { port: 5678, protocol: tcp }
+    env:
+      - { key: N8N_HOST, description: 外部主机名 }
+      - { key: N8N_PROTOCOL, description: 協議, default: http }
+      - { key: GENERIC_TIMEZONE, description: 時区, default: Asia/Taipei }
+    volume:
+      - { path: /home/node/.n8n, description: workflow 與憑據資料 }
+    description: 視覺化工作流自動化工具，串接上千種服務。
+    persistent: true
+    plan: standard
+
+  - id: nextcloud
+    name: Nextcloud
+    image: nextcloud:latest
+    category: tool
+    ports:
+      - { port: 80, protocol: tcp }
+    env:
+      - { key: POSTGRES_HOST, description: PostgreSQL 主机 }
+      - { key: POSTGRES_USER, description: PostgreSQL 帳號 }
+      - { key: POSTGRES_PASSWORD, description: PostgreSQL 密碼 }
+      - { key: POSTGRES_DB, description: PostgreSQL 資料庫, default: nextcloud }
+    volume:
+      - { path: /var/www/html, description: Nextcloud 資料 }
+    description: 自架雲端協作平台，檔案同步、日曆與通訊錄。
+    persistent: true
+    plan: standard
+
+  - id: metabase
+    name: Metabase
+    image: metabase/metabase:latest
+    category: tool
+    ports:
+      - { port: 3000, protocol: tcp }
+    env:
+      - { key: MB_DB_TYPE, description: 後設資料庫類型, default: h2 }
+    volume:
+      - { path: /metabase-data, description: 應用資料目錄 }
+    description: 商業智慧與資料視覺化工具，非技術人員也能查資料。
+    persistent: true
+    plan: standard
+
+  - id: superset
+    name: Apache Superset
+    image: apache/superset:latest
+    category: tool
+    ports:
+      - { port: 8088, protocol: tcp }
+    env:
+      - { key: SUPERSET_SECRET_KEY, description: 應用密钥, required: true }
+    volume:
+      - { path: /app/superset_home, description: 資料與設定目錄 }
+    description: 企業級資料探索與視覺化平台，支援大型資料源。
+    persistent: true
+    plan: pro

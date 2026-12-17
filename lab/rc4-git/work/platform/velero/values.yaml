@@ -1,0 +1,58 @@
+# Velero Helm chart values（任務 2.1）——渲染 manifests.yaml 所用之實際 values。
+# Chart：vmware-tanzu/velero 12.2.6（appVersion: v1.18.2）
+# Repo：https://vmware-tanzu.github.io/helm-charts
+# 渲染指令（驗證輸出與決策依據見 docs/WORKPKG-Y.md）：
+#   helm template velero vmware-tanzu/velero --version 12.2.6 \
+#     -n velero -f platform/velero/values.yaml --include-crds \
+#     > platform/velero/manifests.yaml
+#
+# IRSA（DoD：使用 IRSA）：
+#   - credentials.useSecret: false → chart 不渲染任何雲端授權 Secret（無 AK/SK）；
+#     AWS 權限改由 ServiceAccount 的 eks.amazonaws.com/role-arn 註解提供。
+#   - ServiceAccount 由 namespace.yaml 建立（name: velero，IRSA 註解為佔位符；
+#     實際 role ARN 待 Lab 憑証恢復後填入，本 repo 不提交敏感值）。
+# 排程：
+#   schedules 留空；每日備份排程由手工資源 schedule.yaml 交付
+#   （含 2.1a 租戶標籤 selector hwyuan.uk/backup: "true"），避免 chart 重複渲染。
+
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      bucket: hwyuan-velero-175827184138 # Velero 專用桶。原 `hwyuan-lab-artifacts-175827184138` 頂層有 etcd 快照目錄（WORKPKG-BS §二.4：Velero 報 invalid top-level directories: [etcd] 而拒收），2026-12-16 新建專用桶並 `kubectl patch bsl default` 對齊 cluster（WORKPKG-BS/DM）；WORK-BREAKDOWN 所載無後綴名 `hwyuan-lab-artifacts` 不存在（NoSuchBucket）
+      default: true
+      config:
+        region: us-west-2 # Lab 實際 region（2026-12-16 驗證：docs/INSTALL.md profile `hwyuan`、S3 bucket 同區）；原【推定】ap-northeast-1
+  volumeSnapshotLocation:
+    - name: default
+      provider: aws
+      config:
+        region: us-west-2 # 與 backupStorageLocation 同區（Lab 實際 region）
+  defaultSnapshotMoveData: true # 與 schedule.yaml 的 defaultVolumesToFsBackup（FSB）一致
+
+credentials:
+  useSecret: false # IRSA：不渲染雲端授權 Secret（chart templates/secret.yaml 的 gate 條件）
+
+serviceAccount:
+  server:
+    create: false # SA `velero` 由 namespace.yaml 建立（含 IRSA 註解佔位符）；chart 不再重複建立 SA
+    name: velero
+
+initContainers:
+  - name: velero-plugin-for-aws
+    # 官方相容表（velero-plugin-for-aws README「Compatibility」）：v1.14.x ↔ Velero v1.18.x；
+    # 最新 release v1.14.5（2026-11-30）。chart 12.2.6 values 範例的 v1.13.1 對應
+    # Velero v1.17.x（依同一相容表），故不採用。
+    image: velero/velero-plugin-for-aws:v1.14.5
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+    # velero-plugin-for-csi 不加：官方 README 註明自 Velero v1.14 起已整合進 Velero 本體、
+    # 不应手動添加（原 values 骨架的【推定】已過時）。
+
+deployNodeAgent: true # schedule.yaml 使用 defaultVolumesToFsBackup: true（FSB）→ 需要 node-agent DaemonSet
+
+schedules: {} # 排程由 schedule.yaml 交付，不由 chart 渲染（避免重複）
+
+upgradeCRDs: false # CRD 已隨 manifests.yaml 交付（--include-crds）；GitOps 不需要 pre-upgrade hook Job
+# cleanUpCRDs：chart 預設 false；不啟用 destructuve 的 pre-delete hook。

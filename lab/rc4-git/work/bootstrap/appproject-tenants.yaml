@@ -1,0 +1,53 @@
+# 任務 1.20：AppProject `tenants`。
+# DoD：sourceRepos 只限 ECR charts；destinations 只限 t-*；cluster-scoped 資源禁止；namespace 資源白名單。
+# 由 root-app（任務 1.1）管理 bootstrap/ 目錄時一併部署。
+# 【推定】ECR repo 路徑用 placeholder（REPLACE_ACCOUNT / REPLACE_REGION），實際值待 Terraform 產出後回填。
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenants
+  namespace: argocd
+  annotations:
+    hwyuan.uk/task: "1.20"
+spec:
+  description: 租戶應用的 Argo CD 專案（generic-app charts 來自平台 ECR）
+  sourceRepos:
+    - https://REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/charts/*
+    - https://REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/generic-app
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "t-*"
+  # cluster-scoped 資源一律禁止（DoD 1.20）：保持 clusterResourceWhitelist 為空
+  clusterResourceWhitelist: []
+  # namespace 資源白名單（DoD 1.20）：租戶 Application 只能建立下列資源
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: batch
+      kind: Job
+    - group: batch
+      kind: CronJob
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+  roles:
+    # 【推定】租戶入口（app-reconciler / portal-api）使用的 role；权限以最小化為原則
+    - name: tenant-deployer
+      description: 租戶应用的部署與讀取
+      policies:
+        - p, proj:tenants:tenant-deployer, applications, get, tenants/*, allow
+        - p, proj:tenants:tenant-deployer, applications, create, tenants/*, allow
+        - p, proj:tenants:tenant-deployer, applications, sync, tenants/*, allow
+      groups:
+        - hwyuan-tenants

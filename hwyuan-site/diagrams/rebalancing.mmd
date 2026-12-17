@@ -1,0 +1,21 @@
+%% 來源：architecture.md 第 10 張圖，改圖請兩邊一起改
+sequenceDiagram
+    autonumber
+    participant DS as descheduler
+    participant MS as metrics-server
+    participant K8s as RKE2 API
+    participant Sched as kube-scheduler
+    participant N1 as 過載節點
+    participant N2 as 較空節點
+    participant API as portal-api
+    participant UI as 入口網站
+    DS->>MS: 讀取各節點實際 CPU 與記憶體
+    MS-->>DS: N1 實際 85%，N2 實際 25%
+    DS->>DS: 在 N1 上找允許搬移且沒有持久卷的 Pod
+    DS->>K8s: 經 Eviction API 驅逐 1 個 Pod（遵守 PDB）
+    K8s->>Sched: ReplicaSet 建立替代 Pod
+    Sched->>N2: 依 requests 與 topology spread 選節點
+    N2-->>K8s: 新副本 Ready
+    K8s-->>API: Pod 與 Event 變更
+    API-->>UI: SSE 推送「搬移中」到「執行中」
+    Note over Sched,N2: 排程依 requests，替代副本可能放回原節點，因此方案 requests 要貼近實際用量

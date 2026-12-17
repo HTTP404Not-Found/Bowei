@@ -1,0 +1,41 @@
+# UA3（1.12 DoD）：Kata Pod 於 KVM 節點實跑＋節點上看得到 VM 程序
+# 节点：ip-172-31-6-23（hwyuan-worker-kvm、m8i.large、Nested Virtualization enabled、/dev/kvm 存在）
+# 用法：kubectl apply -f lab/k8s/kata-kvm-proof.yaml
+# 驗證：kubectl -n ua3-kata get pod；節點上 ps 看 qemu-system／containerd-shim-kata-v2（证据見 docs/WORKPKG-UA3.md）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ua3-kata
+  labels:
+    workpkg: ua3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kata-kvm-proof
+  namespace: ua3-kata
+  labels:
+    app: kata-kvm-proof
+    workpkg: ua3
+  annotations:
+    hwyuan.uk/task: "1.12"
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    kubernetes.io/hostname: ip-172-31-6-23
+  tolerations:
+    - key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: shared
+      effect: NoSchedule
+  containers:
+    - name: proof
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 300m
+          memory: 512Mi

@@ -1,0 +1,60 @@
+# 任務 1.17：shared-pool-validate 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 情境：合規（kata＋pool=shared、ClusterIP）通過；不合規（runc、錯 pool、nodeName、
+# hostNetwork、hostPath、NodePort Service）被拒。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-pool-validate
+policies:
+  - ../../shared-pool-validate.yaml
+resources:
+  - namespace.yaml
+  - resources-pass.yaml
+  - resources-deny.yaml
+values:
+  namespaceSelector:
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+results:
+  - policy: shared-pool-validate
+    rule: runtime-class-must-be-kata
+    resources:
+      - shared-ok
+    result: pass
+  - policy: shared-pool-validate
+    rule: runtime-class-must-be-kata
+    resources:
+      - deny-runtimeclass
+    result: fail
+  - policy: shared-pool-validate
+    rule: node-selector-controlled
+    resources:
+      - shared-ok
+    result: pass
+  - policy: shared-pool-validate
+    rule: node-selector-controlled
+    resources:
+      - deny-nodeselector
+    result: fail
+  - policy: shared-pool-validate
+    rule: deny-nodename
+    resources:
+      - deny-nodename
+    result: fail
+  - policy: shared-pool-validate
+    rule: deny-host-namespaces
+    resources:
+      - deny-hostnetwork
+    result: fail
+  - policy: shared-pool-validate
+    rule: deny-hostpath
+    resources:
+      - deny-hostpath
+    result: fail
+  - policy: shared-pool-validate
+    rule: deny-nodeport-loadbalancer
+    resources:
+      - deny-nodeport
+    result: fail

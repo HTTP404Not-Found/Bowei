@@ -1,0 +1,6 @@
+# helm unittest 測試用 values 片段（WORKPKG-HU）：
+# 多 Traefik namespace 情境，驗證 GNP ingress 的 OR 串列輸出。
+networkPolicy:
+  traefikNamespaces:
+    - traefik
+    - edge

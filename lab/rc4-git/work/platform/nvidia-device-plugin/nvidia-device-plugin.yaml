@@ -1,0 +1,110 @@
+# 任務 1.29：NVIDIA device plugin（骨架；DoD 實測部分 [待實測]，見 kustomization.yaml 註記）
+# DoD：GPU 專屬節點出現 nvidia.com/gpu；runtimeClassName: nvidia 的 CUDA 範例可執行。
+# 前置：GPU 版專屬節點 Launch Template（1.25）已裝 NVIDIA 驅動＋container toolkit；
+#       節點帶 GPU 池標籤（nodeSelector 按 1.25 注册標籤對齊，[推定] hwyuan.uk/node-class: gpu）。
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+    hwyuan.uk/note: "GPU 專屬節點專屬池；平台 DS 排除規則見 node-broker/CREDENTIAL-INVENTORY-1.27b.md 第二節"
+---
+# CUDA 範例所需 runtime handler（device plugin 官方 instaler 會建立；此處以骨架先行）。
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+  annotations:
+    hwyuan.uk/task: "1.29"
+handler: nvidia
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-daemonset
+  namespace: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+spec:
+  selector:
+    matchLabels:
+      name: nvidia-device-plugin-ds
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        name: nvidia-device-plugin-ds
+    spec:
+      # 只排入 GPU 專屬節點（標籤按 1.25 GPU Launch Template 注册值對齊，[推定]）
+      nodeSelector:
+        hwyuan.uk/node-class: gpu
+      tolerations:
+        # 專屬節點 taint（tenant-<租戶>＋startup taint 由 node-broker／1.25 設定）
+        - key: hwyuan.uk/dedicated
+          operator: Exists
+          effect: NoSchedule
+        - key: node-restriction.kubernetes.io/pool
+          operator: Exists
+          effect: NoSchedule
+      priorityClassName: system-node-critical
+      serviceAccountName: nvidia-device-plugin
+      containers:
+        - image: nvcr.io/nvidia/k8s-device-plugin:REPLACE_TAG@sha256:REPLACE_DIGEST
+          name: nvidia-device-plugin-ctr
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: pod-resources
+              mountPath: /var/lib/kubelet/pod-resources
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: pod-resources
+          hostPath:
+            path: /var/lib/kubelet/pod-resources
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nvidia-device-plugin
+  namespace: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes/status"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nvidia-device-plugin
+  annotations:
+    hwyuan.uk/task: "1.29"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nvidia-device-plugin
+subjects:
+  - kind: ServiceAccount
+    name: nvidia-device-plugin
+    namespace: nvidia-device-plugin
+

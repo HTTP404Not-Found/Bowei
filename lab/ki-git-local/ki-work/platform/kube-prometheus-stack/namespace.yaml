@@ -1,0 +1,8 @@
+# monitoring Namespace（WORKPKG-DL 2026-12-16）：platform/kube-prometheus-stack
+# 渲染不含 kind: Namespace；ApplicationSet 無 CreateNamespace=true，集群尚無
+# ns monitoring（見 WORKPKG-BT.md）。kube-system 引用屬控制平面抓取目標，正常。
+# 補此檔使 kustomize build 自我完整。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring

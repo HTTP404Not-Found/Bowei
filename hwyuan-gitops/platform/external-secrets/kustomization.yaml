@@ -1,0 +1,17 @@
+# 任務 1.2：platform/external-secrets 自動成為一個 Application（bootstrap/applicationset-platform.yaml）。
+# 真 manifests：helm template 上游官方 chart 渲染（chart 版本與 values 骨架見 WORKPKG-E.md）。
+# WORKPKG-DL（2026-12-16）：chart 渲染不含 Namespace 物件，補 namespace.yaml
+# 使 kustomize build 自我完整（列在最前，Namespace 先於 workload）。
+# NE 補（2026-12-16）：clustersecretstore-aws.yaml＋ecr-auth-token.yaml —
+# DoD 1.8 的 ClusterSecretStore／ECRAuthorizationToken 資源 manifest（repo 原僅 chart 渲染）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - manifests.yaml
+  - clustersecretstore-aws.yaml
+  - ecr-auth-token.yaml
+# WORKPKG-RX：把 ESO 主控制器改调度到控制節點（hop=2 仍可讀 IMDS）；
+# 保留 pod-network 以避开 :8080 埠衝突（见 patches/controller-placement.yaml）。
+patches:
+  - path: patches/controller-placement.yaml

@@ -1,0 +1,8 @@
+# 任務 1.29：NVIDIA device plugin（GPU 專屬節點）。
+# 由 bootstrap/applicationset-platform.yaml（path: platform/*）自動成為一個 Application。
+# ⚠️ 本輪僅交付 manifest 骨架（gitops 層）：Lab GPU 機型（g4dn／g5）被 explicit deny，
+#    「nvidia.com/gpu 資源曝光＋runtimeClassName: nvidia CUDA 範例」實測留待正式環境／GPU 節點就緒。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - nvidia-device-plugin.yaml

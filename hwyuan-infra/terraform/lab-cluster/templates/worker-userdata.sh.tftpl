@@ -1,0 +1,27 @@
+#!/bin/bash
+# RKE2 agent userdata（0.20/1.11 正式化；对应 Lab 現況 lab/worker-userdata.sh）
+# Terraform 變數注入改用單錢號大括號語法；雙錢號輸出字面量供 shell 展開（WORKPKG-HJ 修正）。
+set -euxo pipefail
+
+RKE2_VERSION="${rke2_version}"
+RKE2_TOKEN="${rke2_token}"
+NLB_DNS="${nlb_dns}"
+
+curl -sfL https://get.rke2.io | sh -s - agent --version "$RKE2_VERSION"
+systemctl enable rke2-agent.service
+
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+server: https://$NLB_DNS:9345
+# 1.11 残留项：attestor 标记 pool=shared 由 ASG tag（Pool=shared）承载，
+# 节点注册时由 node-broker/attestor 依 EC2 tag 判定（见 hwyuan-operators）。
+# WORKPKG-RC5（PD-2 緊急5）：根碟擴至 60G；image GC 門檻收緊（kubelet 預設 high=85/low=80）。
+kubelet-arg:
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+node-label:
+  - "hwyuan.uk/pool=shared"
+EOF
+
+systemctl start rke2-agent.service

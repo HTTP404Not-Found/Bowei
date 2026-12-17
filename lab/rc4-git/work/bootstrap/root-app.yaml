@@ -1,0 +1,28 @@
+# 任務 1.1：唯一需要手動 apply 的檔案。
+#   kubectl apply -f bootstrap/root-app.yaml
+# 之後 Argo CD 管理自己（root app 指向 bootstrap/ 目錄，包含本檔與 ApplicationSet）。
+# 【推定】repoURL 為 placeholder，實際 GitHub/ECR repo 路徑待定。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    hwyuan.uk/task: "1.1"
+spec:
+  project: default
+  source:
+    repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+    targetRevision: main
+    path: bootstrap
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false

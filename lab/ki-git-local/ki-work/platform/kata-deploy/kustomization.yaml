@@ -1,0 +1,6 @@
+# 任務 1.12：platform/kata-deploy 自動成為一個 Application（bootstrap/applicationset-platform.yaml）。
+# Kata Containers 4.4.0 官方 kata-deploy（渲染版 manifests + 官方 RuntimeClass）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests/kata-deploy.yaml

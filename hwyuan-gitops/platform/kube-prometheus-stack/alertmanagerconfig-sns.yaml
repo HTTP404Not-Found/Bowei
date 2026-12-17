@@ -1,0 +1,41 @@
+# 任務 1.9（WORKPKG-NX 新增；WORKPKG-UA4a 改寫）：Alertmanager → SNS 通知路徑（DoD：「Alertmanager 通知走 SNS」）。
+#
+# 【UA4a 改寫】原架構：webhook → SNS bridge（Lambda，URL 為 placeholder REPLACE_SNS_BRIDGE_ID，
+#   Terraform 端从未建立）。实測本集群 Alertmanager v0.35.1 ＋ prometheus-operator v0.95.2 的
+#   alertmanagerconfigs CRD schema 已含原生 snsConfigs receiver → 改直連 SNS，不需 bridge。
+#   为什么可行：Alertmanager pod 跑在控制節點（ip-172-31-8-178；IMDS hop=2 可達），
+#   sigv4 不填静态凭证 → AWS SDK 默认凭证链走 IMDS（LabRole）。凭证不进 git。
+#   前提：LabRole 需有 sns:Publish on hwyuan-platform-alerts；实測結果見 docs/WORKPKG-UA4a.md。
+#
+# 接線前提（repo 內已成立）：
+#   - kube-prometheus-stack 的 Alertmanager CR 已設 alertmanagerConfigSelector: {} 與
+#     alertmanagerConfigNamespaceSelector: {}（匹配全部）→ 本 CR 會被 Alertmanager 自動載入。
+#   - 本檔已列入 platform/kube-prometheus-stack/kustomization.yaml resources。
+#
+# 另：CloudWatch → SNS 的「控制面掛掉」預警為獨立路徑（AWS 端 hwyuan-control-node-down
+#   alarm → 同一 topic，不经本 CR；验证見 docs/WORKPKG-UA4a.md）。
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: sns-alerts
+  namespace: monitoring
+  annotations:
+    hwyuan.uk/task: "1.9"
+    hwyuan.uk/note: "WORKPKG-UA4a：webhook→SNS bridge 改為原生 snsConfigs 直連（SigV4 走 IMDS LabRole，凭证不进 git）"
+spec:
+  route:
+    receiver: sns-alerts
+    groupBy: ["alertname", "namespace"]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+  receivers:
+    - name: sns-alerts
+      # UA4a: 原生 snsConfigs receiver（取代 webhook→Lambda bridge；bridge 从未建立）。
+      # 无静态凭证：sigv4 仅 region，凭证走 SDK 默认链（IMDS LabRole，控制節點 hop=2）。
+      snsConfigs:
+        - topicARN: arn:aws:sns:us-west-2:175827184138:hwyuan-platform-alerts
+          subject: "[hwyuan-lab] platform alert"
+          sendResolved: true
+          sigv4:
+            region: us-west-2

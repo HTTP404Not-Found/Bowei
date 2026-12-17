@@ -1,0 +1,60 @@
+{{- if and .Values.tenant .Values.networkPolicy.enabled -}}
+# 〈介面定義 10〉「網路政策（修正後）」（任務 1.19）：
+# - 入站：允許同 namespace；允許 Traefik（租戶 entrypoint）所在 namespace
+# - 出站：CoreDNS（kube-system，UDP／TCP 53）；同 namespace；網際網路
+# - IMDS（169.254.0.0/16）與 Pod／Service／VPC CIDR 往返的「阻擋」由 Calico
+#   GlobalNetworkPolicy 處理（k8s NetworkPolicy 只能允許列、無法表達否定），
+#   見 globalnetworkpolicy.yaml
+# - expose: tcp/udp 的對應埠入站由 generic-app chart 依應用產生（1.24），不在本 chart
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-baseline
+  namespace: {{ include "tenant.name" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 入站：允許同 namespace
+    - from:
+        - podSelector: {}
+    # 入站：允許 Traefik（租戶 entrypoint）所在 namespace
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- range .Values.networkPolicy.traefikNamespaces }}
+                  - {{ . | quote }}
+                  {{- end }}
+  egress:
+    # 出站：CoreDNS（UDP／TCP 53）
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - {{ .Values.networkPolicy.kubeSystemNamespace | quote }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # 出站：允許同 namespace
+    - to:
+        - podSelector: {}
+    # 出站：允許網際網路（允許列 CIDR；
+    # 排除 Pod／Service／VPC CIDR 與 IMDS 由 calicoGlobalPolicy 的 deny 處理，
+    # k8s NetworkPolicy 無法表達「0.0.0.0/0 但排除 X」）
+    - to:
+        {{- range .Values.networkPolicy.egressInternetCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+{{- end -}}

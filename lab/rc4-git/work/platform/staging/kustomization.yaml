@@ -1,0 +1,14 @@
+# 工作包 CK（任務 2.12）：最小 staging 環境
+# 僅 1 個 namespace＋1 個 deployment（nginx，replicas 1，requests 極小）
+# 集群資源緊（4×t3.large），staging 不得扩张。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: staging
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: hwyuan-staging
+      platform.hwyuan.uk/env: staging

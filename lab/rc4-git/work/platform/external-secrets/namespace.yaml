@@ -1,0 +1,8 @@
+# external-secrets Namespace（WORKPKG-DL 2026-12-16）：platform/external-secrets
+# 渲染不含 kind: Namespace；ApplicationSet 無 CreateNamespace=true，集群尚無
+# ns external-secrets（見 WORKPKG-BT.md），第一次 Argo sync 會失敗。
+# 補此檔使 kustomize build 自我完整。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-secrets

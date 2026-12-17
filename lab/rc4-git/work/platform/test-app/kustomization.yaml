@@ -1,0 +1,11 @@
+# 任務 1.7：萬用 DNS 測試應用（whoami）＋ Traefik IngressRoute 範例。
+# 由 bootstrap/applicationset-platform.yaml 自動成為一個 Application。
+# 驗證：kubectl kustomize platform/test-app/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: test-app
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingressroute.yaml

@@ -1,0 +1,55 @@
+# /home/ubuntu/hwyuan/.gitignore — 根層（WORKPKG-DX，2026-12-16）
+# 目的：若日後在本根層執行 git init＋git add .，防止敏感檔入库。
+# 鐵律：本檔只寫 pattern，不含任何金鑰／token／密碼值。
+# 注意：本檔不忽略 lab/ 全部內容（lab/*.md 文件可能有入庫價值），
+#       只比對已知敏感形狀；lab/ 內更細的規則見 lab/.gitignore。
+
+# --- Secrets / credentials ---
+kubeconfig*
+*userdata*.sh
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+.env
+.env.*
+!.env.example
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# --- lab/ 特定產物（見 lab/.gitignore）---
+lab/token_meta.json
+lab/pw_fingerprint.txt
+lab/.sg_id
+
+# --- 測試 log ---
+tests/logs/
+
+# --- Python / Node / 快取 ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+.next/
+dist/
+build/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+
+# --- BX1 補充（2026-12-17 打包）：運行期秘密形狀／log／快取／DB ---
+*-token.txt
+*password*.txt
+bi1_token.json
+lab/tls/
+logs/
+*.log
+.kube/
+*.sqlite
+dev.db

@@ -1,0 +1,135 @@
+# 介紹網站 cloud.hwyuan.uk 的檢查與部署
+# 需要在 GitHub repo 的 Variables 設定：
+#   AWS_REGION            S3 bucket 所在區域
+#   SITE_DEPLOY_ROLE_ARN  gha-site-deploy 角色（OIDC，只能寫這個 bucket、只能對這個 distribution 建立失效）
+#   SITE_BUCKET           介紹網站的 S3 bucket 名稱
+#   SITE_DISTRIBUTION_ID  CloudFront distribution ID
+#
+# SITE_DEPLOY_ROLE_ARN 等是 placeholder：OIDC 角色的信任政策與權限政策、
+# 各 Variables 的實際取值方式，以及本機（moto）演練 deploy job 的步驟，
+# 全部見 README.md 的「OIDC 部署角色（gha-site-deploy）說明」與
+# 「本機模擬步驟（deploy workflow 演練）」兩節。
+name: site
+
+on:
+  pull_request:
+    paths: ["site/**", "diagrams/**", ".github/workflows/deploy.yml"]
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/deploy.yml"]
+
+# 同一時間只允許一個 deploy 在跑，避免兩次 push 的 s3 sync --delete 互相踩踏
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: HTML 驗證
+        run: npx --yes html-validate@11 site/*.html
+      - name: 確認沒有外部資源與 JavaScript（配合 CloudFront 的嚴格 CSP）
+        run: |
+          # [[:space:]]style= 只抓 inline style 屬性，不會誤抓 SVG 的 font-style="normal"
+          if grep -REn '<script|<style|<foreignObject|src="https?://|href="https?://[^\"]*\.(css|js)"|[[:space:]]style=' site/; then
+            echo "發現外部資源、script、inline style 或 foreignObject，會被 CSP 擋下" >&2
+            exit 1
+          fi
+      - name: 內部連結檢查（href／src／CSS url() 指向真實檔案、錨點存在）
+        run: |
+          fail=0
+          for f in site/*.html; do
+            for u in $(grep -Eo '(href|src)="[^"]+"' "$f" | cut -d'"' -f2 | sort -u || true); do
+              case "$u" in
+                https://*|http://*|mailto:*|data:*) continue ;;
+              esac
+              path="${u%%#*}"; frag="${u#*#}"; [ "$frag" = "$u" ] && frag=""
+              if [ -z "$path" ]; then
+                # 同頁錨點：在來源檔本身找 id；純 "#" 或空字串視為有效（回到頁首）
+                if [ -n "$frag" ] && ! grep -q "id=\"$frag\"" "$f"; then
+                  echo "無效錨點: $f -> $u ($f 沒有 id=\"$frag\")" >&2; fail=1
+                fi
+                continue
+              fi
+              case "$path" in
+                "/") target="site/index.html" ;;
+                /*)  target="site$path" ;;
+                *)   target="site/$path" ;;
+              esac
+              if [ ! -f "$target" ]; then
+                echo "無效連結: $f -> $u (找不到 $target)" >&2; fail=1; continue
+              fi
+              if [ -n "$frag" ] && ! grep -q "id=\"$frag\"" "$target"; then
+                echo "無效錨點: $f -> $u ($target 沒有 id=\"$frag\")" >&2; fail=1
+              fi
+            done
+          done
+          for css in site/assets/*.css; do
+            for u in $(grep -Eo 'url\("[^"]+"\)' "$css" | cut -d'"' -f2 | sort -u || true); do
+              case "$u" in
+                /*) target="site$u" ;;
+                *)  target="$(dirname "$css")/$u" ;;
+              esac
+              [ -f "$target" ] || { echo "無效連結: $css -> url($u) (找不到 $target)" >&2; fail=1; }
+            done
+          done
+          exit $fail
+      - name: 確認每張架構圖都已產生並放上頁面
+        run: |
+          fail=0
+          for f in diagrams/*.mmd; do
+            n=$(basename "$f" .mmd)
+            [ -f "site/assets/diagrams/$n.svg" ] || { echo "缺少 $n.svg，請執行 tools/render_diagrams.py" >&2; fail=1; }
+            grep -q "id=\"dg-$n\"" site/architecture.html || { echo "architecture.html 沒有 $n" >&2; fail=1; }
+            grep -q "#dg-$n " site/assets/diagrams/diagrams.css || { echo "diagrams.css 沒有 $n" >&2; fail=1; }
+          done
+          for f in site/assets/diagrams/*.svg; do
+            n=$(basename "$f" .svg)
+            [ -f "diagrams/$n.mmd" ] || { echo "$n.svg 沒有對應的原始碼" >&2; fail=1; }
+          done
+          exit $fail
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.SITE_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: 上傳靜態資源（長快取）
+        run: |
+          aws s3 sync site/ "s3://${{ vars.SITE_BUCKET }}/" --delete \
+            --exclude "*.html" \
+            --cache-control "public, max-age=604800"
+      - name: 上傳 HTML（短快取）
+        run: |
+          aws s3 sync site/ "s3://${{ vars.SITE_BUCKET }}/" --delete \
+            --exclude "*" --include "*.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "public, max-age=300"
+      - name: 清除 CloudFront 快取並等待完成
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "${{ vars.SITE_DISTRIBUTION_ID }}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' --output text)
+          echo "已建立 CloudFront 失效：$INVALIDATION_ID"
+          # 等待失效實際完成（poll 至 Status 變 Completed）；超過時限未完成時
+          # deploy job 會以非零 exit 紅掉，讓 Actions 上的部署紀錄直接呈現
+          # 「舊快取是否真的清掉」，而非建立失效後就報成功
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "${{ vars.SITE_DISTRIBUTION_ID }}" \
+            --id "$INVALIDATION_ID"
+          echo "CloudFront 失效完成：$INVALIDATION_ID"

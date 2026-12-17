@@ -1,0 +1,27 @@
+# 任務 1.6b 背景記錄（本目錄非 helm 渲染，無 chart values；此檔為參數與決策記錄）。
+# 【未 apply】。CRD 依赖 platform/traefik-admin/middlewares-crd.yaml（repo 內唯一副本）。
+headers:
+  stsSeconds: 31536000
+  stsIncludeSubdomains: true
+  forceSTSHeader: true
+  contentSecurityPolicy: "default-src 'self'; ...（见 middlewares.yaml，【推定】起始值）"
+  frameDeny: true
+  customFrameOptionsValue: DENY
+  contentTypeNosniff: true
+  browserXssFilter: true
+  customResponseHeaders:
+    Server: reverse-proxy    # 覆寫而非刪除（Traefik OSS 無法刪除後端標头）
+rateLimit:
+  average: 100               # 【推定】
+  burst: 200                 # 【推定】
+  ipStrategyDepth: 1         # 【推定】ALB 第一层代理
+buffering:
+  maxRequestBodyBytes: 10485760   # 10 MiB（【推定】）
+  memRequestBodyBytes: 2097152    # 2 MiB（【推定】）
+ipAllowList:
+  sourceRange: [10.0.0.0/8]  # 【推定】placeholder VPC CIDR
+notCovered:
+  - TLS 最低版本／trustedIPs／proxyProtocol：属 entryPoint 靜态配置（platform/traefik，本包不得修改）
+  - 請求超時：属 entryPoint/服務层配置，middleware 無法表達
+  - 移除後端 Server 標头：需應用层处理（Traefik OSS 限制）
+  - Cookie __Host-/Secure/SameSite：由應用层設定（architecture.md L548），非 proxy middleware 職責

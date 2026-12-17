@@ -1,0 +1,222 @@
+# IMG-COMPAT-2：映像相容性擴測（WORKPKG-BU）— 10 個新代表映像
+# 與 img-compat.yaml（第一輪 5 映像）互補；namespace 為 img-bu-*（自建、測完即刪）。
+# 無 PVC、含 requests/limits；不會常駐的映像（CLI/直譯器類）以 sleep 覆盖 command，
+# 目的在驗證「拉取→解壓→容器啟動→Running」链路，非應用功能測試。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: img-bu-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: httpd
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: httpd}
+  template:
+    metadata:
+      labels: {app: httpd}
+    spec:
+      containers:
+      - name: httpd
+        image: httpd:2.4-alpine
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 200m, memory: 256Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: traefik}
+  template:
+    metadata:
+      labels: {app: traefik}
+    spec:
+      containers:
+      - name: traefik
+        image: traefik/traefik:v3.2  # 測試中由 traefik:v3.2-alpine 改為此 tag；三次嘗試均 NotFound，見 IMG-COMPAT-2.md 未解決事項 1
+        args: ["--providers=file", "--entrypoints.web.address=:80"]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 200m, memory: 256Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: haproxy}
+  template:
+    metadata:
+      labels: {app: haproxy}
+    spec:
+      containers:
+      - name: haproxy
+        image: haproxy:2.9-alpine
+        command: ["sleep", "3600"]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 200m, memory: 256Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: node}
+  template:
+    metadata:
+      labels: {app: node}
+    spec:
+      containers:
+      - name: node
+        image: node:22-alpine
+        command: ["node", "-e", "setInterval(()=>{},1000)"]
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 200m, memory: 384Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: golang
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: golang}
+  template:
+    metadata:
+      labels: {app: golang}
+    spec:
+      containers:
+      - name: golang
+        image: golang:1.23-alpine
+        command: ["sleep", "3600"]
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 200m, memory: 384Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ruby
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ruby}
+  template:
+    metadata:
+      labels: {app: ruby}
+    spec:
+      containers:
+      - name: ruby
+        image: ruby:3.3-alpine
+        command: ["sleep", "3600"]
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 200m, memory: 384Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: php
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: php}
+  template:
+    metadata:
+      labels: {app: php}
+    spec:
+      containers:
+      - name: php
+        image: php:8.3-cli-alpine
+        command: ["sleep", "3600"]
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 200m, memory: 384Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etcd
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: etcd}
+  template:
+    metadata:
+      labels: {app: etcd}
+    spec:
+      containers:
+      - name: etcd
+        image: registry.k8s.io/etcd:3.5.21-0
+        args:
+        - etcd
+        - --listen-client-urls=http://0.0.0.0:2379
+        - --advertise-client-urls=http://0.0.0.0:2379
+        - --listen-peer-urls=http://0.0.0.0:2380
+        - --initial-cluster=default=http://0.0.0.0:2380
+        - --initial-advertise-peer-urls=http://0.0.0.0:2380
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 200m, memory: 384Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: rabbitmq}
+  template:
+    metadata:
+      labels: {app: rabbitmq}
+    spec:
+      containers:
+      - name: rabbitmq
+        image: rabbitmq:3.13-management-alpine
+        resources:
+          requests: {cpu: 100m, memory: 192Mi}
+          limits: {cpu: 400m, memory: 512Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: curl
+  namespace: img-bu-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: curl}
+  template:
+    metadata:
+      labels: {app: curl}
+    spec:
+      containers:
+      - name: curl
+        image: curlimages/curl:8.11.1
+        command: ["sleep", "3600"]
+        resources:
+          requests: {cpu: 25m, memory: 32Mi}
+          limits: {cpu: 100m, memory: 128Mi}

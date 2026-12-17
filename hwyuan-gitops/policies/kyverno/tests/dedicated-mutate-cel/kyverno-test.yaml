@@ -1,0 +1,42 @@
+# 任務 1.18（遷移／WORKPKG-HE）：dedicated-mutate-cel MutatingPolicy CLI 測試。
+# 格式：cli.kyverno.io/v1alpha1 Test（同上游 test/cli/test-mutating-policy/mutating-label）。
+# namespaceSelector（tier=dedicated）經 values.namespaceSelector 提供——CLI v1.20.0 限制：
+# clusterResources／resources 提供的 Namespace 不會解析 namespaceSelector（實測 he-diag2 變體 D），
+# 須用 values 機制（同 legacy tests/dedicated-mutate 寫法）。clusterresources.yaml 保留未引用（不刪檔）。
+# 斷言：isMutatingPolicy＋patchedResources 全量比對（上游 mutate-existing 模式）。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: dedicated-mutate-cel
+policies:
+  - ../../dedicated-mutate-cel.yaml
+values:
+  namespaceSelector:
+    - name: t-dedicated1
+      labels:
+        platform.hwyuan.uk/tier: dedicated
+        platform.hwyuan.uk/tenant: t-dedicated1
+resources:
+  - resources.yaml
+results:
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: dedicated-mutate-cel
+    resources:
+      - t-dedicated1/dedicated-minimal
+    patchedResources: expected-dedicated-minimal.yaml
+    result: pass
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: dedicated-mutate-cel
+    resources:
+      - t-dedicated1/dedicated-with-existing
+    patchedResources: expected-dedicated-with-existing.yaml
+    result: pass
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: dedicated-mutate-cel
+    resources:
+      - t-dedicated1/dedicated-with-affinity
+    patchedResources: expected-dedicated-with-affinity.yaml
+    result: pass

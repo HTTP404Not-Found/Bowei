@@ -1,0 +1,53 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——Kata annotation 與 Service 類型。
+# DoD：〈介面定義 10〉標示 VAP 的規則：
+#   - 拒絕任何 io.katacontainers.* annotation（另在 Kata 設定 enable_annotations 白名單）
+#   - 租戶不得建立 NodePort／LoadBalancer Service（tcp-gateway ServiceAccount 例外）
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-kata-annotations-and-svc
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "介面定義 10：拒絕 io.katacontainers.* annotation；租戶禁 NodePort/LB Service"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - { key: platform.hwyuan.uk/tenant, operator: Exists }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "services"]
+  variables:
+    - name: kataAnnotations
+      # 注意：filter() 回傳 list，false 分支必須同型別用 []（{} 是 map，型別不符）
+      expression: >-
+        has(object.metadata.annotations)
+          ? object.metadata.annotations.filter(k, k.startsWith('io.katacontainers.')) : []
+  validations:
+    # Pod：拒絕 io.katacontainers.* annotation
+    - expression: >-
+        !(object.kind == 'Pod' &&
+          variables.kataAnnotations.size() > 0)
+      message: "Pod 不得帶 io.katacontainers.* annotation（由平台管控 Kata 設定）"
+    # Service：租戶不得建立 NodePort／LoadBalancer。
+    # 【未解決】tcp-gateway ServiceAccount 例外：VAP 無法依 request.userInfo 排除特定 SA 之外，
+    # 規劃上改由 binding 的 matchConditions（requestInfo.resources.name/subResource 無法辨 SA）
+    # 或 chart 層處理；此處先全拒，例外机制待實測（不確定）。
+    - expression: >-
+        !(object.kind == 'Service' &&
+          has(object.spec.type) &&
+          (object.spec.type == 'NodePort' || object.spec.type == 'LoadBalancer'))
+      message: "租戶不得建立 NodePort 或 LoadBalancer Service（tcp-gateway 例外另行處理）"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-kata-annotations-and-svc
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: tenant-kata-annotations-and-svc
+  validationActions: [Deny]

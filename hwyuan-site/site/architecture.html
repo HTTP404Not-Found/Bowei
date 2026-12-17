@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>平台架構圖｜hwyuan Cloud</title>
+  <meta name="description" content="hwyuan Cloud 在 AWS 上怎麼運作：網路與入口、部署流程、租戶隔離、自動擴縮與平台更新，共 15 張架構圖。">
+  <meta property="og:title" content="平台架構圖｜hwyuan Cloud">
+  <meta property="og:description" content="hwyuan Cloud 在 AWS 上怎麼運作，共 15 張架構圖。">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://cloud.hwyuan.uk/architecture.html">
+  <meta name="theme-color" content="#FFFFFF">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/diagrams/diagrams.css">
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要內容</a>
+
+  <header class="top">
+    <div class="wrap top__inner">
+      <a class="brand" href="/" aria-label="hwyuan Cloud 首頁">
+        <img src="/assets/favicon.svg" alt="" width="28" height="28">
+        <span>hwyuan Cloud</span>
+      </a>
+      <nav class="top__nav" aria-label="頁面導覽">
+        <a href="/#how">運作方式</a>
+        <a href="/#features">能做什麼</a>
+        <a href="/#security">安全</a>
+        <a href="/#faq">常見問題</a>
+        <a href="/architecture.html" aria-current="page">架構圖</a>
+        <a href="/status.html">服務狀態</a>
+      </nav>
+      <div class="top__actions">
+        <a class="link-quiet" href="https://console.hwyuan.uk/">登入</a>
+        <a class="btn btn--small" href="https://console.hwyuan.uk/">開始部署</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="pagehead" aria-labelledby="page-title">
+      <div class="wrap">
+        <h1 id="page-title">平台架構圖</h1>
+        <p class="pagehead__lead">hwyuan Cloud 在 AWS 上怎麼運作：網路與入口、部署流程、租戶隔離、自動擴縮，以及平台本身怎麼更新，共 15 張圖。這些圖出自平台的規劃文件，正式上線前仍可能調整。</p>
+        <p class="pagehead__note">Lab 現況註記（2026-12-16）：圖中的「3 台工作節點」是目標架構；目前 Lab 示範叢集實際為 5 個節點——3 台 terraform 管理工作節點之外，另有 1 台手動啟動的 Kata／KVM 驗證節點（hwyuan-worker-kvm），Lab 重設後可能消失，不屬於 terraform 管理。各圖與規劃文件的比對結果（15/15 一致）見 <code>docs/WORKPKG-AO.md</code>。</p>
+        <p class="pagehead__note">比較寬的圖可以在圖上左右捲動，或點圖下方的「開啟原尺寸」，用瀏覽器放大來看。</p>
+        <nav class="toc" id="toc" aria-label="本頁目錄">
+          <div class="toc__group">
+            <p class="toc__title"><a href="#g-overview">整體架構</a></p>
+            <ul>
+              <li><a href="#dg-aws-overview">AWS 整體架構</a></li>
+              <li><a href="#dg-public-entrypoints">對外入口與反向代理</a></li>
+              <li><a href="#dg-nodes-and-allocation">控制節點、工作節點與動態分配</a></li>
+            </ul>
+          </div>
+          <div class="toc__group">
+            <p class="toc__title"><a href="#g-deploy">部署一個應用</a></p>
+            <ul>
+              <li><a href="#dg-deploy-from-store">從商店部署一個映像</a></li>
+              <li><a href="#dg-image-routing">映像取得與派送決策</a></li>
+              <li><a href="#dg-deploy-compose">從 docker-compose.yml 部署一個堆疊</a></li>
+              <li><a href="#dg-app-states">應用的狀態</a></li>
+            </ul>
+          </div>
+          <div class="toc__group">
+            <p class="toc__title"><a href="#g-isolation">隔離與安全</a></p>
+            <ul>
+              <li><a href="#dg-tenant-isolation">多租戶隔離分層</a></li>
+              <li><a href="#dg-dedicated-node-lifecycle">租戶專屬節點的生命週期</a></li>
+            </ul>
+          </div>
+          <div class="toc__group">
+            <p class="toc__title"><a href="#g-ops">擴縮與維運</a></p>
+            <ul>
+              <li><a href="#dg-shared-pool-autoscaling">共享池自動擴縮</a></li>
+              <li><a href="#dg-rebalancing">重新平衡</a></li>
+              <li><a href="#dg-control-node-recovery">控制節點開機與自動復原</a></li>
+              <li><a href="#dg-platform-cicd">平台本身的 CI/CD</a></li>
+            </ul>
+          </div>
+          <div class="toc__group">
+            <p class="toc__title"><a href="#g-plan">入口網站與開發規劃</a></p>
+            <ul>
+              <li><a href="#dg-console-navigation">入口網站的頁面結構</a></li>
+              <li><a href="#dg-build-phases">開發階段與相依關係</a></li>
+            </ul>
+          </div>
+        </nav>
+      </div>
+    </section>
+
+    <section class="dgroup" aria-labelledby="g-overview">
+      <div class="wrap">
+        <h2 id="g-overview">整體架構</h2>
+      </div>
+      <article class="dg" id="dg-aws-overview" aria-labelledby="dg-aws-overview-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-aws-overview-t">AWS 整體架構</h3>
+          <p>整個平台在一個跨 3 個可用區的 AWS VPC 裡。對外的負載平衡器放在公有子網路；控制節點、工作節點和資料庫都在私有子網路，沒有公開 IP。映像先經過 ECR 快取，節點再以固定的 digest 拉取。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="AWS 整體架構（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/aws-overview.svg" alt="AWS 整體架構圖：VPC 內的公有與私有子網路、控制節點、工作節點、租戶專屬節點，以及 ECR、S3、Secrets Manager 等 AWS 託管服務之間的連線" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/aws-overview.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-public-entrypoints" aria-labelledby="dg-public-entrypoints-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-public-entrypoints-t">對外入口與反向代理</h3>
+          <p>平台本身只有三個公開入口：應用網址的 NLB、入口網站與後台共用的 ALB＋WAF，以及 TCP 與 UDP 服務的 NLB；這個介紹網站另外由 CloudFront 提供，只有靜態檔案。流量都先經過負載平衡器與 Traefik 反向代理，後台要先登入並通過 MFA，Kubernetes API 不對外開放。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="對外入口與反向代理（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/public-entrypoints.svg" alt="對外入口圖：網際網路只能經過公網 NLB、ALB 加 WAF、TCP/UDP NLB 池與 CloudFront 進入；工作節點與控制節點都沒有公開 IP，Kubernetes API 無法從外部直接連線" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/public-entrypoints.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-nodes-and-allocation" aria-labelledby="dg-nodes-and-allocation-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-nodes-and-allocation-t">控制節點、工作節點與動態分配</h3>
+          <p>1 台控制節點只跑 Kubernetes 與平台元件，不跑租戶容器；3 台工作節點各在一個可用區。圖中的虛線是四種調整方式：HPA 增減副本、Cluster Autoscaler 增減 EC2、descheduler 依實際用量搬移副本，以及在入口網站手動調整。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="控制節點、工作節點與動態分配（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/nodes-and-allocation.svg" alt="節點與動態分配圖：控制節點管理三個可用區各一台的工作節點，HPA、Cluster Autoscaler、descheduler 與入口網站手動調整分別作用在副本與 EC2 上" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/nodes-and-allocation.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <p class="wrap dgroup__back"><a href="#toc">回到目錄</a></p>
+    </section>
+    <section class="dgroup" aria-labelledby="g-deploy">
+      <div class="wrap">
+        <h2 id="g-deploy">部署一個應用</h2>
+      </div>
+      <article class="dg" id="dg-deploy-from-store" aria-labelledby="dg-deploy-from-store-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-deploy-from-store-t">從商店部署一個映像</h3>
+          <p>從搜尋映像到拿到網址的完整過程。平台先把 tag 解析成固定的 digest，讀出映像需要的連接埠與資料卷，再由 Argo CD 建立 Kubernetes 資源。網址使用萬用 DNS 與萬用憑證，部署完成就能用 HTTPS 開啟。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="從商店部署一個映像（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/deploy-from-store.svg" alt="從商店部署的循序圖：租戶、console、portal-api、映像解析、ECR、RDS、RKE2 API、Argo CD 與 Traefik 之間的 21 個步驟" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/deploy-from-store.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-image-routing" aria-labelledby="dg-image-routing-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-image-routing-t">映像取得與派送決策</h3>
+          <p>每個映像部署前都會經過這段判斷：從哪裡取得映像，以及要放在哪一種節點上。一般 Linux 映像放在共享節點池的 Kata microVM 裡；需要 GPU、只有 arm 版本、要用主機網路，或是 Windows 映像，會改放到租戶專屬的機器。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="映像取得與派送決策（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/image-routing.svg" alt="映像派送決策流程圖：依映像來源、作業系統、CPU 架構、是否需要 GPU 或主機資源，決定放到共享節點池或各種租戶專屬節點，或拒絕部署" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/image-routing.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-deploy-compose" aria-labelledby="dg-deploy-compose-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-deploy-compose-t">從 docker-compose.yml 部署一個堆疊</h3>
+          <p>上傳的 compose 檔先在沒有網路的隔離環境裡正規化，再逐個服務轉成 Kubernetes 設定，部署前會先列出轉換報告與費用。部署時依 depends_on 分批：被依賴的服務健康之後，才啟動依賴它們的服務。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="從 docker-compose.yml 部署一個堆疊（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/deploy-compose.svg" alt="compose 部署循序圖：上傳、正規化、逐服務轉換、確認，再由 Argo CD 依 sync wave 分批部署" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/deploy-compose.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-app-states" aria-labelledby="dg-app-states-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-app-states-t">應用的狀態</h3>
+          <p>入口網站上每個應用會顯示的狀態，以及狀態之間怎麼轉換。例如新副本暫時沒有機器可放時會顯示「等待容量」，平台加開的 EC2 通過驗證後就會繼續擴縮。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="應用的狀態（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/app-states.svg" alt="應用狀態圖：部署中、執行中、擴縮中、等待容量、搬移中、更新中、已停用與失敗之間的轉換條件" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/app-states.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <p class="wrap dgroup__back"><a href="#toc">回到目錄</a></p>
+    </section>
+    <section class="dgroup" aria-labelledby="g-isolation">
+      <div class="wrap">
+        <h2 id="g-isolation">隔離與安全</h2>
+      </div>
+      <article class="dg" id="dg-tenant-isolation" aria-labelledby="dg-tenant-isolation-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-tenant-isolation-t">多租戶隔離分層</h3>
+          <p>每個租戶有自己的 namespace、資源配額與網路規則。Kyverno 在部署時自動加上執行環境：共享節點上的 Pod 一律在 Kata microVM 裡執行，privileged 容器也一樣；需要主機網路的 Pod 只能放到該租戶專屬的 EC2。ValidatingAdmissionPolicy 再做一層不依賴 webhook 的檢查。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="多租戶隔離分層（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/tenant-isolation.svg" alt="多租戶隔離圖：租戶 namespace 內的各類 Pod 經 Kyverno 注入執行環境與節點親和性，分別落在共享池的 Kata microVM、專屬 Linux EC2 或專屬 Windows EC2" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/tenant-isolation.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-dedicated-node-lifecycle" aria-labelledby="dg-dedicated-node-lifecycle-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-dedicated-node-lifecycle-t">租戶專屬節點的生命週期</h3>
+          <p>專屬 EC2 從訂閱、啟動、加入叢集到終止的每一步。加入叢集用的 token 只有 15 分鐘效期，經 SSM 送到機器上，不寫進 user-data；node-attestor 確認這台實例真的屬於該租戶的訂閱後，才允許排程該租戶的 Pod。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="租戶專屬節點的生命週期（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/dedicated-node-lifecycle.svg" alt="專屬節點生命週期狀態圖：訂閱、建立 IAM 角色、啟動 EC2、送出短效 token、加入叢集、驗證、刪除 token、可排程，以及失敗或取消訂閱時的終止流程" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/dedicated-node-lifecycle.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <p class="wrap dgroup__back"><a href="#toc">回到目錄</a></p>
+    </section>
+    <section class="dgroup" aria-labelledby="g-ops">
+      <div class="wrap">
+        <h2 id="g-ops">擴縮與維運</h2>
+      </div>
+      <article class="dg" id="dg-shared-pool-autoscaling" aria-labelledby="dg-shared-pool-autoscaling-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-shared-pool-autoscaling-t">共享池自動擴縮</h3>
+          <p>流量增加時 HPA 先加副本；機器放不下時，Cluster Autoscaler 再調高該可用區 ASG 的機器數。新 EC2 加入叢集後要先通過 node-attestor 驗證、移除 startup taint，才會開始接新的 Pod。負載下降後，會先清空低使用率的節點再縮減。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="共享池自動擴縮（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/shared-pool-autoscaling.svg" alt="共享池自動擴縮循序圖：HPA、kube-scheduler、Cluster Autoscaler、ASG、新 EC2、AWS CCM 與 node-attestor 之間的步驟" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/shared-pool-autoscaling.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-rebalancing" aria-labelledby="dg-rebalancing-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-rebalancing-t">重新平衡</h3>
+          <p>descheduler 依 metrics-server 回報的實際 CPU 與記憶體用量，從過載的節點驅逐可以搬移的副本，並遵守 PDB。入口網站會即時顯示「搬移中」，新副本就緒後回到「執行中」。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="重新平衡（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/rebalancing.svg" alt="重新平衡循序圖：descheduler 讀取實際用量、驅逐過載節點上的 Pod、排程到較空的節點，並把狀態推送到入口網站" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/rebalancing.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-control-node-recovery" aria-labelledby="dg-control-node-recovery-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-control-node-recovery-t">控制節點開機與自動復原</h3>
+          <p>控制節點只有一台，所以 etcd 資料放在獨立的 EBS 資料卷，並且每小時備份到 S3。機器被替換時，新機器掛上原本的資料卷重設叢集成員；資料卷遺失時，就從 S3 快照還原。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="控制節點開機與自動復原（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/control-node-recovery.svg" alt="控制節點開機狀態圖：讀取主機資訊、取得 token、掛上 etcd 資料卷，再依資料卷與旗標決定建立新叢集、重設成員或從 S3 快照還原" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/control-node-recovery.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-platform-cicd" aria-labelledby="dg-platform-cicd-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-platform-cicd-t">平台本身的 CI/CD</h3>
+          <p>平台元件的更新流程：push 到 GitHub 後，Actions 用 OIDC 換取短效憑證、把映像推到 ECR，再更新 GitOps repo，由 Argo CD 滾動更新。出問題時 git revert 就能回到上一版。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="平台本身的 CI/CD（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/platform-cicd.svg" alt="平台 CI/CD 循序圖：平台營運者、GitHub、GitHub Actions、AWS STS、ECR、GitOps repo、Argo CD 與叢集之間的步驟，以及失敗時的回復" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/platform-cicd.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <p class="wrap dgroup__back"><a href="#toc">回到目錄</a></p>
+    </section>
+    <section class="dgroup" aria-labelledby="g-plan">
+      <div class="wrap">
+        <h2 id="g-plan">入口網站與開發規劃</h2>
+      </div>
+      <article class="dg" id="dg-console-navigation" aria-labelledby="dg-console-navigation-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-console-navigation-t">入口網站的頁面結構</h3>
+          <p>租戶登入後從商店開始，可以走部署精靈或上傳 docker-compose.yml，部署後都回到「我的應用」。營運後台在另一個網址 admin.hwyuan.uk，要另外登入並通過 MFA。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="入口網站的頁面結構（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/console-navigation.svg" alt="入口網站頁面結構圖：登入、商店、部署精靈、compose 部署、我的應用、應用詳情各分頁、帳單，以及獨立的營運後台" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/console-navigation.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <article class="dg" id="dg-build-phases" aria-labelledby="dg-build-phases-t">
+        <div class="wrap dg__text">
+          <h3 id="dg-build-phases-t">開發階段與相依關係</h3>
+          <p>平台分階段建置的先後順序：先完成決策、帳號與網路，再架設 RKE2 控制平面與平台元件，接著是多租戶執行層、商店與控制層。Windows Server 2022 等功能排在 Phase 2，全部完成後才進入測試與上線。</p>
+        </div>
+        <figure class="dg__figure">
+          <div class="dg__scroll" tabindex="0" role="group" aria-label="開發階段與相依關係（圖較寬時可左右捲動）">
+            <img class="dg__img" src="/assets/diagrams/build-phases.svg" alt="開發階段相依圖：從 0A 決策與帳號到 Phase 3 測試與上線，各階段之間的先後關係" loading="lazy" decoding="async">
+          </div>
+          <figcaption class="dg__caption"><a href="/assets/diagrams/build-phases.svg">開啟原尺寸</a></figcaption>
+        </figure>
+      </article>
+      <p class="wrap dgroup__back"><a href="#toc">回到目錄</a></p>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="wrap closing__inner">
+        <h2 id="closing-title">手上的映像，現在就能有網址。</h2>
+        <a class="btn" href="https://console.hwyuan.uk/">開始部署</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <p>© 2026 hwyuan.uk</p>
+      <nav class="foot__links" aria-label="頁尾連結">
+        <a href="/architecture.html">架構圖</a>
+        <a href="https://console.hwyuan.uk/">入口網站</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

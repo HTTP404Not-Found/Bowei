@@ -1,0 +1,31 @@
+# 任務 1.18（遷移／WORKPKG-HE）：dedicated-with-affinity 突變後期望（全量比對）。
+# 既有 podAffinity 保留，nodeAffinity 並存注入（GF §3.2 不覆蓋）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dedicated-with-affinity
+  namespace: t-dedicated1
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-restriction.kubernetes.io/tenant
+                operator: In
+                values:
+                  - t-dedicated1
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app: web
+          topologyKey: kubernetes.io/hostname
+  containers:
+    - name: app
+      image: nginx
+  tolerations:
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/tenant
+      operator: Equal
+      value: t-dedicated1

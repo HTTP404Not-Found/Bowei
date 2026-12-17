@@ -1,0 +1,66 @@
+# 任務 1.17／1.18：映像 validate（所有租戶 namespace）。
+# 對應〈介面定義 10〉：
+#   映像必須是允許的 ECR 前綴（平台快取 mirror）或 tenants/<自己>/，且以 digest 參照。
+# DoD 1.17：共享池 validate 含映像規則；DoD 1.18：非允許前綴或沒有 digest 的映像被拒。
+#
+# 2026-12-16 修正（見 KYVERNO-CLI-TESTS.md 建議修正 A／B／C）：
+#   由 kyverno.io/v1 ClusterPolicy 迁移为 policies.kyverno.io ValidatingPolicy（CEL）：
+#   - Bug A：kyverno.io/v1 ContextEntry 無 default 欄位（政策無法載入）→ CEL variable 無此問題。
+#   - Bug B：kyverno.io/v1 無 request.namespaceObject → CEL 直接用 request.object.metadata.namespace。
+#   - Bug C：v1 validate.pattern 不支援 regex（glob 語意）→ 改 CEL matches() 正则；
+#            且 initContainers 僅在存在時才檢查（原本 pattern 會拒擋所有無 initContainers 的 Pod）。
+#   namespace 過濾（原 namespaces: ["t-*"]）：CEL 型 resourceRules 無 namespaces 欄位，
+#   改於 expression 中以 startsWith('t-') 守衛（非 t-* namespace 直接通過，語意等價）。
+#
+# 【WORKPKG-EK 修正 2026-12-16】WORKPKG-CD 缺陷 C：mirrorRe／tenantRe 含佔位字
+#   REPLACE_ACCOUNT／REPLACE_REGION，ECR mirror 設定完成前正則永不匹配 → t-* ns 內
+#   所有 pod 被拒。同 WORKPKG-BC 之 VAP（tenant-image-source）手法：新增 ecrConfigured
+#   守衛——正則仍含 REPLACE 佔位字時放行（政策等於未啟用）。
+#
+# 【WORKPKG-GB 修正 2026-12-16】BL-060：填入真實 ECR 值——
+#   account 175827184138、region us-west-2、host 175827184138.dkr.ecr.us-west-2.amazonaws.com。
+#   正則不再含 REPLACE 佔位字 → ecrConfigured 為 true → t-* ns 映像驗證正式 enforcement。
+#   守衛保留：若日後再把佔位字寫回正則，政策自動退回放行狀態，不會重演全拒。
+apiVersion: policies.kyverno.io/v1alpha1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-images
+  annotations:
+    hwyuan.uk/task: "1.17,1.18"
+    policies.kyverno.io/title: 租戶映像來源與 digest
+    policies.kyverno.io/subject: Pod
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: tenant
+      expression: request.object.metadata.namespace
+    - name: mirrorRe
+      expression: >-
+        "^175827184138\\.dkr\\.ecr\\.us-west-2\\.amazonaws\\.com/(docker-hub|ghcr|quay|ecr-public|k8s|gitlab|azurecr|chainguard|mirror-public|platform-helpers)/[^@]+@sha256:[a-f0-9]{64}$"
+    - name: tenantRe
+      expression: '"^175827184138\\.dkr\\.ecr\\.us-west-2\\.amazonaws\\.com/tenants/" + variables.tenant + "/.+@sha256:[a-f0-9]{64}$"'
+    - name: ecrConfigured
+      # WORKPKG-EK／GB：正則仍含佔位字＝ECR 未配置→放行（同 BC 的 VAP contains('REPLACE') 守衛）。
+      # GB 已填真實值（175827184138／us-west-2），此變數現為 true（enforcement 生效）。
+      expression: >-
+        !variables.mirrorRe.contains('REPLACE_ACCOUNT') &&
+        !variables.mirrorRe.contains('REPLACE_REGION')
+  validations:
+    - expression: >-
+        !request.object.metadata.namespace.startsWith('t-') ||
+        !variables.ecrConfigured ||
+        (request.object.spec.containers.all(c,
+           c.image.matches(variables.mirrorRe) || c.image.matches(variables.tenantRe)) &&
+         (!has(request.object.spec.initContainers) ||
+          request.object.spec.initContainers.all(c,
+            c.image.matches(variables.mirrorRe) || c.image.matches(variables.tenantRe))))
+      message: >-
+        映像必須來自平台快取 ECR 前綴或自己租戶的 tenants/<tenant>/ repo，
+        且以 digest（@sha256:...）參照

@@ -1,0 +1,38 @@
+# 範例 tfvars — 只放非敏感設定。
+# Cloudflare API token 請用環境變數 TF_VAR_cloudflare_api_token 傳入，勿寫在此檔。
+
+aws_profile = "hwyuan"        # Lab 帳號；正式環境留空 ""
+aws_region  = "us-east-1"     # ACM 固定 us-east-1
+
+parent_domain = "hwyuan.uk"
+
+# Cloudflare 父 zone（hwyuan.uk）；見 docs/WORKPKG-BB.md
+cf_zone_id = "9e29dba065c1687ac5da88dca57c0ff2"
+
+# 0.14：三個子網域委派（BB 已用 CLI 建立，收編方式見 README）
+delegated_subdomains = ["apps", "tcp", "node"]
+
+# 0.14a：兩張憑證（BB 已用 CLI 建立且 ISSUED，收編方式見 README）
+acm_certificates = [
+  {
+    domain_name               = "apps.hwyuan.uk"
+    subject_alternative_names = ["*.apps.hwyuan.uk"]
+    validation_subdomain      = "apps" # 驗證 CNAME 寫入 Route 53 apps zone
+  },
+  {
+    domain_name               = "console.hwyuan.uk"
+    subject_alternative_names = ["admin.hwyuan.uk"]
+    validation_subdomain      = null # 驗證 CNAME 寫入 Cloudflare 父網域
+  },
+]
+
+# 1.7：*.apps 萬用 ALIAS → 公網 NLB（1.5 產出後回填；null 時略過）
+# apps_wildcard_alias = {
+#   nlb_dns_name = "hwyuan-public-nlb-xxxx.us-west-2.elb.amazonaws.com"
+#   nlb_zone_id  = "Zxxxx"
+# }
+
+# 1.7：其他萬用記錄範例（zone_subdomain 有值 → Route 53；null → Cloudflare）
+# wildcard_records = [
+#   { name = "*.lab", type = "A", values = ["203.0.113.10"], zone_subdomain = "apps" },
+# ]

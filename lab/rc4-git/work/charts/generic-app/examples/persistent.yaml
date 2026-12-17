@@ -1,0 +1,50 @@
+# 範例 2：持久化服務（mode: service ＋ persistent 卷 → StatefulSet＋PVC＋volume-seed＋fsGroup）
+# postgres 風格映像
+mode: service
+tier: shared
+os: linux
+
+image:
+  repository: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/library/postgres
+  digest: sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+
+ports:
+  - name: postgres
+    containerPort: 5432
+    protocol: TCP
+    expose: none
+
+healthcheck:
+  source: image
+  test: ["CMD-SHELL", "pg_isready -U postgres"]
+  intervalSeconds: 10
+  timeoutSeconds: 5
+  retries: 5
+
+volumes:
+  - path: /var/lib/postgresql/data
+    type: persistent
+    size: 20Gi
+    storageClass: ebs-gp3
+    # BUG-IE-2 修（WORKPKG-LT）：EBS gp3 mkfs.ext4 會在新卷根建 lost+found，
+    # initdb 拒非空資料目錄（先前集群實測 CrashLoopBackOff）。seed initContainer
+    # 僅在新卷（卷內只有 lost+found）時自動清理，本範例原样可跑。
+    # 替代方案：env 加 PGDATA=/var/lib/postgresql/data/pgdata 子目錄。
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+replicas: 1
+fsGroup: 999
+
+secretEnv:
+  - postgres-alice   # 由 ESO 自 Secrets Manager tenants/alice/postgres 同步
+
+env:
+  - name: POSTGRES_USER
+    value: postgres

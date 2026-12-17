@@ -1,0 +1,170 @@
+# 任務 1.17：共享池 validate。
+# 對應〈介面定義 10〉共享池的 validate 列（DoD 1.17）：
+#   - runtimeClassName 必須等於依 tier 計算出的值（共享池=kata），租戶不得自行指定
+#   - 節點選擇受控（nodeSelector 只允許 pool=shared；不得 nodeName）
+#   - 拒絕 hostNetwork、hostPID、hostIPC、hostPath、hostPort
+#   - 租戶不得建立 NodePort／LoadBalancer Service（tcp-gateway SA 例外，見下方註記）
+# 映像來源與 digest 的 validate 在 tenant-images.yaml（1.17／1.18 共用）。
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: shared-pool-validate
+  annotations:
+    hwyuan.uk/task: "1.17"
+    policies.kyverno.io/title: 共享池租戶 validate
+    policies.kyverno.io/subject: Pod,Service
+spec:
+  validationFailureAction: Enforce
+  rules:
+    # 〈介面定義 10〉：runtimeClassName 必須=kata（由 mutate 注入；租戶不得指定其他值）
+    - name: runtime-class-must-be-kata
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "共享池 Pod 的 runtimeClassName 必須為 kata（不得自行指定）"
+        pattern:
+          spec:
+            =(runtimeClassName): kata
+
+    # 〈介面定義 10〉：節點選擇受控——nodeSelector 若存在必須指向共享池
+    - name: node-selector-controlled
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "共享池 Pod 的 nodeSelector 只允許 node-restriction.kubernetes.io/pool=shared"
+        pattern:
+          spec:
+            =(nodeSelector):
+              node-restriction.kubernetes.io/pool: shared
+
+    # 〈介面定義 10〉：不得設定 nodeName
+    - name: deny-nodename
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "租戶 Pod 不得設定 nodeName"
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.spec.nodeName || '' }}"
+                operator: NotEquals
+                value: ""
+
+    # 〈介面定義 10〉：共享池拒絕 hostNetwork、hostPID、hostIPC
+    - name: deny-host-namespaces
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "共享池 Pod 不得使用 hostNetwork／hostPID／hostIPC"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.hostNetwork || false }}"
+                operator: Equals
+                value: true
+              - key: "{{ request.object.spec.hostPID || false }}"
+                operator: Equals
+                value: true
+              - key: "{{ request.object.spec.hostIPC || false }}"
+                operator: Equals
+                value: true
+
+    # 〈介面定義 10〉：共享池拒絕 hostPath 卷
+    - name: deny-hostpath
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "共享池 Pod 不得掛載 hostPath 卷"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.volumes[].hostPath || '' }}"
+                operator: NotEquals
+                value: ""
+
+    # 〈介面定義 10〉：共享池拒絕 hostPort
+    - name: deny-hostport
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "共享池 Pod 不得使用 hostPort"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.containers[].securityContext.hostPorts || '' }}"
+                operator: NotEquals
+                value: ""
+
+    # 〈介面定義 10〉：租戶不得建立 NodePort／LoadBalancer Service。
+    # 【未解決】tcp-gateway 的 ServiceAccount 例外：VAP/Kyverno 在此層难以按 SA 排除，
+    # 規劃上由 chart 產生層（generic-app）與 AppProject 限制處理，或後續以細部政策補強（不確定）。
+    - name: deny-nodeport-loadbalancer
+      match:
+        any:
+          - resources:
+              kinds:
+                - Service
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: shared
+      validate:
+        message: "租戶不得建立 NodePort 或 LoadBalancer Service（tcp-gateway 例外另行處理）"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.type || '' }}"
+                operator: Equals
+                value: NodePort
+              - key: "{{ request.object.spec.type || '' }}"
+                operator: Equals
+                value: LoadBalancer

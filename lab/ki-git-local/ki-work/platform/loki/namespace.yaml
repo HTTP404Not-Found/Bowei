@@ -1,0 +1,7 @@
+# loki Namespace（WORKPKG-DL 2026-12-16）：platform/loki（loki chart）渲染不含
+# kind: Namespace；ApplicationSet 無 CreateNamespace=true，集群尚無 ns logging
+# （見 WORKPKG-BT.md）。補此檔使 kustomize build 自我完整。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging

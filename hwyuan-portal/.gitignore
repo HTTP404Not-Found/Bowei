@@ -1,0 +1,36 @@
+# Node / frontend
+node_modules/
+.next/
+dist/
+build/
+
+# Python backend
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets / credentials
+.env
+.env.*
+!.env.example
+kubeconfig*
+*.pem
+*.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# --- WORKPKG-DX（2026-12-16）：一致性補強（对齐 hwyuan-infra／hwyuan-site）---
+# Terraform（本 repo 目前無 terraform，屬預防性＋六 repo 齊一致）
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# 測試產物（WORKPKG-BR 建議：避免測試 log 入庫；backend/ 有 .pytest_cache/）
+tests/logs/
+.pytest_cache/

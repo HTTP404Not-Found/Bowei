@@ -1,0 +1,70 @@
+# HPA 實測（任務 1.55 殘留項）：demo/whoami CPU 自動擴縮
+# 建立：2026-12-16；測試後刪除（僅刪本測試資源，不動既有資源）
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: whoami-hpa-test
+  namespace: demo
+  labels:
+    app: hwyuan-workpkg-c-test
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: whoami
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+# 負載產生器：對 demo/whoami Service 送 CPU 密集请求，推升 utilization
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whoami-loadgen
+  namespace: demo
+  labels:
+    app: whoami-loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: whoami-loadgen
+  template:
+    metadata:
+      labels:
+        app: whoami-loadgen
+    spec:
+      # 避開 DiskPressure 節點（38-199、8-178）
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - ip-172-31-0-41
+                      - ip-172-31-30-184
+      containers:
+        - name: loadgen
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              for n in $(seq 1 20); do
+                ( while true; do wget -q -O- http://whoami.demo/ >/dev/null 2>&1 || true; done ) &
+              done
+              wait
+              while true; do sleep 5; done
+          resources:
+            requests:
+              cpu: 50m
+            limits:
+              cpu: 200m

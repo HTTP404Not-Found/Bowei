@@ -1,0 +1,87 @@
+# 工作包 AA5（任務 2.7）：buildkitd daemon — Kata VM 內建置、TCP 1234。
+#
+# 选型記錄（AA5 實測）：
+# - 原採 moby/buildkit:v0.35.2-rootless（rootlesskit + newuidmap），但映像内
+#   newuidmap 無 setuid 位亦無 file caps（ls -la 755、getcap 空），rootlesskit
+#   在 Kata guest 内报 "newuidmap: Could not set caps" 无法建立 UID/GID map，
+#   pod 反复 Error → rootless 路線在 Lab 的 Kata 環境不可行（見 WORKPKG-AA5.md）。
+# - 退回官方 moby/buildkit:v0.35.2（root）：安全邊界由 Kata VM 承担
+#   （hardware virtualization，非 host kernel namespace），DoD「BuildKit 在
+#   Kata 內建置」成立。privileged 僅供 snapshotter mount／runc 執行 build step；
+#   若集群政策允許，可收斂为 capabilities.add:[SYS_ADMIN]（未驗證）。
+# - 節點釘 ip-172-31-6-23：唯一實測 Kata sandbox 建立成功（QMP ready）的节点；
+#   ip-172-31-0-41／30-184 曾报 FailedCreatePodSandBox（QMP timeout）。
+# - 不設 cpu request：Kata RuntimeClass overhead podFixed=250m CPU，节点剩餘
+#   265m，任何 cpu request 都會壓爆排程（實測 OutOfcpu requested:350 used:1735）。
+#
+# registry 認證：挂 build-system/ecr-push-auth Secret（dockerconfigjson，
+# 12h token；production 應改 IRSA 或週期性 refresh，參照 hwyuan-portal/
+# ecr-secret-refresh 模式）——manifest 與程式碼不寫憑據。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: buildkitd
+  namespace: build-system
+  labels:
+    app: buildkitd
+    part-of: aa5-buildkit
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: buildkitd
+  template:
+    metadata:
+      labels:
+        app: buildkitd
+    spec:
+      runtimeClassName: kata
+      nodeSelector:
+        kubernetes.io/hostname: ip-172-31-6-23
+      containers:
+        - name: buildkitd
+          image: moby/buildkit:v0.35.2
+          command: ["buildkitd", "--addr=tcp://0.0.0.0:1234"]
+          ports:
+            - name: tcp
+              containerPort: 1234
+          env:
+            - name: DOCKER_CONFIG
+              value: /docker-config
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: docker-config
+              mountPath: /docker-config
+              readOnly: true
+            - name: buildkit-state
+              mountPath: /var/lib/buildkit
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: docker-config
+          secret:
+            secretName: ecr-push-auth
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        - name: buildkit-state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: buildkitd
+  namespace: build-system
+  labels:
+    app: buildkitd
+spec:
+  selector:
+    app: buildkitd
+  ports:
+    - name: tcp
+      port: 1234
+      targetPort: 1234

@@ -1,0 +1,13 @@
+{{- if and .Values.tenant .Values.resourceQuota.enabled -}}
+# 任務 1.61：每個 namespace 有 ResourceQuota；方案配額數值由 portal-api 注入（1.53 检查租戶總量）
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: {{ include "tenant.name" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.resourceQuota.hard | nindent 4 }}
+{{- end -}}

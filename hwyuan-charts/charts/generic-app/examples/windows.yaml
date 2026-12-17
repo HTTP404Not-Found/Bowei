@@ -1,0 +1,29 @@
+# 範例 5：Windows 模式（1.24／2.19；Phase 2）
+# os: windows → spec.os.name: windows ＋ runtimeClassName（預設 windows-2022）
+# Windows 专属＝dedicated tier；privileged 一律 false
+mode: service
+tier: dedicated
+os: windows
+
+image:
+  repository: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/library/mcr.microsoft.com/windows/servercore
+  tag: ltsc2022
+
+hostname: iis-alice.apps.hwyuan.uk
+
+ports:
+  - name: http
+    containerPort: 80
+    protocol: TCP
+    expose: http
+    backendProtocol: http
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+replicas: 1

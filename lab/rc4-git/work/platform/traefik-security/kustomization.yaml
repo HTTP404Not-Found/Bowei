@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 任務 1.6b：反向代理安全設定（security headers/HSTS/CSP、rate limit、request size、
+# 來源 IP 白名單）。依赖 traefik.io Middlewares CRD（platform/traefik-admin 提供）。
+resources:
+  - namespace.yaml
+  - middlewares.yaml
+  # WORKPKG-UA5（2026-12-17）：console IngressRoute＋hwyuan-portal ns 的 middleware 複本
+  # （DoD 1.6：console 流量走 Traefik websecure 入口；1.6b：安全鏈實際攔截 console 流量）。
+  - console-portal-chain.yaml
+# console 套用範例（placeholder service 底定後再启用）：
+# - console-ingress-example.yaml

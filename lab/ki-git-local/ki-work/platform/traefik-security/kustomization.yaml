@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 任務 1.6b：反向代理安全設定（security headers/HSTS/CSP、rate limit、request size、
+# 來源 IP 白名單）。依赖 traefik.io Middlewares CRD（platform/traefik-admin 提供）。
+resources:
+  - namespace.yaml
+  - middlewares.yaml
+# console 套用範例（placeholder service 底定後再启用）：
+# - console-ingress-example.yaml

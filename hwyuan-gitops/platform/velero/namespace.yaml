@@ -1,0 +1,19 @@
+# Velero 命名空間與 IRSA placeholder（任務 2.1）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: velero
+  annotations:
+    hwyuan.uk/task: "2.1"
+---
+# 【推定】Velero controller 的 ServiceAccount；IRSA 註解（role ARN）待填入實際值。
+# role ARN 格式：arn:aws:iam::<ACCOUNT_ID>:role/hwyuan-velero
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: velero
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1"
+    hwyuan.uk/note: "IRSA placeholder：eks.amazonaws.com/role-arn 待填入（勿提交實際 ARN 以外的敏感值）"
+    # eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/hwyuan-velero"

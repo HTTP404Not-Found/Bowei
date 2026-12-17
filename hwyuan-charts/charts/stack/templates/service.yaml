@@ -1,0 +1,37 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- range $svcName, $svc := .Values.services }}
+{{/* 1.60：sidecar（network_mode: service:<名稱>）不产生自己的 Service，
+     透过目标服务的 Pod／Service 连线 */}}
+{{- if eq (include "stack.networkModeService" $svc) "" }}
+{{/* 同名 headless Service（〈介面定義 17〉：其他服務用原本的名稱連線）；
+    extraServiceNames＝aliases／links／container_name 的額外 headless Service（1.60） */}}
+{{- range concat (list $svcName) ($svc.extraServiceNames | default list) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ . }}
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $svcName }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: {{ $svcName }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+  {{- if $svc.ports }}
+  ports:
+    {{- range $svc.ports }}
+    - name: {{ .name | default (printf "p%d" .containerPort) }}
+      port: {{ .containerPort }}
+      targetPort: {{ .containerPort }}
+      protocol: {{ .protocol | default "TCP" }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}

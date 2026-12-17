@@ -1,0 +1,15 @@
+# 負例（1.58：循環依賴被拒）：web ↔ db 互相依赖，helm template 應 fail。
+# 用法：helm template s-cycle charts/stack -f charts/stack/examples/cycle.yaml
+tenant: alice
+stack: loop
+services:
+  web:
+    image:
+      repository: example/web
+      tag: "1"
+    dependsOn: [db]
+  db:
+    image:
+      repository: example/db
+      tag: "1"
+    dependsOn: [web]

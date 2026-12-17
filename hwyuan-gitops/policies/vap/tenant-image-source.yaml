@@ -1,0 +1,79 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——映像來源與 digest（interface 定義 10 的官方範例）。
+# DoD：〈介面定義 10〉標示 VAP 的規則全部實作；Kyverno 縮到 0 副本時違規 Pod 仍被拒絕。
+#
+# 【WORKPKG-BC 修正 2026-12-16】原實作把 ECR host 寫死为 placeholder
+#   REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com，導致凡 namespace 帶
+#   platform.hwyuan.uk/tenant 标签时，所有非该 placeholder 前缀的映像全被拒
+#   （WORKPKG-AW 叢集驗收問題 B）。現改為 paramKind ConfigMap 参数化：
+#     - 参数 ConfigMap：tenant-image-source-params（key：ecr-registry-host），
+#       随本目录一并发布（tenant-image-source-params.yaml），預設值為占位字。
+#     - CEL 守衛：ecrHost 为空、key 不存在、或仍含 REPLACE 占位字时，validation
+#       直接放行（未填时不挡合法来源），政策等于未启用。
+#     - admin 把 ecr-registry-host 填成真实 ECR host 后自动开始 enforcement，
+#       无需改本政策档。
+#   填写範例（真实账号／区域）：
+#     data:
+#       ecr-registry-host: "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com"
+# 【注意】本政策 failurePolicy: Fail 且使用 paramRef：参数 ConfigMap 不存在时，
+#   binding 的 paramRef.parameterNotFoundAction: Allow 会让请求放行（不挡合法来源）；
+#   若改为 Deny 且 ConfigMap 被误删，则会拒绝所有 tenant ns 的 Pod 请求。
+#   （parameterNotFoundAction 为 paramRef 内栏位，本集群 RKE2 v1.37.3 要求必填，
+#   支援值 Deny／Allow。）
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-image-source
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "介面定義 10：映像必須是允許的 ECR 前綴或 tenants/<自己>/，且以 digest 參照"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - { key: platform.hwyuan.uk/tenant, operator: Exists }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: tenant
+      expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tenant']"
+    - name: ecrHost
+      # CEL map index 对不存在的 key 回传零值（''），无需 has()（has() 不支持 map index）
+      expression: "params.data['ecr-registry-host']"
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : []) +
+        (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, c.image) : [])
+  validations:
+    - expression: >-
+        variables.ecrHost == '' || variables.ecrHost.contains('REPLACE') ||
+        variables.images.all(img,
+          img.matches('^' + variables.ecrHost + '/(docker-hub|ghcr|quay|ecr-public|k8s|gitlab|azurecr|chainguard|mirror-public|platform-helpers)/[^@]+@sha256:[a-f0-9]{64}$') ||
+          img.matches('^' + variables.ecrHost + '/tenants/' + variables.tenant + '/[^@]+@sha256:[a-f0-9]{64}$'))
+      message: "映像必須來自平台快取或自己租戶的 repo，且以 digest 參照"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-image-source
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: tenant-image-source
+  paramRef:
+    name: tenant-image-source-params
+    # 【WORKPKG-BC】必须指定 namespace：ConfigMap 为 namespace-scoped，未指定时
+    #   API server 以被评估 Pod 的 namespace 寻找参数（实测找不到→走
+    #   parameterNotFoundAction）。参数固定部署在 kube-system。
+    namespace: kube-system
+    # 参数 ConfigMap 不存在时的行为：Allow＝放行（未部署参数时不挡任何请求）。
+    # 【註】本集群（RKE2 v1.37.3）支援值為 Deny／Allow；上游部分版本為 Fail／Ignore。
+    parameterNotFoundAction: Allow
+  validationActions: [Deny]

@@ -1,0 +1,13 @@
+# WORKPKG-SC：把 /status 干净 URL 重写为 /status.html（动态状态页）。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: site-status-rewrite
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+spec:
+  replacePathRegex:
+    regex: "^/status$"
+    replacement: "/status.html"

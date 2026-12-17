@@ -1,0 +1,63 @@
+suite: "BUG-IE-1 回規：job 模式獨立 PVC 名（pvc.yaml；底線轉連字號）"
+templates:
+  - templates/pvc.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  mode: job
+  image:
+    repository: registry.example.com/busybox
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - path: /var/jenkins_home
+      type: persistent
+      size: 5Gi
+tests:
+  - it: "PVC 名：test-app-var-jenkins-home（無底線，RFC 1123 合法）"
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: test-app-var-jenkins-home
+
+---
+suite: "BUG-IE-1 回規：job 模式 pod 卷 claimName 對應（job.yaml）＋ BUG-IE-3 guard 渲染"
+templates:
+  - templates/job.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  mode: job
+  image:
+    repository: registry.example.com/busybox
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - path: /backup
+      type: persistent
+      size: 5Gi
+tests:
+  - it: "claimName 與 PVC 名一致（test-app-backup）"
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+          value: test-app-backup
+
+  - it: "seed initContainer 含 [ -d ] 存在性 guard（BUG-IE-3：busybox 無 /backup 時跳過而非 Init:Error）"
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.runAsUser
+          value: 0
+      - equal:
+          path: spec.template.spec.initContainers[0].command[2]
+          value: |
+            if [ -d /backup ]; then
+              cp -a /backup/. /seed-target/ || exit 1
+            fi
+            if [ -d /seed-target/lost+found ] && [ -z "$(ls -A /seed-target | grep -vx lost+found)" ]; then
+              rm -rf /seed-target/lost+found
+            fi

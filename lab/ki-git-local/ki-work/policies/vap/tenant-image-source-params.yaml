@@ -1,0 +1,16 @@
+# 任務 1.17a：tenant-image-source VAP 的参数 ConfigMap（WORKPKG-BC 新增）。
+# 預設值為占位字＝政策守衛放行（未填时不挡合法来源）。
+# admin 填入真实 ECR host 后自动开始 enforcement：
+#   ecr-registry-host: "<account>.dkr.ecr.<region>.amazonaws.com"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-image-source-params
+  # 【WORKPKG-BC】paramKind ConfigMap 为 namespace-scoped：binding 的 paramRef 若未指
+  #   namespace，API server 会以「被评估对象的 namespace」寻找参数。本参数为集群级
+  #   单一设定，故固定放在 kube-system，并由 binding paramRef.namespace 对应指定。
+  namespace: kube-system
+  annotations:
+    hwyuan.uk/task: "1.17a"
+data:
+  ecr-registry-host: "REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com"

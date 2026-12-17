@@ -1,0 +1,34 @@
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-secretsmanager-iy
+  namespace: ebs-iy-test
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-west-2
+      # 無 auth 區塊：ESO 走 AWS SDK 預設憑證鏈 → 節點 IMDS（LabRole）
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: eso-iy-test
+  namespace: ebs-iy-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secretsmanager-iy
+    kind: SecretStore
+  target:
+    name: eso-iy-synced
+    creationPolicy: Owner
+  data:
+  - secretKey: app
+    remoteRef:
+      key: hwyuan/eso-iy-test
+      property: app
+  - secretKey: env
+    remoteRef:
+      key: hwyuan/eso-iy-test
+      property: env

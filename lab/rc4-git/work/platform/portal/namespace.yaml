@@ -1,0 +1,8 @@
+# portal 後端命名空間（與 hwyuan-portal/deploy/backend.yaml 的 Namespace 同義）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hwyuan-portal
+  annotations:
+    hwyuan.uk/task: "RG1"
+    hwyuan.uk/note: "入口網站後端；真 k8s 接線（logs/rebalance/exec）見 rbac.yaml"

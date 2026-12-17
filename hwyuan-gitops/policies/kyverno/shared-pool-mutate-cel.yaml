@@ -1,0 +1,47 @@
+# 任務 1.17（遷移／WORKPKG-HE）：共享池 mutate——Kyverno v1.20 CEL MutatingPolicy。
+# 自 legacy shared-pool-mutate.yaml（kyverno.io/v1 ClusterPolicy）遷移。
+# 根因（WORKPKG-GF BL-062）：Kyverno v1.20 不再執行 legacy kyverno.io 政策，
+#   4 個 legacy 政策 READY=False（reason=Unsupported）；本檔為 CEL 替代（新檔，舊檔保留）。
+# 語意與 legacy mutate-shared-pool 一致，且與既有設定合併（不覆蓋租戶設定）：
+#   - runtimeClassName：一律覆蓋為 kata（legacy patchStrategicMerge 同為覆蓋；租戶不得自行指定）。
+#   - nodeSelector：已有時只加 node-restriction.kubernetes.io/pool 鍵（保留租戶既有鍵，
+#     如 kubernetes.io/arch）；沒有時整塊注入。JSON Pointer 的 / 以 ~1 跳脫。
+#   - tolerations：已有時以 /spec/tolerations/- 附加；沒有時整條清單注入。
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: shared-pool-mutate-cel
+  annotations:
+    hwyuan.uk/task: "1.17"
+    hwyuan.uk/workpkg: HE
+    hwyuan.uk/migrated-from: shared-pool-mutate
+    policies.kyverno.io/title: 共享池 Pod 突變（kata＋pool=shared，CEL）
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      對 tier=shared 租戶 namespace 的 Pod 注入 runtimeClassName=kata、
+      nodeSelector node-restriction.kubernetes.io/pool=shared 與
+      toleration platform.hwyuan.uk/pool=shared:NoSchedule；
+      與既有 nodeSelector／tolerations 合併，不覆蓋租戶已有設定。
+spec:
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.hwyuan.uk/tier: shared
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            JSONPatch{op: "add", path: "/spec/runtimeClassName", value: "kata"},
+            has(object.spec.nodeSelector)
+              ? JSONPatch{op: "add", path: "/spec/nodeSelector/node-restriction.kubernetes.io~1pool", value: "shared"}
+              : JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"node-restriction.kubernetes.io/pool": "shared"}},
+            has(object.spec.tolerations)
+              ? JSONPatch{op: "add", path: "/spec/tolerations/-", value: Object.spec.tolerations{key: "platform.hwyuan.uk/pool", operator: "Equal", value: "shared", effect: "NoSchedule"}}
+              : JSONPatch{op: "add", path: "/spec/tolerations", value: [Object.spec.tolerations{key: "platform.hwyuan.uk/pool", operator: "Equal", value: "shared", effect: "NoSchedule"}]}
+          ]

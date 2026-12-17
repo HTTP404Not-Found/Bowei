@@ -1,0 +1,7 @@
+# traefik Namespace（WORKPKG-DL 2026-12-16）：traefik-security 的 Middlewares
+# 落在 ns traefik。本目錄自帶 namespace.yaml 使 kustomize build / Argo sync
+# 自我完整，不依賴其他 traefik 目錄的同步順序（冪等，見 WORKPKG-BT.md）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik

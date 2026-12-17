@@ -1,0 +1,4 @@
+# 讓從 repo 根（hwyuan-operators/）執行 pytest 時，import 得到本元件原始碼。
+# pythonpath 相對於 rootdir（本目錄），不改任何程式碼。
+[tool.pytest.ini_options]
+pythonpath = ["."]

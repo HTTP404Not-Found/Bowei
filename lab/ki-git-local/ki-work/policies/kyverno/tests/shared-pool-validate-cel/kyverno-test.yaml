@@ -1,0 +1,105 @@
+# 任務 1.17（遷移／WORKPKG-HE）：shared-pool-validate-cel ValidatingPolicy CLI 測試。
+# 格式：cli.kyverno.io/v1alpha1 Test（he-exp2/t1 已驗證模式）。
+# namespaceSelector（tier=shared）經 values.namespaceSelector 提供（CLI v1.20.0 限制：
+# clusterResources／resources 的 Namespace 不會解析 namespaceSelector；同 legacy 机制）。
+# t-dedicated1 一併列入 values，使 skip 斷言驗證「selector 不匹配→Excluded」路徑。
+# 每條 deny 規則一個資源、一個斷言（便於失敗定位）；pass 群組比對。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-pool-validate-cel
+policies:
+  - ../../shared-pool-validate-cel.yaml
+values:
+  namespaceSelector:
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+    - name: t-dedicated1
+      labels:
+        platform.hwyuan.uk/tier: dedicated
+        platform.hwyuan.uk/tenant: t-dedicated1
+resources:
+  - resources-pass.yaml
+  - resources-deny.yaml
+  - resources-skip.yaml
+results:
+  # 合法：kata＋pool=shared；含多餘鍵 arch 的 nodeSelector（子集語意，同 legacy 期望檔）
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/shared-ok
+      - t-shared1/shared-extra-ns
+    result: pass
+  # 合法：ClusterIP Service（Pod 規則對 Service 經 has() 守衛安全通過）
+  - isValidatingPolicy: true
+    kind: Service
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/shared-ok-svc
+    result: pass
+  # 拒絕：runtimeClassName 非 kata
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-runtimeclass
+    result: fail
+  # 拒絕：nodeSelector pool 非 shared
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-nodeselector
+    result: fail
+  # 拒絕：設定 nodeName
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-nodename
+    result: fail
+  # 拒絕：hostNetwork
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-hostnetwork
+    result: fail
+  # 拒絕：hostPath 卷
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-hostpath
+    result: fail
+  # 拒絕：hostPort（修正版規則；legacy securityContext.hostPorts bug 會漏掉此資源）
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-hostport
+    result: fail
+  # 拒絕：NodePort Service
+  - isValidatingPolicy: true
+    kind: Service
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-nodeport
+    result: fail
+  # 拒絕：LoadBalancer Service
+  - isValidatingPolicy: true
+    kind: Service
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/deny-loadbalancer
+    result: fail
+  # 跳過：tier=dedicated namespace 不符 namespaceSelector（Excluded）
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-dedicated1/skip-pod
+    result: skip

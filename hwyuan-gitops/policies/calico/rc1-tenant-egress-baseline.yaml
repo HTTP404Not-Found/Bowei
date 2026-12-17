@@ -1,0 +1,24 @@
+# RC1 安全底線 1：租戶 egress 基準放行（配套政策）
+#
+# 為什麼需要：Calico 對「被任一 Egress 政策選取」的工作負載採 default-deny——
+# 未匹配任何 Allow 規則的出境流量會被丢弃。既有 4 個受 Helm 管理的租戶 ns 已有
+# tenant GNP 內的 Allow 基準，但 iq-demo / iq-dind-test / t-hf-test / t-kb-test 沒有
+# tenant GNP；若只有 rc1-deny-tenant-imds（order=10，僅 Deny），這些 ns 的正常出境會被
+# default-deny 封死。本政策 order=1000（最大＝最後評估）提供 Allow 基準：
+#   - 對受保護租戶 ns：tenant GNP(order=100) 的 Allow 基準先命中，本政策不會被触及（無影響）。
+#   - 對未受保護租戶 ns：rc1-deny(imds, order=10) 先擋 IMDS，其餘正常出境由本基準放行。
+# 因此本政策只「補 default-deny 缺口」，不放寬任何既有限制。
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: rc1-tenant-egress-baseline
+  labels:
+    platform.hwyuan.uk/pkg: RC1
+    platform.hwyuan.uk/component: egress-baseline
+spec:
+  order: 1000
+  types:
+    - Egress
+  namespaceSelector: platform.hwyuan.uk/tier in {'shared','dedicated'} || has(platform.hwyuan.uk/tenant)
+  egress:
+    - action: Allow

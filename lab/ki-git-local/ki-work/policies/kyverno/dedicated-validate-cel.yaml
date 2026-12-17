@@ -1,0 +1,44 @@
+# 任務 1.18（遷移／WORKPKG-HE）：專屬池 validate——Kyverno v1.20 CEL ValidatingPolicy。
+# 自 legacy dedicated-validate.yaml（kyverno.io/v1 ClusterPolicy，Enforce→Deny）遷移。
+# 根因（WORKPKG-GF BL-062）：Kyverno v1.20 不再執行 legacy kyverno.io 政策，
+#   READY=False（reason=Unsupported）；本檔為 CEL 替代（新檔，舊檔保留）。
+# 語意基準：GF PoC（dedicated-validate-vpol.yaml）＋ VAP tenant-runtimeclass-and-nodes
+#   的既有 CEL 寫法（寬鬆：nodeSelector 若含 tenant 鍵必須等於自己租戶；不含則放行）。
+# 【註】DoD 1.18 的「非允許前綴或沒有 digest 的映像被拒」由 tenant-images.yaml
+#   統一覆蓋（所有 t-* namespace），此處不重複（同 legacy 檔尾註記）。
+# 【註】與 VAP tenant-runtimeclass-and-nodes 重疊（雙軌並存）；最終取舍見 WORKPKG-HE.md §4。
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: dedicated-validate-cel
+  annotations:
+    hwyuan.uk/task: "1.18"
+    hwyuan.uk/workpkg: HE
+    hwyuan.uk/migrated-from: dedicated-validate
+    policies.kyverno.io/title: 專屬池節點選擇 validate（CEL）
+    policies.kyverno.io/subject: Pod
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.hwyuan.uk/tier: dedicated
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: tenant
+      expression: request.object.metadata.namespace
+  validations:
+    # 節點選擇只能指向自己租戶（legacy node-selector-own-tenant-only）
+    - expression: >-
+        !has(request.object.spec.nodeSelector) ||
+        !('node-restriction.kubernetes.io/tenant' in request.object.spec.nodeSelector) ||
+        request.object.spec.nodeSelector['node-restriction.kubernetes.io/tenant'] == variables.tenant
+      message: "專屬 Pod 的 nodeSelector 只能指向自己租戶（node-restriction.kubernetes.io/tenant=<自己>）"
+    # 不得設定 nodeName（legacy deny-nodename；跨租戶直接指定節點）
+    - expression: "!has(request.object.spec.nodeName)"
+      message: "租戶 Pod 不得設定 nodeName"

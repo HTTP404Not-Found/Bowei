@@ -1,0 +1,21 @@
+{{/* job／cronjob 模式的 persistent 卷 → 獨立 PVC（StatefulSet 模式改用 volumeClaimTemplates，見 statefulset.yaml） */}}
+{{- if or (eq .Values.mode "job") (eq .Values.mode "cronjob") }}
+{{- range .Values.volumes }}
+{{- if eq .type "persistent" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name (include "generic-app.volName" .) }}
+  labels:
+    {{- include "generic-app.labels" $ | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .storageClass | default "ebs-gp3" }}
+  resources:
+    requests:
+      storage: {{ .size | default "10Gi" }}
+{{- end }}
+{{- end }}
+{{- end }}

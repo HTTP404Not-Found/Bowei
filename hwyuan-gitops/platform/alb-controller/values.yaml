@@ -1,0 +1,19 @@
+# aws-load-balancer-controller chart 3.8.0 values 骨架＋渲染參數記錄。【未 apply】
+clusterName: REPLACE_CLUSTER_NAME      # repo 內無權威來源，placeholder
+region: us-west-2                       # 依據 velero values 記載之 lab region。【推定】
+ingressClass: alb
+ingressClassParams:
+  name: alb
+replicaCount: 2
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::REPLACE_ACCOUNT_ID:role/hwyuan-alb-controller  # IRSA placeholder
+    hwyuan.uk/task: "1.6"
+nodeSelector:
+  node-role.kubernetes.io/control-plane: "true"
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+# webhook 憑證：chart 預設渲染含 tls.key 之 Secret，已剔除（見 manifests.yaml 區塊註解）；
+# apply 前须以 cert-manager（enableCertManager=true）或手動 create secret tls 提供。

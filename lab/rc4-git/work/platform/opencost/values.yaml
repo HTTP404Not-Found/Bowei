@@ -1,0 +1,46 @@
+# OpenCost Helm chart values（任務 1.44；WORKPKG-BG 2026-12-16 對齊集群實裝現況）
+# chart：opencost/opencost 2.5.36（appVersion 1.121.5；repo：https://opencost.github.io/opencost-helm-chart/）
+# 本檔即渲染同目錄 manifests.yaml 所用的實際 values（AZ 以相同 values 安裝，
+# helm release「opencost」REVISION 3，見 WORKPKG-AZ）：
+#   helm template opencost opencost-2.5.36.tgz -n opencost -f values.yaml
+#
+# 與原骨架（安装前【推定】值）的重大差異：
+# - prometheus.internal／external 皆停用：集群尚無 Prometheus service
+#   （kube-prometheus-stack 任務 1.9 未裝），cost-model 啟動時
+#   CrashLoopBackOff（FTL Failed to create Prometheus data source，WORKPKG-AZ）。
+# - exporter.collectorDataSource.enabled: true：改用 chart 內建 collector
+#   （直接抓取节点用量，不依賴外部 Prometheus）；AZ 實測此修正後 opencost 1/1 Running。
+# - cloudCost.enabled: false：IRSA role（hwyuan-opencost）尚未建立，暂不啟用 AWS 帳單刷新。
+# - serviceAccount.create: false：SA 由同目錄 namespace.yaml 建立（含 IRSA placeholder 註解），
+#   chart 不另建、避免衝突。
+#
+# 安全：不寫任何靜態金鑰。AWS 帳單資料走 IRSA（serviceAccount.annotations 的
+# eks.amazonaws.com/role-arn，由 pod-identity-webhook 注入）；
+# opencost.exporter.aws.access_key_id／secret_access_key 保持空白、永不填入。
+
+serviceAccount:
+  create: false                # SA 由 namespace.yaml 提供（见该档 IRSA placeholder 註解）
+  name: opencost
+
+opencost:
+  exporter:
+    apiPort: 9003              # cost-model API（billing-worker 任務 1.45 對帳用）
+    defaultClusterId: hwyuan-main
+    collectorDataSource:       # 內建 collector（取代外部 Prometheus 資料來源；WORKPKG-AZ 修正）
+      enabled: true
+      scrapeInterval: 30s
+  prometheus:
+    internal:
+      enabled: false           # 任務 1.9（kube-prometheus-stack）就緒後再改回 true 並切回外部資料來源
+    external:
+      enabled: false
+  cloudCost:
+    enabled: false             # IRSA role 建立後啟用（AWS Cost Explorer，經 pod-identity-webhook）
+  ui:
+    enabled: true              # portal（任務 1.43b 帳單與用量）
+
+# DoD 對照（任務 1.44：依 namespace 回傳 CPU、記憶體、GPU、PV、網路成本）：
+# - CPU／記憶體／GPU：cost-model 依 collector（或 Prometheus）用量與節點執行個體計價計算；
+#   namespace 聚合採 Allocation API（aggregate=namespace）。
+# - PV／網路：EBS volume 與出網流量計價，需 cloudCost＋IRSA（現停用，见上）。
+# - 帳單比對（任務 1.45）：需 Cost Explorer 資料；IRSA role 就緒後啟用 cloudCost 再驗證。

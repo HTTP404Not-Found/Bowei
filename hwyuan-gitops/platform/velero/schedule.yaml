@@ -1,0 +1,22 @@
+# Velero 每日備份排程（任務 2.1：每日排程）
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: daily-backup
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1"
+spec:
+  schedule: "0 3 * * *" # 每日 03:00（UTC）
+  template:
+    ttl: 168h # 保留 7 天（【推定】可依費用調整）
+    includedNamespaces:
+      - "*"
+    excludedNamespaces:
+      - kube-system
+      - velero
+    snapshotVolumes: true
+    defaultVolumesToFsBackup: true
+    labelSelector:
+      matchLabels:
+        hwyuan.uk/backup: "true" # 租戶自助備份（任務 2.1a）以此標籤納入

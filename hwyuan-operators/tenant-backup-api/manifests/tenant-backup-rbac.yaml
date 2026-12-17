@@ -1,0 +1,63 @@
+# 任務 2.1a：tenant-backup-api 的 Kubernetes RBAC 範例（未 apply）。
+#
+# 設計：自助備份 API 以「平台侧 ServiceAccount」建立／查詢 velero ns 内的
+# Backup/Restore CR；租戶隔离在应用层强制（名称＋label 绑定租戶，见服务层）。
+# 此 SA 权限最小化：仅 velero ns 的 backups.velero.io／restores.velero.io／
+# deletebackuprequests.velero.io，不含 schedules（租戶不得改排程）、
+# 不含 backupstoragelocations。
+#
+# 【WORKPKG-JQ】deletebackuprequests 為必要权限：真cluster實測直接 delete
+# Backup CR 不會刪 storage 資料（backup-sync 會把備份「复活」），刪除必須
+# 走 DeleteBackupRequest（見 cr_builder.build_delete_backup_request）。
+#
+# 【不確定】Velero 官方 RBAC 粒度是否支持「按 namespace 限制租戶直接建 CR」
+# （Backup/Restore CR 本身建在 velero ns，非租戶 ns），故采应用层隔离＋最小 SA。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tenant-backup-api
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1a"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-backup-api
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1a"
+rules:
+  - apiGroups: ["velero.io"]
+    resources: ["backups", "restores"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # 删除备份的官方路径（WORKPKG-JQ 真 E2E 修正）：
+  - apiGroups: ["velero.io"]
+    resources: ["deletebackuprequests"]
+    verbs: ["get", "list", "watch", "create"]
+  # 读取 Schedule 仅供展示「每日排程」状态（只读）：
+  - apiGroups: ["velero.io"]
+    resources: ["schedules"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-backup-api
+  namespace: velero
+  annotations:
+    hwyuan.uk/task: "2.1a"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-backup-api
+subjects:
+  - kind: ServiceAccount
+    name: tenant-backup-api
+    namespace: velero
+# 附注（非资源，勿以 --- 分隔以免产生空文档）：
+# 租戶 namespace 纳入每日排程的标签由平台 onboarding 或本 API 在租戶首次备份时补加；
+# 自助 Backup CR 本身以 includedNamespaces 显式限定，不依赖此标签——见 cr_builder.py。
+# 示例：kubectl label namespace t-<tenant> hwyuan.uk/backup=true
+# 注意：schedule.yaml 的 labelSelector 语义【不確定】（namespace 层或资源层），
+# 实装时以 Velero 文档／实测为准。

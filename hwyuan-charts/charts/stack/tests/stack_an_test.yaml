@@ -1,0 +1,227 @@
+suite: "stack chart AN 工作包（1.59 共用卷／單檔 ConfigMap、1.60 network_mode sidecar、1.61 配額）"
+release:
+  name: s-an
+  namespace: t-alice--wiki
+set:
+  tenant: alice
+  stack: wiki
+tests:
+  # ── 1.59 共用具名卷 ────────────────────────────────────────
+  - it: "共用同一具名卷的兩個服務都帶 podAffinity 與卷標籤（1.59）"
+    template: deployment.yaml
+    set:
+      services:
+        svc-a:
+          image: { repository: example/a, tag: "1" }
+          volumes:
+            - { name: shared-data, mountPath: /data }
+        svc-b:
+          image: { repository: example/b, tag: "1" }
+          volumes:
+            - { name: shared-data, mountPath: /data }
+    documentSelector:
+      path: metadata.name
+      value: svc-a
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchExpressions[0].key
+          value: platform.hwyuan.uk/vol-shared-data
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: svc-a
+            app.kubernetes.io/instance: s-an
+            platform.hwyuan.uk/vol-shared-data: "true"
+
+  # ── 1.59 單檔 ConfigMap ────────────────────────────────────
+  - it: "configFiles 單檔產生 ConfigMap，data 為檔案內容（1.59）"
+    template: configmap.yaml
+    set:
+      services:
+        web:
+          image: { repository: example/web, tag: "1" }
+          configFiles:
+            - name: app.conf
+              path: /etc/app/app.conf
+              content: "listen = 8080\n"
+            - name: extra.conf
+              path: /etc/app/extra.conf
+              content: "x = 1\n"
+            - name: other.txt
+              path: /etc/other/other.txt
+              content: "y\n"
+              mode: "0644"
+    asserts:
+      - equal:
+          path: kind
+          value: ConfigMap
+      - equal:
+          path: metadata.name
+          value: web-config-files
+      - equal:
+          path: metadata.namespace
+          value: t-alice--wiki
+      - equal:
+          path: data
+          value:
+            app.conf: "listen = 8080\n"
+            extra.conf: "x = 1\n"
+            other.txt: "y\n"
+
+  - it: "configFiles 經 volume-seed initContainer 放到目標父目錄、不用 subPath（1.59）"
+    template: deployment.yaml
+    set:
+      services:
+        web:
+          image: { repository: example/web, tag: "1" }
+          configFiles:
+            - name: app.conf
+              path: /etc/app/app.conf
+              content: "a\n"
+            - name: other.txt
+              path: /etc/other/other.txt
+              content: "b\n"
+              mode: "0644"
+    documentSelector:
+      path: metadata.name
+      value: web
+    asserts:
+      # 1.59 volume-seed：容器掛 emptyDir（cfgseed-*），seed initContainer 保留映像原內容＋放入檔案
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: seed-web-0
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: example/web:1
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: ["/bin/sh", "-c"]
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts[0]
+          value:
+            name: cfgfiles-web-0
+            mountPath: /seed-src
+            readOnly: true
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts[1]
+          value:
+            name: cfgseed-web-0
+            mountPath: /seed-target
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value:
+            name: cfgseed-web-0
+            mountPath: /etc/app
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1]
+          value:
+            name: cfgseed-web-1
+            mountPath: /etc/other
+      - equal:
+          path: spec.template.spec.volumes[0].configMap.name
+          value: web-config-files
+      - equal:
+          path: spec.template.spec.volumes[0].configMap.items
+          value:
+            - key: app.conf
+              path: app.conf
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: cfgseed-web-0
+            emptyDir: {}
+      - equal:
+          path: spec.template.spec.volumes[2].configMap.items[0]
+          value:
+            key: other.txt
+            path: other.txt
+            mode: 420
+      - equal:
+          path: spec.template.spec.volumes[3]
+          value:
+            name: cfgseed-web-1
+            emptyDir: {}
+
+  # ── 1.60 network_mode: service sidecar ─────────────────────
+  - it: "network_mode: service:<名稱> 的 sidecar 併入目標服務的同一 Pod（1.60）"
+    template: deployment.yaml
+    set:
+      services:
+        app:
+          image: { repository: example/app, tag: "1" }
+          ports:
+            - { name: http, containerPort: 8080 }
+        vpn-sidecar:
+          image: { repository: example/vpn, tag: "1" }
+          networkMode: "service:app"
+    documentSelector:
+      path: metadata.name
+      value: app
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: vpn-sidecar
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: example/vpn:1
+
+  - it: "sidecar 不單獨產生 Deployment（1.60）"
+    template: deployment.yaml
+    set:
+      services:
+        app:
+          image: { repository: example/app, tag: "1" }
+        vpn-sidecar:
+          image: { repository: example/vpn, tag: "1" }
+          networkMode: "service:app"
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: app
+
+  - it: "networkMode map 形式＝sidecar，不產生自己的 Service（1.60）"
+    template: service.yaml
+    set:
+      services:
+        app:
+          image: { repository: example/app, tag: "1" }
+          ports:
+            - { name: http, containerPort: 8080 }
+        vpn-sidecar:
+          image: { repository: example/vpn, tag: "1" }
+          networkMode:
+            service: app
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: app
+
+  # ── 1.61 ResourceQuota 由 values 控制 ──────────────────────
+  - it: "ResourceQuota hard 數值由 values 控制（1.61）"
+    template: resourcequota.yaml
+    set:
+      resourceQuota.hard.requests.cpu: "2"
+      resourceQuota.hard.pods: "5"
+    asserts:
+      - equal:
+          path: kind
+          value: ResourceQuota
+      - equal:
+          path: metadata.name
+          value: stack-quota
+      - equal:
+          path: spec.hard.requests.cpu
+          value: "2"
+      - equal:
+          path: spec.hard.pods
+          value: "5"

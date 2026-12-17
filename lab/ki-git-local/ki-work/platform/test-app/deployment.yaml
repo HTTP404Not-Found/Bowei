@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whoami
+  labels:
+    app: whoami
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: whoami
+  template:
+    metadata:
+      labels:
+        app: whoami
+    spec:
+      # 排在工作節點（shared pool），不佔控制節點資源
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-restriction.kubernetes.io/pool
+                    operator: In
+                    values:
+                      - shared
+        # BL-014 同源硬化（WORKPKG-FT）：兩副本分開節點，避免共享 pool 節點重排後兩 pod 同節點。
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: whoami
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: whoami
+          image: traefik/whoami:v1.10.2
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            # BL-017：traefik/whoami:v1.10.2 映像以 root（UID 0）執行、無非 root 變體；
+            # 原 runAsNonRoot: true 會使 kubelet 拒絕啟動（CreateContainerConfigError）。
+            # 改為明確 false（與 WORKPKG-BN live patch 一致），其餘硬化維持不變。
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault

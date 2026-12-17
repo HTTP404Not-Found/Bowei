@@ -1,0 +1,23 @@
+%% 來源：ui-plan.md 第 2 張圖，改圖請兩邊一起改
+stateDiagram-v2
+    state "部署中" as Deploying
+    state "執行中" as Running
+    state "擴縮中" as Scaling
+    state "等待容量" as WaitCap
+    state "搬移中" as Moving
+    state "更新中" as Updating
+    state "已停用（欠費）" as Suspended
+    state "失敗" as Failed
+    [*] --> Deploying
+    Deploying --> Running: 所有副本 Ready
+    Deploying --> Failed: 拉取或啟動失敗
+    Running --> Scaling: 自動擴縮或手動改副本數
+    Scaling --> WaitCap: 新副本無處可放
+    WaitCap --> Scaling: 新 EC2 通過驗證
+    Scaling --> Running: 副本數達標
+    Running --> Moving: 平台重新平衡驅逐副本
+    Moving --> Running: 新副本 Ready
+    Running --> Updating: 手動調整 CPU 或記憶體
+    Updating --> Running: 滾動更新完成
+    Running --> Suspended: 欠費
+    Suspended --> Running: 儲值

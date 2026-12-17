@@ -1,0 +1,149 @@
+# stack chart 預設 values（任務 1.58–1.61；欄位語義依 architecture.md〈介面定義 17〉〈介面定義 18〉）。
+# 注意：本 chart 不對租戶字串使用 tpl（避免樣板注入），與 generic-app 同一約定。
+# tenant 與 stack 為必填；留空時本 chart 算繪不出任何資源（方便 helm lint／dry-run）。
+#
+# depends_on → Argo CD sync-wave（1.58）：
+#   - wave 由 depends_on 拓撲計算：無依賴＝1，每個依赖的 wave＋1（取最大值）
+#   - 循環依賴被拒絕：模板直接 fail（負例見 examples/cycle.yaml）
+#   - condition: service_completed_successfully 的依赖會把該依賴轉成 Job（1.58）
+#   - 另加 initContainer 等待依賴服務有 Ready 端點（Pod 重啟時也有效）
+#
+# 堆疊之間預設不互通（基準 NetworkPolicy 只放行同 namespace／DNS／網際網路／Traefik）；
+# networkPolicy.allowTenantStacks: true 可開啟同租戶堆疊互通（1.60）。
+
+tenant: ""                  # 必填：租戶 ID
+stack: ""                   # 必填：堆疊名稱 → namespace t-<tenant>--<stack>（1.61）
+name: ""                    # 覆寫 namespace 名稱
+
+# 1.61：每個堆疊最多 10 個服務 [待確認]；超過時模板 fail
+maxServices: 10
+
+resourceQuota:              # 1.61：每個 namespace 有 ResourceQuota（數值由 portal-api 依方案注入）
+  enabled: true
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    requests.storage: 50Gi
+    persistentvolumeclaims: "10"
+    pods: "20"
+
+limitRange:
+  enabled: true
+  # LimitRange API 的 default／defaultRequest 要 flat 資源標量（cpu、memory 等），
+  # 不可巢狀 {requests, limits}（WORKPKG-AW 問題 A：巢狀會導致 install 被 API server 拒收）。
+  # 模板會 defensively 處理舊版巢狀寫法（見 templates/_helpers.tpl stack.flatResource）。
+  default:               # → spec.limits[].default（容器預設上限）
+    cpu: "1"
+    memory: 1Gi
+  defaultRequest:        # → spec.limits[].defaultRequest（容器預設請求）
+    cpu: 100m
+    memory: 128Mi
+
+podSecurity:                # 〈介面定義 10〉：租戶 namespace PSA privileged
+  enforce: privileged
+  audit: privileged
+  warn: privileged
+
+networkPolicy:
+  enabled: true
+  # 平台 Traefik 位於 ns traefik（gitops platform/traefik＋platform/traefik-security，WORKPKG-BN/DL），
+  # 預設與平台設計一致（WORKPKG-OA 2026-12-16 判定維持，見 docs/WORKPKG-OA.md）。
+  # 注意：集群另有 RKE2 內建 rke2-traefik（kube-system，WORKPKG-G 移交／NG §四.3）——
+  # 集群驗收若以它為 ingress，需 --set networkPolicy.traefikNamespaces={kube-system} 覆寫
+  # （lab/STACK-TEST.md 已示範）。
+  traefikNamespaces:
+    - traefik
+  kubeSystemNamespace: kube-system
+  egressInternetCIDRs:
+    - 0.0.0.0/0
+  # 基準同 namespace 互通（1.19）；需要自訂網路嚴格隔離（1.60「只有同網路的服務互通」）時設為 false
+  allowSameNamespace: true
+  # 1.60：堆疊之間預設不互通；true＝允許同租戶的堆疊互通
+  allowTenantStacks: false
+
+# depends_on 等待用 initContainer 映像（1.58）
+# WORKPKG-OA（2026-12-16）：原佔位 platform-helpers/wait-toolbox:latest 不存在（WORKPKG-AW 問題 C、NG 残留④），
+# 改為平台 ECR 實存映像：busybox:1.36（linux/amd64）鏡像、含 digest（tenant-images 准入要求）。
+# 證據：WORKPKG-HF 推送＋集群實測 admitted、1/1 Running（t-hf-test）；WORKPKG-IQ 查證該倉內容即 busybox:1.36 amd64。
+# 注意：repo 名（library-nginx）與內容（busybox）不符屬 HF 鏡像倉現況；映像含 /bin/sh、nc、nslookup，正是 wait-for-deps 所需。
+# 平台建專職 wait-toolbox 倉後應再替換此預設。
+dependencyWait:
+  image: "175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/library-nginx@sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f"
+
+# 1.59：/var/run/docker.sock → Pod 內私有 dind sidecar（服務級 dockerSocket: true 啟用）。
+# 不暴露 2375/2376 TCP；socket 以 emptyDir（dind-socket）共享，daemon 資料目錄 dind-lib（emptyDir）。
+# 共享池（tier=shared）的 privileged dind 需搭配 runtimeClassName: kata（叢集 VAP tenant-host-isolation 要求）。
+dind:
+  repository: docker
+  tag: "27-dind"
+  digest: ""                   # 選填：設定後 dind sidecar 以 repository@digest 參照（tenant-images 准入要求 digest）
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+# 選填：Pod runtimeClassName（如 kata）；留空不渲染
+runtimeClassName: ""
+
+# 選填：Pod imagePullSecrets（例：[{name: ecr-pull}]）；ECR 私有映像拉取所需。
+# Secret 本身由 portal／平台建立，chart 只引用（WORKPKG-IQ 1.59／1.61 收尾補作）。
+imagePullSecrets: []
+
+# 選填：租戶 tier 標籤 platform.hwyuan.uk/tier（shared／dedicated）。
+# 叢集 VAP tenant-host-isolation 以此判斷 privileged（dind sidecar）是否可行（1.59）。
+tier: ""
+
+# 具名卷（top-level volumes）→ 每個堆疊各自的 PVC（1.59）；
+# 多個服務共用同一具名卷時以 podAffinity 排在同一節點 [待實測]
+volumes: {}
+# volumes:
+#   db-data:
+#     size: 10Gi
+#     storageClass: ebs-gp3
+
+# 自訂 networks → NetworkPolicy：只有同網路的服務互通（1.60）
+# 網路名稱需為合法 label 前綴（轉換器 1.57 負責 sanitize）
+networks: {}
+# networks:
+#   frontend: {}
+#   backend: {}
+
+services: {}
+# 服務範例（由 compose-converter 1.57 依〈介面定義 17〉產生這些欄位）：
+# services:
+#   db:
+#     image:
+#       repository: "<ECR>/docker-hub/mariadb"
+#       digest: "sha256:..."        # 或 tag: "11"
+#     ports:
+#       - { name: mysql, containerPort: 3306, protocol: TCP }
+#     networks: [backend]
+#     volumes:
+#       - { name: db-data, mountPath: /var/lib/mysql }
+#     env: []
+#     resources:
+#       requests: { cpu: 250m, memory: 256Mi }
+#       limits: { cpu: "1", memory: 1Gi }
+#     mode: service                 # service | job（job → 產生 Job，1.58）
+#     extraServiceNames: []         # aliases／links／container_name 的額外 headless Service 名稱（1.60）
+#     secrets: []                   # 既有 Secret 名稱 → 掛在 /run/secrets/<名稱>（1.59；Secret 本身由 portal-api 建立）
+#     dependsOn:                    # 列或 map；map 可附 condition
+#       init:
+#         condition: service_completed_successfully
+#     configFiles:                  # 1.59 單檔 ConfigMap：檔案內容→ConfigMap，經 volume-seed initContainer
+#       - name: app.conf            #   放到目標路徑（不用 subPath；保留映像原父目錄內容，贴近 compose 單檔掛載語義）
+#         path: /etc/app/app.conf   # 絕對路徑、不得含 ..；單檔 ≤ 1 MiB
+#         content: "listen = 8080\n"
+#         mode: "0644"              # 選填（八進位字串）
+#     networkMode:                  # 1.60 同 Pod 側車：與目標服務共用 network namespace
+#       service: db                 # 或字串形式 "service:db"；sidecar 不單獨產生 Deployment／Service
+#     dockerSocket: true            # 1.59：/var/run/docker.sock → Pod 內私有 dind sidecar（僅 Deployment；不暴露 2375/2376 TCP）
+#   web:
+#     image:
+#       repository: "<ECR>/docker-hub/nginx"
+#       digest: "sha256:..."
+#     ports:
+#       - { name: http, containerPort: 80 }
+#     networks: [frontend, backend]
+#     dependsOn: [db]

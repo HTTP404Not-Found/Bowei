@@ -1,0 +1,76 @@
+# WORKPKG-DN（2026-12-16）：任務 1.5 後續 — HTTP→HTTPS redirect（BN 未解項 4）。
+#
+# 現況：NLB 80 listener（TCP passthrough）→ TG hwyuan-traefik-80 → NodePort 30879
+#       → Service traefik:80（web）→ Traefik web entrypoint（container port 8000）。
+#       web entrypoint 无任何 router → curl http://whoami.apps.hwyuan.uk 回 404。
+#
+# 設計（本檔三個物件，全部新増、不改既有資源）：
+#   1. Middleware `redirect-to-https`：redirectScheme scheme=https、permanent=true → 301。
+#   2. IngressRoute `web-to-https-redirect`：web entrypoint 上的 catch-all router，
+#      引用上述 middleware。
+#   3. Service `web-redirect-blackhole`：无 selector 的佔位 Service。IngressRoute 的
+#      service 參考必须存在（service 找不到時 Traefik 會停用該 router）；redirect
+#      middleware 在到达後端前即短路回应 301，故後端永遠不會被使用。無 endpoints，
+#      deployment 已带 --providers.kubernetescrd.allowEmptyServices=true，可接受。
+#
+# 依赖：traefik.io/v1alpha1 Middleware／IngressRoute CRD。whoami IngressRoute 已実測
+#       生效（WORKPKG-BN），同 bundle 的 CRD 應已在 cluster；apply 前仍建議檢查：
+#         kubectl get crd middlewares.traefik.io ingressroutes.traefik.io
+#
+# 风险控制：
+#   - 只新增資源，不动 manifests.yaml 的 Deployment/Service → 不需重啟 Traefik，
+#     不影響現有 HTTPS（websecure）路徑。
+#   - catch-all 僅挂 web entrypoint；未來 web 上的專屬 router 規則較長、優先級較高，
+#     會自然覆盖本 catch-all。
+#   - 若 Location 出现非預期埠號，再補 port: "443"（字串，非數字；見官方文件）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-redirect-blackhole
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: traefik-traefik
+    app.kubernetes.io/component: redirect-placeholder
+  annotations:
+    hwyuan.uk/role: "IngressRoute service placeholder（无 selector、无 endpoints；见档头註解）"
+spec:
+  ports:
+    - name: web
+      port: 80
+      protocol: TCP
+      targetPort: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-https
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: traefik-traefik
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true        # 301 Moved Permanently（BN 未解項 4：HTTP→HTTPS 導向）
+    # port 省略：Location 沿用请求 Host（无埠号）→ https://<host>/（隐含 443）。
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: web-to-https-redirect
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: traefik-traefik
+spec:
+  entryPoints:
+    - web                  # svc:80 ← NodePort 30879 ← NLB 80 listener（TCP passthrough）
+  routes:
+    - match: 'HostRegexp(`.*`)'   # catch-all：任何 Host 的 HTTP 请求 → 301 https
+      kind: Rule
+      middlewares:
+        - name: redirect-to-https
+      services:
+        - name: web-redirect-blackhole
+          port: 80

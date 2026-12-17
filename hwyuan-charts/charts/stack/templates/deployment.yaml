@@ -1,0 +1,336 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- include "stack.validateNetworkModes" $ -}}
+{{- include "stack.validateConfigFiles" $ -}}
+{{- include "stack.validateDockerSocket" $ -}}
+{{- range $svcName, $svc := .Values.services }}
+{{- $nm := include "stack.networkModeService" $svc -}}
+{{/* 1.60：network_mode: service:<名稱> 的服務是 sidecar，不单独产生 Deployment，
+     而是併入目標服務的同一個 Pod（共用網路 namespace） */}}
+{{- if eq $nm "" }}
+{{- if ne (include "stack.isJob" (dict "services" $.Values.services "name" $svcName)) "true" }}
+{{- $wave := include "stack.wave" (dict "services" $.Values.services "name" $svcName "depth" 0) | int }}
+{{- $hasWait := false }}
+{{- $d0 := $svc.dependsOn -}}
+{{- if kindIs "map" $d0 -}}
+{{- range $dn, $dv := $d0 -}}
+{{- $c := "service_started" -}}
+{{- if kindIs "map" $dv -}}
+{{- $c = $dv.condition | default "service_started" -}}
+{{- end -}}
+{{- if ne $c "service_completed_successfully" -}}
+{{- $hasWait = true -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if $d0 -}}
+{{- $hasWait = true -}}
+{{- end -}}
+{{- end -}}
+{{- $containers := list (dict "name" $svcName "svc" $svc) -}}
+{{- range $sn, $s := $.Values.services -}}
+{{- $t := include "stack.networkModeService" $s -}}
+{{- if and $t (eq $t $svcName) (ne $sn $svcName) -}}
+{{- $containers = append $containers (dict "name" $sn "svc" $s) -}}
+{{- end -}}
+{{- end -}}
+{{/* Pod 層去重：具名卷／secrets 可能被主服務與 sidecar 共同引用，每個名稱只产生一個 volume */}}
+{{- $podVolNames := list -}}
+{{- $podSecretNames := list -}}
+{{- range $c := $containers -}}
+{{- range $v := $c.svc.volumes | default list -}}
+{{- if not (has $v.name $podVolNames) -}}{{- $podVolNames = append $podVolNames $v.name -}}{{- end -}}
+{{- end -}}
+{{- range $s := $c.svc.secrets | default list -}}
+{{- if not (has $s $podSecretNames) -}}{{- $podSecretNames = append $podSecretNames $s -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{/* 1.59：共用具名卷（堆疊內 2 個以上服務引用，含跨 Pod 的 sidecar）→ podAffinity 排同一節點 [待實測]；
+     計數范围＝整個堆疊的所有服務（不能只算本 Pod，否则同卷分屬不同 Deployment 時永远不触发）；
+     直接inline計數（helm v4 的 fromYaml 無法解析 YAML list，不可用 include|fromYaml） */}}
+{{- $myShared := list -}}
+{{- range $c := $containers -}}
+{{- range $v := $c.svc.volumes | default list -}}
+{{- if not (has $v.name $myShared) -}}
+{{- $cnt := 0 -}}
+{{- range $sn2, $s2 := $.Values.services -}}
+{{- range $v2 := $s2.volumes | default list -}}
+{{- if eq $v2.name $v.name -}}{{- $cnt = add $cnt 1 -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if gt $cnt 1 -}}
+{{- $myShared = append $myShared $v.name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $hasCF := false }}
+{{- range $c := $containers -}}
+{{- if $c.svc.configFiles -}}{{- $hasCF = true -}}{{- end -}}
+{{- end }}
+{{/* 1.59：dockerSocket → Pod 內私有 dind sidecar（privileged；socket 以 emptyDir 共享，不暴露 TCP） */}}
+{{- $hasDind := false }}
+{{- $dind := $.Values.dind | default dict }}
+{{- $dindImg := include "stack.image" (dict "repository" ($dind.repository | default "docker") "tag" ($dind.tag | default "27-dind") "digest" ($dind.digest | default "")) }}
+{{- range $c := $containers }}
+{{- if $c.svc.dockerSocket -}}{{- $hasDind = true -}}{{- end -}}
+{{- end }}
+{{/* 1.59 volume-seed：configFiles→ConfigMap；seed initContainer 先保留映像原父目錄內容，
+     再將檔案內容拷入 emptyDir 後掛到目標父目錄（不用 subPath；Kata 不支援 subPath） */}}
+{{- $seedInits := list }}
+{{- range $c := $containers }}
+{{- $cfParents := list }}
+{{- range $f := $c.svc.configFiles | default list }}
+{{- $p := dir $f.path }}
+{{- if not (has $p $cfParents) }}{{- $cfParents = append $cfParents $p -}}{{- end -}}
+{{- end -}}
+{{- range $i, $p := $cfParents }}
+{{- $seedInits = append $seedInits (dict "name" (printf "seed-%s-%d" $c.name $i) "image" (include "stack.image" $c.svc.image) "parent" $p "cmVol" (printf "cfgfiles-%s-%d" $c.name $i) "target" (printf "cfgseed-%s-%d" $c.name $i)) }}
+{{- end -}}
+{{- end -}}
+---
+# 任務 1.58：逐服務产生 generic-app 式資源（generic-app 範本的可重用等價實作）
+# 任務 1.60：network_mode: service:<名稱> 的 sidecar 容器併入同一 Pod（共用網路）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $svcName }}
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $svcName }}
+  annotations:
+    # depends_on → sync wave（1.58）：wave = 1 + max(各依赖 wave)；
+    # Argo CD 依 wave 部署，前一個 wave 未 Healthy 時不部署下一個
+    argocd.argoproj.io/sync-wave: {{ $wave | quote }}
+spec:
+  replicas: {{ $svc.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $svcName }}
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $svcName }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        {{- range $c := $containers }}
+        {{- range $net := $c.svc.networks | default list }}
+        platform.hwyuan.uk/network-{{ $net }}: "true"
+        {{- end }}
+        {{- range $v := $c.svc.volumes | default list }}
+        platform.hwyuan.uk/vol-{{ $v.name }}: "true"
+        {{- end }}
+        {{- end }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with $.Values.runtimeClassName }}
+      runtimeClassName: {{ . | quote }}
+      {{- end }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or $hasWait $seedInits }}
+      initContainers:
+        {{- if $hasWait }}
+        # 1.58：initContainer 等待依賴服務有 Ready 端點（Pod 重啟時也有效）；
+        # service_completed_successfully 的依赖由 sync wave＋Job 完成语义处理，不在此等待
+        - name: wait-for-deps
+          image: {{ $.Values.dependencyWait.image | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              {{- $d := $svc.dependsOn -}}
+              {{- if kindIs "map" $d -}}
+              {{- range $depName, $depV := $d -}}
+              {{- $cond := "service_started" -}}
+              {{- if kindIs "map" $depV -}}
+              {{- $cond = $depV.condition | default "service_started" -}}
+              {{- end -}}
+              {{- if ne $cond "service_completed_successfully" -}}
+              {{- $depPorts := (index $.Values.services $depName).ports | default list -}}
+              {{- if $depPorts }}
+              until nc -z {{ $depName }} {{ (index $depPorts 0).containerPort }}; do sleep 2; done
+              {{- else }}
+              until nslookup {{ $depName }}; do sleep 2; done
+              {{- end -}}
+              {{- end -}}
+              {{- end -}}
+              {{- else -}}
+              {{- range $depName := $d -}}
+              {{- $depPorts := (index $.Values.services $depName).ports | default list -}}
+              {{- if $depPorts }}
+              until nc -z {{ $depName }} {{ (index $depPorts 0).containerPort }}; do sleep 2; done
+              {{- else }}
+              until nslookup {{ $depName }}; do sleep 2; done
+              {{- end -}}
+              {{- end -}}
+              {{- end -}}
+        {{- end }}
+        {{- range $s := $seedInits }}
+        # 1.59 volume-seed：保留映像原父目錄內容＋放入 configFiles（不用 subPath；seed 映像＝服務映像，需含 sh/cp）
+        - name: {{ $s.name }}
+          image: {{ $s.image | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              mkdir -p /seed-target
+              if [ -d {{ $s.parent | quote }} ]; then cp -rp {{ $s.parent }}/. /seed-target/; fi
+              cp -rp /seed-src/. /seed-target/
+          volumeMounts:
+            - name: {{ $s.cmVol }}
+              mountPath: /seed-src
+              readOnly: true
+            - name: {{ $s.target }}
+              mountPath: /seed-target
+        {{- end }}
+      {{- end }}
+      {{- if $myShared }}
+      # 1.59：共用同一具名卷的服務排在同一節點 [待實測]
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  {{- range $v := $myShared }}
+                  - key: platform.hwyuan.uk/vol-{{ $v }}
+                    operator: In
+                    values:
+                      - "true"
+                  {{- end }}
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
+      containers:
+        {{- range $c := $containers }}
+        {{- $cs := $c.svc }}
+        - name: {{ $c.name }}
+          image: {{ include "stack.image" $cs.image | quote }}
+          {{- with $cs.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cs.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cs.workingDir }}
+          workingDir: {{ . | quote }}
+          {{- end }}
+          {{- with $cs.user }}
+          securityContext:
+            runAsUser: {{ . }}
+          {{- end }}
+          {{- if $cs.ports }}
+          ports:
+            {{- range $cs.ports }}
+            - name: {{ .name | default (printf "p%d" .containerPort) }}
+              containerPort: {{ .containerPort }}
+              protocol: {{ .protocol | default "TCP" }}
+            {{- end }}
+          {{- end }}
+          {{- $envList := $cs.env | default list }}
+          {{- if $cs.dockerSocket }}
+          {{- $envList = append $envList (dict "name" "DOCKER_HOST" "value" "unix:///var/run/docker/docker.sock") }}
+          {{- end }}
+          {{- if $envList }}
+          env:
+            {{- toYaml $envList | nindent 12 }}
+          {{- end }}
+          {{- include "stack.resources" $cs.resources | nindent 10 }}
+          {{- if or $cs.volumes $cs.secrets $cs.configFiles $cs.dockerSocket }}
+          volumeMounts:
+            {{- range $v := $cs.volumes | default list }}
+            - name: {{ $v.name }}
+              mountPath: {{ $v.mountPath | quote }}
+              {{- with $v.readOnly }}
+              readOnly: true
+              {{- end }}
+            {{- end }}
+            {{- range $cs.secrets | default list }}
+            # 1.59：secrets 掛在 /run/secrets/<名稱>（compose 預設路徑）
+            - name: secret-{{ . }}
+              mountPath: /run/secrets/{{ . }}
+              readOnly: true
+            {{- end }}
+            {{/* 1.59 volume-seed：掛 emptyDir 到目標路徑的父目錄（seed initContainer 保留映像原內容＋放入檔案；不用 subPath） */}}
+            {{- $cfParents := list }}
+            {{- range $f := $cs.configFiles | default list }}
+            {{- $p := dir $f.path }}
+            {{- if not (has $p $cfParents) }}{{- $cfParents = append $cfParents $p -}}{{- end }}
+            {{- end }}
+            {{- range $i, $p := $cfParents }}
+            - name: cfgseed-{{ $c.name }}-{{ $i }}
+              mountPath: {{ $p | quote }}
+            {{- end }}
+            {{- if $cs.dockerSocket }}
+            # 1.59：私有 dind socket（不暴露 2375/2376 TCP）
+            - name: dind-socket
+              mountPath: /var/run/docker
+            {{- end }}
+          {{- end }}
+        {{- end }}
+        {{- if $hasDind }}
+        # 1.59：/var/run/docker.sock → Pod 內私有 dind sidecar（privileged；socket 以 emptyDir 共享）
+        - name: dind
+          image: {{ $dindImg | quote }}
+          args:
+            - --host=unix:///var/run/docker/docker.sock
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: dind-socket
+              mountPath: /var/run/docker
+            - name: dind-lib
+              mountPath: /var/lib/docker
+          {{- include "stack.resources" $dind.resources | nindent 10 }}
+        {{- end }}
+      {{- if or $podVolNames $podSecretNames $hasCF $hasDind }}
+      volumes:
+        {{- range $podVolNames }}
+        - name: {{ . }}
+          persistentVolumeClaim:
+            claimName: {{ . }}
+        {{- end }}
+        {{- range $podSecretNames }}
+        - name: secret-{{ . }}
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- range $c := $containers }}
+        {{- $cfParents := list }}
+        {{- range $f := $c.svc.configFiles | default list }}
+        {{- $p := dir $f.path }}
+        {{- if not (has $p $cfParents) }}{{- $cfParents = append $cfParents $p -}}{{- end }}
+        {{- end }}
+        {{- range $i, $p := $cfParents }}
+        - name: cfgfiles-{{ $c.name }}-{{ $i }}
+          configMap:
+            name: {{ $c.name }}-config-files
+            items:
+              {{- $items := list }}
+              {{- range $f := $c.svc.configFiles }}
+              {{- if eq (dir $f.path) $p }}
+              {{- $item := dict "key" $f.name "path" (base $f.path) -}}
+              {{- if $f.mode -}}{{- $_ := set $item "mode" (include "stack.octalToInt" $f.mode | int) -}}{{- end -}}
+              {{- $items = append $items $item -}}
+              {{- end -}}
+              {{- end }}
+              {{- toYaml $items | nindent 16 }}
+        - name: cfgseed-{{ $c.name }}-{{ $i }}
+          emptyDir: {}
+        {{- end }}
+        {{- end }}
+        {{- if $hasDind }}
+        # 1.59：dind socket 與資料目錄（emptyDir，Pod 內共享，不暴露 TCP）
+        - name: dind-socket
+          emptyDir: {}
+        - name: dind-lib
+          emptyDir: {}
+        {{- end }}
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}

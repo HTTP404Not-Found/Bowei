@@ -1,0 +1,29 @@
+# 0.27 CCM 正式環境 enable 片段（WORKPKG-LG，2026-12-16）
+#
+# 用法：把以下三行合并进正式环境控制节点的 /etc/rancher/rke2/config.yaml
+#       （lab-cluster/templates/control-userdata.sh.tftpl 已同步落地這三行）。
+#       Worker（agent）節點不需要——CCM 只跑在控制節點；但注意：
+#
+# ⚠️ disable-cloud-controller 是 RKE2「Critical Configuration Value」，
+#    所有 server 节点必須同值（官方 server_config reference），
+#    多控制節點時每一台都要有相同設定，否则新 server 加入会失败。
+#
+# 各鍵依據（RKE2 官方文件，2026-12-16 查證）：
+#   - docs.rke2.io/reference/server_config：
+#       disable-cloud-controller  default false（本片段显式写出以防误改）
+#       enable-servicelb          default false →「Enable rke2 default cloud
+#                                  controller manager's service controller」，
+#                                  type=LoadBalancer service 需要它才会 provision NLB
+#   - docs.rke2.io/advanced（Public AWS regions）：
+#       cloud-provider-name: aws  → RKE2 cloud-enabled，CCM 可自动 provision 云资源
+#   - 不需 cloud-provider-config：那是 classified regions（C2S/SC2S）或
+#     PrivateLink 自定义 endpoint 才用（正式环境 us-west-2 标准 region 不适用）。
+
+disable-cloud-controller: false
+enable-servicelb: true
+cloud-provider-name: aws
+
+# 配套（非 config.yaml，见本模块 main.tf / ccm-policy.json）：
+#   1. 控制節點 instance profile 挂 rke2-ccm IAM policy（ELB/NLB＋EC2 describe）。
+#   2. 子網打 kubernetes.io/cluster/<name> 與 kubernetes.io/role/internal-elb=1 tags。
+#   3. IMDSv2 required（lab-cluster Launch Template 已定案，CCM 经 IMDS 取凭證）。

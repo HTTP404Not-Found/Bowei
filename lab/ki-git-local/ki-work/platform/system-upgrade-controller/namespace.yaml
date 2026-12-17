@@ -1,0 +1,9 @@
+# system-upgrade-controller 命名空間（任務 2.2）
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: system-upgrade
+  labels:
+    hwyuan.uk/task: "2.2"
+    # 對齊上游官方 release manifest v0.14.2 的 Namespace：SUC 升級 Job 以特權 Pod 運行
+    pod-security.kubernetes.io/enforce: privileged

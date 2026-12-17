@@ -1,0 +1,9 @@
+# 任務 1.3：EBS CSI Driver（chart aws-ebs-csi-driver/aws-ebs-csi-driver 2.70.0）。
+# IRSA role ARN 待填（pod-identity-webhook 注入）。不自動建 StorageClass；gp3 另建。
+controller:
+  serviceAccount:
+    annotations:
+      hwyuan.uk/task: "1.3"
+      # eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/hwyuan-ebs-csi-driver"
+  replicaCount: 2
+storageClasses: []

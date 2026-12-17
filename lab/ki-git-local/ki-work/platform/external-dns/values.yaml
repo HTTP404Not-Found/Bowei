@@ -1,0 +1,11 @@
+# external-dns Helm chart values 骨架（任務 2.4）
+# DoD 流程：TXT 驗證所有權 → CNAME → 憑證（ACM＋NLB SNI，或經核可的 Let's Encrypt）→ 路由生效
+provider: aws # 【推定】Route53；IAM 權限以 IRSA 限縮至租戶域名 zone
+txtOwnerId: hwyuan-platform # 【推定】避免誤刪其他系統建立的 TXT 記錄
+domainFilters:
+  - <TENANT_DOMAIN> # 待填入：核可的租戶網域 allowlist
+sources:
+  - ingress
+  - service
+policy: sync # 【推定】正式上線前評估 upsert-only
+# 憑證：ACM＋NLB SNI 為主路徑；Let's Encrypt 需經核可（DoD）

@@ -1,0 +1,16 @@
+/* 由 tools/render_diagrams.py 產生，請勿手改 */
+#dg-app-states .dg__img { width: min(941px, max(100%, 659px)); aspect-ratio: 941 / 427; }
+#dg-aws-overview .dg__img { width: min(2532px, max(100%, 1772px)); aspect-ratio: 2532 / 1066; }
+#dg-build-phases .dg__img { width: min(1925px, max(100%, 1348px)); aspect-ratio: 1925 / 542; }
+#dg-console-navigation .dg__img { width: min(1301px, max(100%, 911px)); aspect-ratio: 1301 / 338; }
+#dg-control-node-recovery .dg__img { width: min(763px, max(100%, 534px)); aspect-ratio: 763 / 672; }
+#dg-dedicated-node-lifecycle .dg__img { width: min(419px, max(100%, 293px)); aspect-ratio: 419 / 989; }
+#dg-deploy-compose .dg__img { width: min(2726px, max(100%, 1908px)); aspect-ratio: 2726 / 907; }
+#dg-deploy-from-store .dg__img { width: min(2307px, max(100%, 1615px)); aspect-ratio: 2307 / 1021; }
+#dg-image-routing .dg__img { width: min(1025px, max(100%, 718px)); aspect-ratio: 1025 / 1864; }
+#dg-nodes-and-allocation .dg__img { width: min(2325px, max(100%, 1628px)); aspect-ratio: 2325 / 513; }
+#dg-platform-cicd .dg__img { width: min(1757px, max(100%, 1230px)); aspect-ratio: 1757 / 638; }
+#dg-public-entrypoints .dg__img { width: min(1674px, max(100%, 1172px)); aspect-ratio: 1674 / 824; }
+#dg-rebalancing .dg__img { width: min(2137px, max(100%, 1496px)); aspect-ratio: 2137 / 545; }
+#dg-shared-pool-autoscaling .dg__img { width: min(2157px, max(100%, 1510px)); aspect-ratio: 2157 / 720; }
+#dg-tenant-isolation .dg__img { width: min(1201px, max(100%, 841px)); aspect-ratio: 1201 / 795; }

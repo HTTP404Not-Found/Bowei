@@ -1,0 +1,77 @@
+# 不合規情境（預期被各規則拒絕），以 kyverno apply 驗證。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-runtimeclass
+  namespace: t-shared1
+spec:
+  runtimeClassName: runc
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-nodeselector
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: dedicated
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-nodename
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeName: node-9
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostnetwork
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  hostNetwork: true
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostpath
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  volumes:
+    - name: host-root
+      hostPath:
+        path: /
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deny-nodeport
+  namespace: t-shared1
+spec:
+  type: NodePort
+  selector:
+    app: shared-ok
+  ports:
+    - port: 80
+      targetPort: 8080
+      nodePort: 30080

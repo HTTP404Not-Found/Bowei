@@ -1,0 +1,42 @@
+# WORKPKG-SC：動態狀態頁 CronJob 的最小權限 RBAC
+# 僅允許 get/patch/update ns site-demo 的 ConfigMap hwyuan-site
+# （寫入 status.html／status-report.html／status-report.json 三鍵）。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: site-status-checker
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: site-status-patch-cm
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["hwyuan-site"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: site-status-patch-cm
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: site-status-patch-cm
+subjects:
+  - kind: ServiceAccount
+    name: site-status-checker
+    namespace: site-demo

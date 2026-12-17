@@ -1,0 +1,40 @@
+%% 來源：architecture.md 第 4 張圖，改圖請兩邊一起改
+graph LR
+    subgraph NS["租戶 namespace t-alice"]
+        Q["ResourceQuota / LimitRange"]
+        NP["NetworkPolicy + Calico GlobalNetworkPolicy"]
+        P1["Pod：一般 Linux 映像"]
+        P2["Pod：privileged 映像"]
+        P3["Pod：hostNetwork 映像"]
+        P4["Pod：Windows 2022 映像"]
+    end
+
+    subgraph SHARED["共享節點池 pool=shared"]
+        VM1["Kata microVM<br/>alice 的 Pod"]
+        VM2["Kata microVM<br/>bob 的 Pod"]
+    end
+
+    subgraph DEDI["alice 專屬 Linux EC2 tenant=alice"]
+        R1["runc 容器<br/>只有 alice 的 Pod"]
+    end
+
+    subgraph DEDW["alice 專屬 Windows EC2 tenant=alice"]
+        W1["process 隔離容器"]
+    end
+
+    KY["Kyverno mutate 與 validate"]
+    VAP["ValidatingAdmissionPolicy<br/>不依賴 webhook"]
+    AT["node-attestor<br/>設定受限標籤"]
+
+    KY -. 注入 runtimeClassName kata .-> P1
+    KY -. 注入 runtimeClassName kata .-> P2
+    KY -. 注入租戶節點親和性 .-> P3
+    KY -. 注入 windows-2022 與租戶親和性 .-> P4
+    VAP -. 驗證映像來源、runtime、節點選擇 .-> NS
+    AT -. 標記 .-> SHARED
+    AT -. 標記 .-> DEDI
+    AT -. 標記 .-> DEDW
+    P1 --> VM1
+    P2 --> VM1
+    P3 --> R1
+    P4 --> W1

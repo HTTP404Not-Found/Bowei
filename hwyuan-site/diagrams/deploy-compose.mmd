@@ -1,0 +1,31 @@
+%% 來源：architecture.md 第 12 張圖，改圖請兩邊一起改
+sequenceDiagram
+    autonumber
+    actor U as 租戶
+    participant UI as console 前端
+    participant API as portal-api
+    participant N as compose-normalizer（Kata，無網路）
+    participant C as compose-converter
+    participant IMG as image-inspector 與 importer
+    participant DB as RDS
+    participant K8s as RKE2 API
+    participant Argo as Argo CD
+    U->>UI: 上傳 docker-compose.yml、.env、專案壓縮檔
+    UI->>API: POST /api/v1/stacks:convert
+    API->>N: 執行 docker compose config --format json
+    N-->>API: 正規化後的 compose（已插值、已展開 extends 與 include）
+    API->>C: 逐服務轉換
+    C->>IMG: 解析每個服務的映像 digest，必要時匯入 ECR
+    IMG-->>C: digest、架構、連接埠、健康檢查
+    C-->>API: 每個服務的 values、依賴順序、轉換報告
+    API-->>UI: 顯示轉換報告與總費用
+    U->>UI: 調整後確認部署
+    UI->>API: POST /api/v1/stacks
+    API->>DB: 檢查配額與信任等級，寫入堆疊與各服務應用
+    API->>K8s: 建立堆疊 namespace 與 Argo CD Application
+    Argo->>K8s: sync wave 0：資料庫等被依賴的服務
+    K8s-->>Argo: wave 0 Healthy（健康檢查通過）
+    Argo->>K8s: sync wave 1：依賴它們的服務
+    K8s-->>Argo: 全部 Healthy
+    Argo-->>API: 同步完成
+    API-->>UI: 各服務網址

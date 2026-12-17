@@ -1,0 +1,129 @@
+# 工作包 RG1：backend 真 k8s 後端所需 RBAC（logs／rebalance／exec）。
+# 工作包 V4：補 deployments（:restart rollout restart／status）與 jobs（:run-job）。
+#
+# 背景（docs/WORKPKG-RF2.md 發現②）：後端的 logs／rebalance 等叢集動作
+# 預設為 mock，需環境變數＋真後端才接線：
+#   - ``K8S_LOG_BACKEND=kubectl``       → ``kubectl logs`` 子程序（真 pod 日誌）
+#   - ``PORTAL_CLUSTER_BACKEND=kubectl`` → ``kubectl cordon/uncordon/drain``（rebalance）
+#   - ``K8S_EXEC_BACKEND=kubernetes``   → python kubernetes 套件（exec/attach，
+#     in-cluster ServiceAccount 認證，不依赖 kubectl binary）
+#   - ``K8S_APP_OPS_BACKEND=kubectl``   → ``kubectl`` 子程序（:restart rollout
+#     restart／:run-job 建 Job；工作包 V4，見 k8s_app_ops.py）
+#
+# 權限對照（最小集合）：
+#   pods get/list        — pod 選取（label selector 找租戶 pod）、drain 列 pod
+#   pods/log get         — kubectl logs
+#   pods/exec create     — 網頁終端 exec
+#   pods/attach create   — attach 端點
+#   pods delete          — drain 的 eviction 被 PDB 擋下時的退回路徑；
+#                          :restart 無 Deployment 時删 pod 等控制器重建（V4）
+#   nodes get/list/patch/update — cordon／uncordon（patch unschedulable）、get nodes
+#   policy evictions create + poddisruptionbudgets get/list — kubectl drain 驱逐流程
+#   apps/deployments get/list/watch/patch/update — V4 :restart：找 Deployment、
+#                          rollout restart（patch template annotation）、
+#                          rollout status（watch deployments/replicasets）
+#   apps/replicasets get/list/watch — V4 rollout status 观察重建进度
+#   batch/jobs get/list/create/patch/watch/update — V4 :run-job：apply Job、
+#                          輪詢 get job 至終態
+#
+# 用 ClusterRole（非 Role）：租戶 namespace（``tenant-<id>``）動態建立、
+# node 是叢集資源，backend 需跨 ns 讀取。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backend
+  namespace: hwyuan-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hwyuan-portal-backend
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch", "update"]
+  # WORKPKG-V3（UA10-B3）：cluster→DB 節點同步讀實際用量
+  # （kubectl top nodes → metrics.k8s.io；失敗時 node_sync 服務 graceful
+  # degradation，用量保留舊值，不影響同步主流程）。
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["evictions"]
+    verbs: ["create"]
+  # --- 工作包 V4：:restart（rollout restart/status）；V1b：+create/delete ---
+  # （direct_deploy apply 新 Deployment 需要 create；sync_app delete 需要 delete——
+  #   否則 kubectl delete deployment 被 RBAC 拒、且 direct_deploy.delete 未檢查 rc → 静默殘留）
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch", "update", "create", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  # --- 工作包 V4：:run-job（建 Job＋輪詢狀態）---
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+  # --- 工作包 V1／V1b：direct_deploy 真部署（POST /v1/apps → 租戶 ns）---
+  # namespace 自動建立／讀取（direct_deploy._ensure_namespace，带
+  # platform.hwyuan.uk/tenant 標籤）
+  # 工作包 AA1（1.49 集群內接線）：＋patch——TRUST_SYNC_BACKEND=kubernetes 時
+  # trust_k8s.py 以 strategic-merge-patch 下發 hwyuan.trust-level 標籤到租戶 ns。
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "create", "patch"]
+  # ClusterIP Service（apply＝create/update；DELETE app＝delete。
+  # VAP tenant-kata-annotations-and-svc 禁 NodePort/LB，manifest 固定 ClusterIP）
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # traefik IngressRoute（對外 Host 路由；apply＝create/update，DELETE app＝delete）
+  - apiGroups: ["traefik.io"]
+    resources: ["ingressroutes"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # --- 工作包 AA1（1.38 集群內接線，承 WORKPKG-UA7 §5.1 建議）---
+  # ARGOCD_BACKEND=kubectl 時 KubectlArgoCDClient 以 kubectl 子程序對
+  # argocd ns 的 Application CR 做 CRUD：apply（create；update 路徑之
+  # kubectl apply 對既有物件走 PATCH，故 ＋patch）、list_applications
+  # （list）、delete（delete）；get 供 apply 前讀取既有物件。
+  # 手動 sync（無 syncPolicy）——建立 Application 不自動部署任何資源。
+  # （UA7 §5.1 亦提限 argocd ns 之 Role＋RoleBinding 收窄；本集群沿用
+  #   单一 ClusterRole 慣例，權限僅讀寫 applications 一種資源。）
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # --- 工作包 AA1：secrets 最小唯讀（UA7 §2.5 缺口清單之列）---
+  # 現有程式碼路徑未讀 k8s Secret 物件（:run-job 只把 K8S_JOB_PULL_SECRET
+  # 名稱寫入 imagePullSecrets，由 kubelet 拉取）；此為 pull secret 存在性
+  # 檢查／未來 registry 憑證流預留的唯讀權限，不含 create/update/delete。
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hwyuan-portal-backend
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hwyuan-portal-backend
+subjects:
+  - kind: ServiceAccount
+    name: backend
+    namespace: hwyuan-portal

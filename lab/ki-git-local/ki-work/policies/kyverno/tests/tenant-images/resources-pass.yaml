@@ -1,0 +1,37 @@
+# 合規：平台快取 ECR 前綴（mirror）＋ digest（真實 ECR host）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: images-ok-mirror
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    - name: sidecar
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/ghcr/busybox@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+  initContainers:
+    - name: wait
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/k8s/pause@sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef
+---
+# 合規：自己租戶的 tenants/<ns>/ 路徑＋ digest。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: images-ok-tenant
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/tenants/t-shared1/app@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+---
+# 非 t-* namespace：不在政策範圍（startsWith('t-') 守衛），任意映像通過。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pass-non-tenant-ns
+  namespace: hwyuan-portal
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36

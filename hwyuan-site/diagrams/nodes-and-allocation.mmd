@@ -1,0 +1,41 @@
+%% 來源：architecture.md 第 9 張圖，改圖請兩邊一起改
+graph TB
+    subgraph AZA["可用區 a：ASG shared-a（最少 1、最多 3）"]
+        EA["EC2 1 m8i.xlarge<br/>Kata microVM"]
+        PA1["web 副本 1"]
+        PA2["api 副本 1"]
+    end
+    subgraph AZB["可用區 b：ASG shared-b（最少 1、最多 3）"]
+        EB["EC2 2 m8i.xlarge<br/>Kata microVM"]
+        PB1["web 副本 2"]
+        PB2["redis"]
+    end
+    subgraph AZC["可用區 c：ASG shared-c（最少 1、最多 3）"]
+        EC["EC2 3 m8i.xlarge<br/>Kata microVM"]
+        PC1["web 副本 3"]
+        PC2["postgres + EBS 持久卷"]
+        EN["EC2 4<br/>只在擴容時出現"]
+    end
+
+    EA --- PA1
+    EA --- PA2
+    EB --- PB1
+    EB --- PB2
+    EC --- PC1
+    EC --- PC2
+
+    CTRL["控制節點（可用區 a）<br/>RKE2 server＋平台元件<br/>不跑租戶容器"]
+    CTRL -- 管理 --> EA
+    CTRL -- 管理 --> EB
+    CTRL -- 管理 --> EC
+    CTRL -. 執行 .-> HPA
+    CTRL -. 執行 .-> CA
+    CTRL -. 執行 .-> DS
+    HPA["HPA<br/>副本自動擴縮"] -. 增減副本 .-> PA2
+    CA["Cluster Autoscaler<br/>節點自動增減"] -. 新增或移除 EC2 .-> EN
+    DS["descheduler<br/>依實際用量重新平衡"] -. 驅逐過載節點上允許搬移的副本 .-> PA1
+    UI["入口網站<br/>手動調整"] --> API["portal-api"]
+    API -. 更新副本數與資源 .-> ARGO["Argo CD 滾動更新"]
+    ARGO -.-> PB1
+    MS["metrics-server"] -. 實際用量 .-> HPA
+    MS -. 實際用量 .-> DS

@@ -1,0 +1,40 @@
+# 任務 1.17：shared-pool-mutate 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 三個突變情境：
+#   1. shared-minimal：最簡 Pod → 注入 kata、pool=shared nodeSelector、toleration
+#   2. shared-with-runc：已含 runtimeClassName=runc → mutate 以 kata 覆蓋
+#   3. shared-with-nodeselector：已有 nodeSelector(arch=arm64) → mutate 合併注入 pool=shared、保留 arch
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-pool-mutate
+policies:
+  - ../../shared-pool-mutate.yaml
+resources:
+  - namespace.yaml
+  - resources-pass.yaml
+  - resources-extra.yaml
+values:
+  namespaceSelector:
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+results:
+  - policy: shared-pool-mutate
+    rule: mutate-shared-pool
+    resources:
+      - shared-minimal
+    result: pass
+    patchedResources: expected-patched.yaml
+  - policy: shared-pool-mutate
+    rule: mutate-shared-pool
+    resources:
+      - shared-with-runc
+    result: pass
+    patchedResources: expected-shared-with-runc.yaml
+  - policy: shared-pool-mutate
+    rule: mutate-shared-pool
+    resources:
+      - shared-with-nodeselector
+    result: pass
+    patchedResources: expected-shared-with-nodeselector.yaml

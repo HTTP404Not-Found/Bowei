@@ -1,0 +1,11 @@
+# 任務 1.17（遷移／WORKPKG-HE）：skip 情境資源。
+# t-dedicated1 為 tier=dedicated，不符 namespaceSelector（tier=shared）→ Excluded → skip。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: skip-pod
+  namespace: t-dedicated1
+spec:
+  containers:
+    - name: app
+      image: nginx

@@ -1,0 +1,68 @@
+# WORKPKG-TB（2026-12-17）：admin.hwyuan.uk 認證後 404 修复——路由指向真正的 admin 後端。
+#
+# 背景（WORKPKG-TA 發現）：ALB authenticate-cognito 全流程成功後，請求經
+# hwyuan-admin-tg（NodePort 30091 → traefik websecure）打到 Traefik，回
+# `404 page not found`（Go net/http 風格）。根因：原 admin-ingress.yaml 的
+# backend 是 placeholder Service `traefik-admin:8443`（values.yaml 標【推定】，
+# 指「獨立 Traefik-admin 實例」——該實例從未部署，Service 不存在），
+# Traefik 對 admin.hwyuan.uk 建了 router 但無有效 backend → 預設 404。
+#
+# 修法：admin 主控台的真身在 hwyuan-portal/frontend（`/admin` 營運總覽頁，
+# components/AdminShell.tsx 即為 admin.hwyuan.uk 版面）。改以 IngressRoute
+# （traefik.io CRD，叢集 traefik v3.8.2 已装）直接路由：
+#   - `/`        → replacePath 中間件改寫為 `/admin`（根路徑直接回 200 營運總覽）
+#   - `/v1/*`    → hwyuan-portal/backend:8000（admin 頁同源呼叫的營運 API，
+#                  frontend lib/api.ts API_BASE 預設空字串＝同源）
+#   - 其余路径   → hwyuan-portal/frontend:3000（含 /admin、/_next/* 靜態資源）
+#
+# 注意：IngressRoute 的 Service 引用必須同 namespace，故本資源落在
+# hwyuan-portal ns（frontend/backend 所在）；由 platform-traefik-admin App
+# 管理（跨 ns 寫入，ns 由 platform-portal 建立，已存在）。
+#
+# 認証分層：主路径＝ALB authenticate-cognito（Cognito＋MFA，Terraform 職責，
+# WORKPKG-TA 已打通）；Traefik 側 admin-chain（basicAuth）第二層防線**不挂**
+# 在本路由——其 htpasswd 用户與 ALB Cognito 流程独立，挂上會讓認證完成後
+# 再吃一層 401（且 curl 驗證無法直接 200）。middlewares.yaml 之 admin-chain
+# 等资源保留（未引用、無害），将来若需第二層防線再挂。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-root-rewrite
+  namespace: hwyuan-portal
+  labels:
+    app.kubernetes.io/instance: platform-traefik-admin
+spec:
+  replacePath:
+    path: /admin
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: admin
+  namespace: hwyuan-portal
+  labels:
+    app.kubernetes.io/instance: platform-traefik-admin
+spec:
+  entryPoints:
+    - websecure   # ALB hwyuan-admin-tg → NodePort 30091 → traefik websecure(:443)
+  routes:
+    # 根路徑：改寫為 /admin（營運總覽），直接 200（非 302，方便 curl 験証）
+    - match: Host(`admin.hwyuan.uk`) && Path(`/`)
+      kind: Rule
+      middlewares:
+        - name: admin-root-rewrite
+      services:
+        - name: frontend
+          port: 3000
+    # 營運 API：admin 頁同源呼叫 /v1/admin/*（節點、稽核、ASG、rebalance…）
+    - match: Host(`admin.hwyuan.uk`) && PathPrefix(`/v1/`)
+      kind: Rule
+      services:
+        - name: backend
+          port: 8000
+    # 其余（/admin 本頁、/_next/* 靜態資源、login 等）→ frontend
+    - match: Host(`admin.hwyuan.uk`)
+      kind: Rule
+      services:
+        - name: frontend
+          port: 3000

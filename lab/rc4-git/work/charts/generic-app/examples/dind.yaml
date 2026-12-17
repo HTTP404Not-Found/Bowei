@@ -1,0 +1,38 @@
+# 範例 4：dind sidecar（1.23；runOptions.dockerSocket: true）
+# docker socket 以 emptyDir 共享（/var/run/docker），不暴露 2375/2376 TCP 埠
+# BUG-IE-5 修（WORKPKG-LT）：chart 已為 dind 容器設 DOCKER_TLS_CERTDIR=""，
+# 关闭 docker:dind 映像預設的 tcp://0.0.0.0:2376 TLS 监听（先前集群實測违反 DoD）。
+# BUG-IE-6（WORKPKG-LT，未解—需 owner 裁決）：Kata（virtiofs）下 app 容器經共享
+# emptyDir 連不通 dind unix socket；docker 指令請在 dind 容器內執行：
+#   kubectl exec <pod> -c dind -- docker ps
+mode: service
+tier: shared
+os: linux
+# BE 修補（WORKPKG-BE.md 第 4 項）：DooD 需要 privileged＋docker socket；
+# tier: shared 下若無 Kata runtimeClassName 會被 VAP tenant-host-isolation
+# Deny（WORKPKG-AM 未解第 3 點）。集群 RC `kata` 已就緒（WORKPKG-AV 實測），
+# 補上此欄位使本範例在 shared tier 可通過准入。
+runtimeClassName: kata
+
+image:
+  repository: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/library/docker
+  digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+
+command: ["dockerd"]
+
+runOptions:
+  dockerSocket: true
+
+dind:
+  image: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/library/docker
+  tag: "27-dind"
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+replicas: 1

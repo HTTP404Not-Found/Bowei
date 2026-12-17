@@ -1,0 +1,20 @@
+# 任務 1.17（遷移／WORKPKG-HE）：shared-with-nodeselector 突變後期望（全量比對）。
+# 既有 kubernetes.io/arch: arm64 保留，pool 鍵加入（GF §3.2 不覆蓋；同 legacy 期望檔）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-with-nodeselector
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: nginx
+  nodeSelector:
+    kubernetes.io/arch: arm64
+    node-restriction.kubernetes.io/pool: shared
+  runtimeClassName: kata
+  tolerations:
+    - effect: NoSchedule
+      key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: shared

@@ -1,0 +1,233 @@
+# plans.yaml — 方案資料（task 2.22 資料層）
+# 依據：docs/ops/plans-and-quotas.md（v0.1-draft）
+# 欄位說明：
+#   id:                方案代碼（唯一）
+#   name:              顯示名稱（繁中）
+#   tier:              shared | dedicated（trust tier，由方案推導）
+#   requires_verification: bool — 新帳號未完成付款驗證只能使用 shared-mini
+#   max_external_ports: int — tcp.hwyuan.uk 對外 TCP/UDP 埠上限（= services.nodeports）
+#   image_max_size_mb: int — 映像「壓縮後」大小上限（MiB 計）
+#   volume_max_size_gib: int — 單一卷（PVC）大小上限（GiB 計；工作包 Z／1.11a 新增，【推定】值）
+#   max_custom_domains: int — 自訂網域數量上限（個；工作包 NZ／2.4 新增，【推定】值待 owner 確認）
+#   max_apps:         int — 租戶應用總量上限（個；工作包 W4b／1.53 新增，【推定】值待 owner 確認）
+#   quota:             ResourceQuota hard 值（CPU/記憶體以 requests 為準）
+#   limits:            LimitRange 模板（單一容器/Pod 預設值與上下限）
+#   compose:           compose 上限（每堆疊服務數；檔大小與壓縮檔全域一致）
+#   gpu:               可选，GPU 配額（requests.nvidia.com/gpu）
+#   os_constraint:     可选，映像 os.version 限制（Windows 方案）
+#   price_cents:       月價（分）；全部「待確認」→ null（任務 3.10 成本模型）
+# 注意：文件代號 ded-linux/ded-gpu/ded-win2022，此處依任務命名
+#       dedicated-linux/dedicated-gpu/dedicated-win2022。
+# 2026-12-16 修訂（工作包 HO，task 2.22）：依 docs/WORKPKG-GL.md（BL-029）建議值
+#       下修共享方案配額、修正專屬方案 pods/services 與 LimitRange；
+#       pricing 相關建議（重算專屬價、shared-std $29 前提）【建議待 owner】，
+#       詳見 docs/ops/plans-and-quotas.md §9 與 docs/pricing.md。
+plans:
+  - id: shared-mini
+    name: 共享池・入門（新帳號預設）
+    tier: shared
+    requires_verification: false
+    max_external_ports: 0
+    image_max_size_mb: 512
+    volume_max_size_gib: 5   # 單一卷上限【推定】，待確認
+    max_custom_domains: 2    # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 5              # 租戶應用總量上限【推定】＝Tenant.quota_apps 默认值，待 owner 確認（工作包 W4b／1.53）
+    quota:
+      requests_cpu: "0.5"   # GL 建議：0.5 vCPU（原 "1"）【建議待 owner：免費層定位變更】
+      requests_memory_mib: 1024   # GL 建議：1 GiB（原 2048）
+      limits_cpu: "1"       # GL R2：limits = 2 × requests（原 "2"）
+      limits_memory_mib: 2048     # GL R2（原 4096）
+      pods: 5
+      services: 5
+      services_nodeports: 0
+      services_loadbalancers: 0
+      persistentvolumeclaims: 1
+      requests_storage_gib: 1
+    limits:
+      container:
+        default_request: { cpu: 100m, memory: 128Mi }
+        default: { cpu: 500m, memory: 512Mi }
+        max: { cpu: 500m, memory: 1Gi }   # GL R4：container.max 0.5 vCPU（原 "1"）
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "1", memory: 2Gi }    # GL：維持
+    compose:
+      services_per_stack: 5
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null
+
+  - id: shared-std
+    name: 共享池・標準
+    tier: shared
+    requires_verification: true
+    max_external_ports: 5
+    image_max_size_mb: 1024
+    volume_max_size_gib: 20   # 單一卷上限【推定】，待確認
+    max_custom_domains: 10    # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 10              # 租戶應用總量上限【推定】，待 owner 確認（工作包 W4b／1.53）
+    quota:
+      requests_cpu: "2"     # GL 建議：2 vCPU＝單台 t3.large（原 "4"）
+      requests_memory_mib: 6144   # GL 建議：6 GiB（原 8192）
+      limits_cpu: "4"       # GL R2（原 "8"）
+      limits_memory_mib: 12288    # GL R2（原 16384）
+      pods: 20
+      services: 15
+      services_nodeports: 5
+      services_loadbalancers: 0
+      persistentvolumeclaims: 3
+      requests_storage_gib: 20
+    limits:
+      container:
+        default_request: { cpu: 100m, memory: 128Mi }
+        default: { cpu: 500m, memory: 512Mi }
+        max: { cpu: "1", memory: 2Gi }    # GL R4：原 2／4Gi
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "2", memory: 4Gi }    # GL R4：原 4／8Gi
+    compose:
+      services_per_stack: 10
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null
+
+  - id: shared-pro
+    name: 共享池・進階
+    tier: shared
+    requires_verification: true
+    max_external_ports: 20
+    image_max_size_mb: 2048
+    volume_max_size_gib: 100   # 單一卷上限【推定】，待確認
+    max_custom_domains: 50    # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 20              # 租戶應用總量上限【推定】，待 owner 確認（工作包 W4b／1.53）
+    quota:
+      requests_cpu: "4"     # GL 建議：4 vCPU＝2 台 t3.large（原 "16"）
+      requests_memory_mib: 12288   # GL 建議：12 GiB（原 32768）
+      limits_cpu: "8"       # GL R2（原 "32"）
+      limits_memory_mib: 24576     # GL R2（原 65536）
+      pods: 40              # GL R3：原 50（40×100m＝4 vCPU＝配額，對齊）
+      services: 40
+      services_nodeports: 20
+      services_loadbalancers: 0
+      persistentvolumeclaims: 10
+      requests_storage_gib: 200
+    limits:
+      container:
+        default_request: { cpu: 100m, memory: 128Mi }
+        default: { cpu: 500m, memory: 512Mi }
+        max: { cpu: "2", memory: 4Gi }    # GL R4：原 4／8Gi
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "4", memory: 8Gi }    # GL R4：原 8／16Gi
+    compose:
+      services_per_stack: 10
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null
+
+  - id: dedicated-linux
+    name: 專屬 Linux
+    tier: dedicated
+    requires_verification: true
+    max_external_ports: 50
+    image_max_size_mb: 5120
+    volume_max_size_gib: 250   # 單一卷上限【推定】，待確認
+    max_custom_domains: 100   # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 30              # 租戶應用總量上限【推定】，待 owner 確認（工作包 W4b／1.53）
+    quota:   # GL：維持 30／120，綁定 m6i.8xlarge（32／128）【推定，機型待 owner 定案】
+      requests_cpu: "30"
+      requests_memory_mib: 122880
+      limits_cpu: "60"
+      limits_memory_mib: 245760
+      pods: 60
+      services: 60
+      services_nodeports: 50
+      services_loadbalancers: 0
+      persistentvolumeclaims: 10
+      requests_storage_gib: 500
+    limits:
+      container:
+        default_request: { cpu: 500m, memory: 512Mi }
+        default: { cpu: "2", memory: 4Gi }
+        max: { cpu: "8", memory: 32Gi }
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "16", memory: 64Gi }
+    compose:
+      services_per_stack: 10
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null
+
+  - id: dedicated-gpu
+    name: 專屬 GPU
+    tier: dedicated
+    requires_verification: true
+    max_external_ports: 20
+    image_max_size_mb: 10240
+    volume_max_size_gib: 250   # 單一卷上限【推定】，待確認
+    max_custom_domains: 100   # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 10              # 租戶應用總量上限【推定】，待 owner 確認（工作包 W4b／1.53）
+    quota:   # GL：綁定 g4dn.4xlarge（16／64／1×T4）【推定，機型待 owner 定案】
+      requests_cpu: "14"    # GL 建議（原 "16"）
+      requests_memory_mib: 57344   # GL 建議：56 GiB（原 61440）
+      limits_cpu: "28"      # GL R2（原 "32"）
+      limits_memory_mib: 114688    # GL R2（原 122880）
+      pods: 28              # GL R3：原 40（28×500m＝14 vCPU＝配額，對齊）
+      services: 28          # GL：與 pods 同步下修（原 40）
+      services_nodeports: 20
+      services_loadbalancers: 0
+      persistentvolumeclaims: 5
+      requests_storage_gib: 500
+      requests_nvidia_com_gpu: 1   # GPU 數待機型確認（文件補充）
+    gpu:
+      requests_nvidia_com_gpu: 1
+    limits:
+      container:
+        default_request: { cpu: 500m, memory: 512Mi }
+        default: { cpu: "2", memory: 4Gi }
+        max: { cpu: "8", memory: 32Gi }    # GL：維持
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "14", memory: 56Gi }   # GL R4：原 16／64Gi
+    compose:
+      services_per_stack: 10
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null
+
+  - id: dedicated-win2022
+    name: 專屬 Windows Server 2022
+    tier: dedicated
+    requires_verification: true
+    max_external_ports: 20
+    image_max_size_mb: 10240
+    volume_max_size_gib: 250   # 單一卷上限【推定】，待確認
+    max_custom_domains: 50    # 自訂網域數量上限【推定】，待 owner 確認
+    max_apps: 10              # 租戶應用總量上限【推定】，待 owner 確認（工作包 W4b／1.53）
+    os_constraint:
+      os_version_prefix: "10.0.20348."   # 只接受 Windows Server 2022
+    quota:   # GL：綁定 m6i.4xlarge（16／64），保留 4 vCPU／16 GiB 給 Windows 與系統【推定，機型待 owner 定案】
+      requests_cpu: "12"    # GL 建議（原 "16"）
+      requests_memory_mib: 49152   # GL 建議：48 GiB（原 61440）
+      limits_cpu: "24"      # GL R2（原 "32"）
+      limits_memory_mib: 98304     # GL R2（原 122880）
+      pods: 24              # GL R3：原 40（24×500m＝12 vCPU＝配額，對齊）
+      services: 24          # GL：與 pods 同步下修（原 40）
+      services_nodeports: 20
+      services_loadbalancers: 0
+      persistentvolumeclaims: 5
+      requests_storage_gib: 500
+    limits:
+      container:
+        default_request: { cpu: 500m, memory: 512Mi }
+        default: { cpu: "2", memory: 4Gi }
+        max: { cpu: "8", memory: 32Gi }    # GL：維持
+        min: { cpu: 10m, memory: 16Mi }
+      pod:
+        max: { cpu: "12", memory: 48Gi }   # GL R4：原 16／64Gi
+    compose:
+      services_per_stack: 10
+      compose_file_max_kib: 256
+      project_archive_max_mib: 10
+    price_cents: null

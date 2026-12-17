@@ -1,0 +1,35 @@
+# lab/.gitignore — WORKPKG-DX（2026-12-16）
+# 目的：防止 lab/ 內已確認含真實憑證／token 的檔案被 git 提交
+# （WORKPKG-CZ §3.1：kubeconfig.yaml 含 cluster admin 憑證；
+#   control-userdata.sh／worker-userdata.sh 含 RKE2 cluster token）。
+# 鐵律：本檔只寫 pattern，不含任何金鑰／token／密碼值。
+
+# --- 已確認含敏感值的 lab 檔案（WORKPKG-CZ 掃描結果）---
+kubeconfig*
+*userdata*.sh
+token_meta.json
+admin-token.txt
+pw_fingerprint.txt
+.sg_id
+*-temp-password.txt
+
+# --- 通用秘密形狀（預防性）---
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+.env
+.env.*
+!.env.example
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# --- 測試／執行期產物 ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/

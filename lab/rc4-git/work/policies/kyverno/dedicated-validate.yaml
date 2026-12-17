@@ -1,0 +1,61 @@
+# 任務 1.18：專屬池 validate（跨租戶節點選擇）。
+# 對應〈介面定義 10〉：
+#   - 專屬 Pod 的節點選擇只能指向自己租戶；不得設定 nodeName。
+# DoD 1.18：跨租戶的節點選擇被拒。
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: dedicated-validate
+  annotations:
+    hwyuan.uk/task: "1.18"
+    policies.kyverno.io/title: 專屬池節點選擇 validate
+    policies.kyverno.io/subject: Pod
+spec:
+  validationFailureAction: Enforce
+  rules:
+    # 節點選擇只能指向自己租戶
+    - name: node-selector-own-tenant-only
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: dedicated
+      context:
+        - name: tenant
+          variable:
+            jmesPath: 'request.object.metadata.namespace'
+      validate:
+        message: "專屬 Pod 的 nodeSelector 只能指向自己租戶（node-restriction.kubernetes.io/tenant=<自己>）"
+        pattern:
+          spec:
+            =(nodeSelector):
+              node-restriction.kubernetes.io/tenant: "{{ tenant }}"
+
+    # 不得設定 nodeName（跨租戶直接指定節點）
+    - name: deny-nodename
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - "t-*"
+              namespaceSelector:
+                matchLabels:
+                  platform.hwyuan.uk/tier: dedicated
+      validate:
+        message: "租戶 Pod 不得設定 nodeName"
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.spec.nodeName || '' }}"
+                operator: NotEquals
+                value: ""
+
+    # 【註】DoD 1.18 的「非允許前綴或沒有 digest 的映像被拒」由 tenant-images.yaml
+    # 統一覆蓋（所有 t-* namespace），此处不重复。

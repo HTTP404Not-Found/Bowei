@@ -1,0 +1,38 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——system:nodes 防偽造（WORKPKG-BC 新增）。
+# 目的：限制只有 system:nodes 群組的使用者（即 kubelet 本身，authenticated as
+#   system:node:<nodeName>）可以建立 Node 物件，防止其他主體偽造 Node。
+# 實作方式：VAP matchConditions／validations 可取用 request.userInfo（官方文件確認：
+#   matchConditions 與 validations 皆可存取 request，含 userInfo.groups）。
+# 範圍：只攔 CREATE（kubelet 對自身 Node 的 UPDATE／status 更新不在此限制內，
+#   避免誤傷节点心跳；【不確定】若未來要連 UPDATE 一起管，需另行評估 kubelet 行为）。
+# failurePolicy: Fail——expression 極简单（只查群組 membership），CEL 編譯失敗风险低；
+#   若 Fail 造成 node 注册问题，可临时改 Ignore（见 WORKPKG-BC.md 回退步骤）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: system-nodes-create-only
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "system:nodes 防偽造：只有 system:nodes 群組可建立 Node 物件"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["nodes"]
+  validations:
+    - expression: >-
+        "system:nodes" in request.userInfo.groups
+      message: "Node 物件只能由 system:nodes 群組（kubelet）建立；拒绝伪造 Node"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: system-nodes-create-only
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: system-nodes-create-only
+  validationActions: [Deny]

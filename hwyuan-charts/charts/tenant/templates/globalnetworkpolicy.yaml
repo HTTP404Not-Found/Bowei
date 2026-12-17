@@ -1,0 +1,107 @@
+{{- if and .Values.tenant .Values.calicoGlobalPolicy.enabled -}}
+{{- $apiGroup := .Values.calicoGlobalPolicy.apiGroup | default "projectcalico.org/v3" -}}
+{{- $tenantSelector := printf "platform.hwyuan.uk/tenant == %s" (.Values.tenant | squote) -}}
+{{- $dnsSelector := printf "kubernetes.io/metadata.name == %s" (.Values.networkPolicy.kubeSystemNamespace | default "kube-system" | squote) -}}
+{{- $traefikNames := .Values.networkPolicy.traefikNamespaces | default list -}}
+{{- $traefikConds := list -}}
+{{- range $traefikNames -}}
+{{- if . -}}
+{{- $traefikConds = append $traefikConds (printf "kubernetes.io/metadata.name == %s" (. | squote)) -}}
+{{- end -}}
+{{- end -}}
+{{- $traefikSelector := $traefikConds | join " || " -}}
+# Calico GlobalNetworkPolicy（任務 1.19b 正式版；取代 deny-all 測試版語意，WORKPKG-GA 偏差聲明 §3）：
+# 同時涵蓋 Ingress 與 Egress；流量須通過所有選取它的政策（Calico 多政策語義，任一 deny 即擋）：
+# - ingress：Allow Traefik namespace（復用 networkPolicy.traefikNamespaces）、Allow 同租戶 namespace；
+#   其餘預設拒絕 → 跨 ns／跨租戶入站被擋（deny 跨 ns）。
+# - egress 規則順序即語意（first match wins）：
+#   1) Allow DNS 53（kube-system CoreDNS，UDP／TCP 各一條；復用 networkPolicy.kubeSystemNamespace）
+#   2) Deny 郵件埠（TCP 25／465／587）— 在同租戶 allow 之前，維持「無條件擋郵件埠」語意
+#   3) Deny UDP 放大埠
+#   4) Allow 同租戶 namespace（同 ns 互通；須在下方 CIDR deny 之前，因 Pod IP 落於 Pod CIDR）
+#   5) Deny IMDS／link-local（169.254.0.0/16）與 Pod／Service／VPC CIDR 往返
+#      （deniedNets 由 portal-api 依叢集注入 → 跨 ns 出站被擋）
+#   6) Allow 基準：網際網路出站（否則本 GNP 會把選取 namespace 的出站全部擋掉）
+# 與 k8s NetworkPolicy tenant-baseline 的重疊允許語意一致（Calico 交集語義）；
+# GNP 額外補 NP 無法表達的 deny（IMDS、郵件／放大埠、跨租戶 CIDR）。
+# kubelet liveness／readiness 探針：Calico 預設恒允許 pod↔node 流量，不受本 GNP ingress 影響
+# （【推定】集群實測再驗證，見 WORKPKG-HU 未解決事項）。
+# 【推定】namespaceSelector 欄位與表示式語法需以 kubectl 對實際 Calico 版本實測
+# （spec 層級 selector 已由 WORKPKG-FB 實測；rule 層級 source／destination.namespaceSelector
+# 為 1.19b 新增，canal crd.projectcalico.org/v1 支援度待集群實測）。
+# 若 1.19a 已部署全域 GNP，請將 calicoGlobalPolicy.enabled 設為 false 避免重複。
+# apiVersion 由 calicoGlobalPolicy.apiGroup 提供（WORKPKG-BZ 新发现 ①／WORKPKG-ED 修補）：
+# 預設 projectcalico.org/v3（標準 Calico）；canal 環境設 crd.projectcalico.org/v1。
+apiVersion: {{ $apiGroup }}
+kind: GlobalNetworkPolicy
+metadata:
+  name: {{ include "tenant.name" . }}-deny
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  order: {{ .Values.calicoGlobalPolicy.order }}
+  types:
+    - Ingress
+    - Egress
+  namespaceSelector: {{ $tenantSelector | quote }}
+  ingress:
+    {{- if $traefikConds }}
+    # 允許 Traefik 入站（平台入口；多 namespace 時以 OR 串列）
+    - action: Allow
+      source:
+        namespaceSelector: {{ $traefikSelector | quote }}
+    {{- end }}
+    # 允許同租戶 namespace 入站（租戶通常單一 namespace，即同 ns 互通）
+    - action: Allow
+      source:
+        namespaceSelector: {{ $tenantSelector | quote }}
+  egress:
+    # 允許 DNS 53（UDP／TCP 各一條；語法同 WORKPKG-FB 實測通過之 protocol＋ports）
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: {{ $dnsSelector | quote }}
+        ports:
+          - 53
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: {{ $dnsSelector | quote }}
+        ports:
+          - 53
+    {{- if .Values.calicoGlobalPolicy.deniedPorts.tcp }}
+    # 拒絕郵件埠（TCP 25／465／587）
+    - action: Deny
+      protocol: TCP
+      destination:
+        ports:
+          {{- range .Values.calicoGlobalPolicy.deniedPorts.tcp }}
+          - {{ . }}
+          {{- end }}
+    {{- end }}
+    {{- if .Values.calicoGlobalPolicy.deniedPorts.udp }}
+    # 拒絕 UDP 放大埠
+    - action: Deny
+      protocol: UDP
+      destination:
+        ports:
+          {{- range .Values.calicoGlobalPolicy.deniedPorts.udp }}
+          - {{ . }}
+          {{- end }}
+    {{- end }}
+    # 允許同租戶 namespace 出站（同 ns 互通；須在 CIDR deny 之前：Pod IP 落於 Pod CIDR）
+    - action: Allow
+      destination:
+        namespaceSelector: {{ $tenantSelector | quote }}
+    {{- if .Values.calicoGlobalPolicy.deniedNets }}
+    # 拒絕 link-local（IMDS）與叢集內部網段（Pod／Service／VPC CIDR）往返 → 跨 ns 出站被擋
+    - action: Deny
+      destination:
+        nets:
+          {{- range .Values.calicoGlobalPolicy.deniedNets }}
+          - {{ . | quote }}
+          {{- end }}
+    {{- end }}
+    # 基準：允許其他出站（網際網路；否則本 GNP 會把選取 namespace 的出站全部擋掉）
+    - action: Allow
+{{- end -}}

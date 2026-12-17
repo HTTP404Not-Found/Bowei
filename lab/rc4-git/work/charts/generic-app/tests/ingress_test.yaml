@@ -1,0 +1,98 @@
+suite: "IngressRoute／ServersTransport 1.24：後端協定、timeouts 與 Host 規則"
+templates:
+  - templates/ingressroute.yaml
+  - templates/serverstransport.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  hostname: app.example.com
+  ports:
+    - name: web
+      containerPort: 8080
+      expose: http
+      backendProtocol: https
+      timeouts:
+        read: 30s
+        idle: 15s
+tests:
+  - it: "hostname＋expose http → IngressRoute（Host 規則、entryPoints、引用 ServersTransport）"
+    documentSelector:
+      path: kind
+      value: IngressRoute
+    asserts:
+      - equal:
+          path: spec.entryPoints
+          value:
+            - web
+      - equal:
+          path: spec.routes[0].match
+          value: "Host(`app.example.com`)"
+      - equal:
+          path: spec.routes[0].services[0]
+          value:
+            name: test-app
+            port: web
+            serversTransport: test-app-web
+
+  - it: "backendProtocol: https＋timeouts → ServersTransport（forwardingTimeouts）"
+    documentSelector:
+      path: kind
+      value: ServersTransport
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-app-web
+      - equal:
+          path: spec.forwardingTimeouts
+          value:
+            readTimeout: 30s
+            idleConnTimeout: 15s
+
+  - it: "hostname 含樣板語法時照字面渲染（1.24：不對租戶字串使用 tpl）"
+    set:
+      hostname: "evil.{{ .Values.tier }}.example.com"
+    documentSelector:
+      path: kind
+      value: IngressRoute
+    asserts:
+      - equal:
+          path: spec.routes[0].match
+          value: "Host(`evil.{{ .Values.tier }}.example.com`)"
+
+---
+suite: "IngressRoute 負面案例（1.24）"
+templates:
+  - templates/ingressroute.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+tests:
+  - it: "未設 hostname → 不渲染"
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "mode: job → 不渲染"
+    set:
+      mode: job
+      hostname: app.example.com
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "backendProtocol: http 且無 timeouts → 不引用 serversTransport"
+    set:
+      hostname: app.example.com
+      ports:
+        - name: web
+          containerPort: 8080
+          expose: http
+    asserts:
+      - notExists:
+          path: spec.routes[0].services[0].serversTransport

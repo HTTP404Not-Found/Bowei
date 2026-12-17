@@ -1,0 +1,21 @@
+%% 來源：architecture.md 第 7 張圖，改圖請兩邊一起改
+sequenceDiagram
+    autonumber
+    participant HPA as HPA
+    participant Sched as kube-scheduler
+    participant CA as Cluster Autoscaler
+    participant ASG as 共享池 ASG（該 AZ）
+    participant EC2 as 新 EC2（巢狀虛擬化）
+    participant CCM as AWS CCM
+    participant AT as node-attestor
+    HPA->>HPA: CPU 超過目標，提高 replicas（受租戶配額限制）
+    Sched->>Sched: 資源不足（含 Kata Pod overhead），Pod 進入 Pending
+    CA->>CA: 依 ASG node-template tag 模擬哪個池能容納
+    CA->>ASG: 調高 DesiredCapacity
+    ASG->>EC2: 以 Launch Template 啟動（預烘焙 AMI）
+    EC2->>EC2: 從 Secrets Manager 取 agent token，經 9345 加入，帶 startup taint
+    CCM->>EC2: 設定 providerID 與 AZ 標籤，移除 uninitialized taint
+    AT->>AT: 以 providerID 查 EC2，確認屬於共享池 ASG 與 Launch Template
+    AT->>EC2: 設定 node-restriction 池別標籤，移除 startup taint
+    Sched->>EC2: 排程 Pending Pod
+    Note over CA,ASG: 負載下降後，CA 先 drain 低使用率節點再縮減 ASG

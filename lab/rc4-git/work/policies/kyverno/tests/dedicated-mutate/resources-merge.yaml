@@ -1,0 +1,17 @@
+# 第二情境：已有 nodeSelector 與 tolerations 的 Pod，驗證 patchStrategicMerge 的合併行為。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dedicated-with-existing
+  namespace: t-dedicated1
+spec:
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/tenants/t-dedicated1/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeSelector:
+    node-restriction.kubernetes.io/tenant: t-dedicated1
+  tolerations:
+    - key: platform.hwyuan.uk/pool
+      operator: Equal
+      value: dedicated
+      effect: NoSchedule

@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "只用來把 diagrams/*.mmd 轉成 SVG，不會部署到網站",
+  "dependencies": {
+    "mermaid": "11.17.2"
+  }
+}

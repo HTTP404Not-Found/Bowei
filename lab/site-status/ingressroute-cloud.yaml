@@ -1,0 +1,28 @@
+# WORKPKG-SC：cloud.hwyuan.uk IngressRoute 更新版
+# 新增第一條路由：Host(cloud.hwyuan.uk) && Path(/status) → middleware
+# site-status-rewrite（/status → /status.html 动态状态页）；
+# 第二条为原有全站路由（不变）。套用法：kubectl apply -f 本檔。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hwyuan-site-cloud
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: Host(`cloud.hwyuan.uk`) && Path(`/status`)
+      middlewares:
+        - name: site-status-rewrite
+      services:
+        - name: hwyuan-site
+          port: 80
+    - kind: Rule
+      match: Host(`cloud.hwyuan.uk`)
+      services:
+        - name: hwyuan-site
+          port: 80

@@ -1,0 +1,78 @@
+{
+  "name": "fixture-nextcloud",
+  "networks": {
+    "default": {
+      "name": "fixture-nextcloud_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_PASSWORD": "placeholder-not-a-real-secret",
+        "MYSQL_ROOT_PASSWORD": "placeholder-not-a-real-secret",
+        "MYSQL_USER": "nextcloud"
+      },
+      "image": "mariadb:11",
+      "networks": {
+        "default": null
+      },
+      "restart": "always",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ]
+    },
+    "nextcloud": {
+      "command": null,
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_HOST": "db",
+        "MYSQL_PASSWORD": "placeholder-not-a-real-secret",
+        "MYSQL_USER": "nextcloud"
+      },
+      "image": "nextcloud:29-apache",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "nextcloud_data",
+          "target": "/var/www/html",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "fixture-nextcloud_db_data"
+    },
+    "nextcloud_data": {
+      "name": "fixture-nextcloud_nextcloud_data"
+    }
+  }
+}

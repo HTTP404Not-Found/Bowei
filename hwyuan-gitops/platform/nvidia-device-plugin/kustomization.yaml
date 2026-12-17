@@ -1,0 +1,12 @@
+# 任務 1.29：NVIDIA device plugin（GPU 專屬節點）。
+# 由 bootstrap/applicationset-platform.yaml（path: platform/*）自動成為一個 Application。
+# ⚠️ 本輪僅交付 manifest 骨架（gitops 層）：Lab GPU 機型（g4dn／g5）被 explicit deny，
+#    「nvidia.com/gpu 資源曝光＋runtimeClassName: nvidia CUDA 範例」實測留待正式環境／GPU 節點就緒。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - nvidia-device-plugin.yaml
+# 任務 1.29（WORKPKG-NX）：cuda-sample-placeholder.yaml（CUDA 範例 Job）刻意不列入
+# resources——WORKPKG-BW 已將該 Job 自集群刪除（無 GPU 節點，Pending 屬噪音）；
+# 留在 resources 會讓 apply 重建 Pending Job（漂移＋噪音）。GPU 節點就緒後回填
+# image digest 再加回 resources 启用（見該檔註解）。

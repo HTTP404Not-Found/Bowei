@@ -1,0 +1,11 @@
+# 共享池租戶的最簡 Pod（未指定 runtimeClassName／nodeSelector／toleration），
+# 經 mutate 後應注入 kata、pool=shared nodeSelector 與 toleration。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-minimal
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

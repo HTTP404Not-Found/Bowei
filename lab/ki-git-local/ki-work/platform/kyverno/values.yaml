@@ -1,0 +1,18 @@
+# 任務 1.16：fail-closed（failurePolicy: Fail）
+# WORKPKG-BG（2026-12-16）對齊 WORKPKG-BF 的叢集修正（否則 Argo CD sync 會打回原樣）：
+# - admissionController 3→2、backgroundController 3→1
+# - 移除 control-plane nodeSelector／tolerations：control-plane CPU requests 額滿
+#   （~96%，1930m/2000m）、workers 仅 41–45%，原釘選導致 pods Pending/OutOfcpu。
+# - 移除後 admission／background 回退到 chart 全域預設 nodeSelector（kubernetes.io/os: linux，
+#   與 cleanup／reports 相同）；集群現況（BF 直接 patch）為完全清空 nodeSelector，
+#   在全 linux 集群上調度等價。下次 sync 會對 admission／background 各做一次滚动更新，無功能影響。
+admissionController:
+  replicas: 2
+backgroundController:
+  replicas: 1
+reportsController:
+  replicas: 1
+webhookController: {}
+cleanupController:
+  enabled: true
+failurePolicy: Fail

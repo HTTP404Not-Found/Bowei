@@ -1,0 +1,264 @@
+suite: "stack chart（任務 1.58–1.61：sync wave／headless Service／PVC）"
+release:
+  name: s-demo
+  namespace: t-alice--blog
+set:
+  tenant: alice
+  stack: blog
+  services.db.image.repository: example/db
+  services.db.image.tag: "1"
+  services.cache.image.repository: example/cache
+  services.cache.image.tag: "7"
+  services.cache.extraServiceNames[0]: redis-primary
+  services.web.image.repository: example/web
+  services.web.image.tag: "1"
+  services.web.dependsOn.db.condition: service_started
+  volumes.db-data.size: 10Gi
+  volumes.db-data.storageClass: ebs-gp3
+tests:
+  # ── 基本渲染開關 ───────────────────────────────────────────
+  - it: "tenant／stack 留空時算繪不出任何資源"
+    template: deployment.yaml
+    set:
+      tenant: ""
+      stack: ""
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # ── sync wave（1.58）───────────────────────────────────────
+  - it: "namespace 為 t-<tenant>--<stack>（1.61）"
+    template: deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: db
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: t-alice--blog
+
+  - it: "無依賴服務 db 的 Deployment 在 sync-wave 1"
+    template: deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: db
+    asserts:
+      - equal:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "1"
+
+  - it: "依賴 db 的 web 在 sync-wave 2（wave = 1 + max(依賴 wave)）"
+    template: deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: web
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "2"
+
+  - it: "三層依賴鏈 a→b→c：svc-a 在 sync-wave 1"
+    template: deployment.yaml
+    set:
+      services:
+        svc-a:
+          image: { repository: example/a, tag: "1" }
+        svc-b:
+          image: { repository: example/b, tag: "1" }
+          dependsOn: [svc-a]
+        svc-c:
+          image: { repository: example/c, tag: "1" }
+          dependsOn: [svc-b]
+    documentSelector:
+      path: metadata.name
+      value: svc-a
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "1"
+
+  - it: "三層依賴鏈 a→b→c：svc-b 在 sync-wave 2"
+    template: deployment.yaml
+    set:
+      services:
+        svc-a:
+          image: { repository: example/a, tag: "1" }
+        svc-b:
+          image: { repository: example/b, tag: "1" }
+          dependsOn: [svc-a]
+        svc-c:
+          image: { repository: example/c, tag: "1" }
+          dependsOn: [svc-b]
+    documentSelector:
+      path: metadata.name
+      value: svc-b
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "2"
+
+  - it: "三層依賴鏈 a→b→c：svc-c 在 sync-wave 3"
+    template: deployment.yaml
+    set:
+      services:
+        svc-a:
+          image: { repository: example/a, tag: "1" }
+        svc-b:
+          image: { repository: example/b, tag: "1" }
+          dependsOn: [svc-a]
+        svc-c:
+          image: { repository: example/c, tag: "1" }
+          dependsOn: [svc-b]
+    documentSelector:
+      path: metadata.name
+      value: svc-c
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "3"
+
+  - it: "dependsOn 非 service_completed_successfully 時加 wait-for-deps initContainer"
+    template: deployment.yaml
+    documentSelector:
+      path: metadata.name
+      value: web
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: wait-for-deps
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          # WORKPKG-OA：預設已改為平台 ECR busybox 鏡像（含 digest）；原佔位 wait-toolbox 不存在（AW 問題 C）
+          value: "175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/library-nginx@sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f"
+
+  # ── headless Service（〈介面定義 17〉／1.60）────────────────
+  - it: "每個服務产生同名 headless Service（clusterIP: None）＋ sync-wave 1"
+    template: service.yaml
+    documentSelector:
+      path: metadata.name
+      value: db
+    asserts:
+      - equal:
+          path: kind
+          value: Service
+      - equal:
+          path: metadata.namespace
+          value: t-alice--blog
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-wave: "1"
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: db
+            app.kubernetes.io/instance: s-demo
+
+  - it: "extraServiceNames 产生額外 headless Service（aliases／links／container_name）"
+    template: service.yaml
+    documentSelector:
+      path: metadata.name
+      value: redis-primary
+    asserts:
+      - equal:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/instance: s-demo
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: stack-0.3.1
+            platform.hwyuan.uk/stack: blog
+            platform.hwyuan.uk/tenant: alice
+            app.kubernetes.io/name: cache
+
+  - it: "服务有 ports 時 headless Service 帶 port 定義"
+    template: service.yaml
+    documentSelector:
+      path: metadata.name
+      value: cache
+    set:
+      services:
+        cache:
+          image: { repository: example/cache, tag: "7" }
+          extraServiceNames: [redis-primary]
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+    asserts:
+      - equal:
+          path: spec.ports[0].name
+          value: redis
+      - equal:
+          path: spec.ports[0].port
+          value: 6379
+      - equal:
+          path: spec.ports[0].protocol
+          value: TCP
+
+  # ── 具名卷 → PVC（1.59）────────────────────────────────────
+  - it: "volumes 具名卷产生 ReadWriteOnce PVC，size／storageClass 照 values"
+    template: pvc.yaml
+    documentSelector:
+      path: metadata.name
+      value: db-data
+    asserts:
+      - equal:
+          path: kind
+          value: PersistentVolumeClaim
+      - equal:
+          path: metadata.namespace
+          value: t-alice--blog
+      - equal:
+          path: spec.accessModes[0]
+          value: ReadWriteOnce
+      - equal:
+          path: spec.storageClassName
+          value: ebs-gp3
+      - equal:
+          path: spec.resources.requests.storage
+          value: 10Gi
+
+  - it: "未填 storageClass 時 PVC 不帶 storageClassName；size 預設 5Gi"
+    template: pvc.yaml
+    set:
+      volumes.logs: {}
+    asserts:
+      - equal:
+          path: spec.resources.requests.storage
+          value: 5Gi
+        documentIndex: 1
+
+  # ── service_completed_successfully → Job（1.58）────────────
+  - it: "被 service_completed_successfully 依赖的服务转成 Job"
+    template: job.yaml
+    set:
+      services.worker.image.repository: example/worker
+      services.worker.image.tag: "1"
+      services.web.dependsOn.worker.condition: service_completed_successfully
+    asserts:
+      - equal:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.name
+          value: worker
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: OnFailure

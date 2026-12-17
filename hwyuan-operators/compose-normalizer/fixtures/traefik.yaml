@@ -1,0 +1,21 @@
+# Fixture 9/10：traefik（反向代理）
+# 覆蓋：docker.sock bind mount（converter 對 docker.sock 的處理路徑，1.59 標註未做→應出現在報告）、
+#       labels、command list、多 entrypoint 埠。
+name: fixture-traefik
+services:
+  reverse-proxy:
+    image: traefik:v3.1
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - traefik.enable=true
+volumes: {}

@@ -1,0 +1,400 @@
+"""1.38 真實 Argo CD 介面實作（工作包 NZ）：以 kubectl 子程序下達 Application CRUD。
+
+``app.services.app_reconciler.ArgoCDClient`` 是 Protocol
+（``list_applications``／``apply``／``delete``）；本模組提供其真實實作——
+所有集群操作經 ``kubectl`` 子程序發出，``runner`` 可注入（預設為
+``subprocess.run``），測試用 FakeRunner，零真實集群呼叫（沿用
+operators/app-reconciler ``k8s_client.py`` 的範式）。
+
+操作映射：
+- ``list_applications`` → ``kubectl get applications.argoproj.io -n <ns> -o json``
+- ``apply``             → ``kubectl apply -f -``（Application manifest 經 stdin；
+                          kubectl apply 為冪等 upsert，create/update 語意相同）
+- ``delete``            → ``kubectl delete application.argoproj.io/<name> -n <ns> --ignore-not-found``
+
+Manifest 慣例（漂移比對的 source of truth）：
+- Application 名 = ``AppSpec.name``（portal 慣例 ``<tenant>--<app>``）。
+- label ``hwyuan.uk/managed-by: app-reconciler`` 標記本元件管理的 Application；
+  ``list_applications`` 只回傳有此 label 的 Application——集群內 platform／
+  其他管轄的 Application 不納入 diff 範圍，絕不會被誤判為 orphan 刪除。
+- annotation ``hwyuan.uk/app-spec`` 存 JSON ``{image, replicas, values}``，
+  list 時讀回組 ``ActualApplication``（image/replicas/values 三 tracked 欄位）。
+- destination namespace：name 含 ``--`` 時取前綴組 ``t-<prefix>``
+  （portal 租戶 ns 慣例 ``t-<username>``，見 services/tenants.py）；
+  否則用 ``default_namespace``。【不確定】portal 內另有 ``tenant-<tenant_id>``
+  写法（services/k8s_exec.py，Pod 層）；正式接線前需與集群 ns 慣例校准。
+- 預設無 syncPolicy（manual sync）：建立 Application 不會自動部署任何資源，
+  演練安全；要自動同步時設 ``auto_sync=True``（prune+selfHeal）。
+
+設計邊界：
+- ``repo_url`` 必須由呼叫端提供（參數或 ``ARGOCD_REPO_URL`` 環境變數）；
+  未設置時抛 ``KubectlError``（fail-loud，不產 placeholder source 的 manifest）。
+- 不寫任何 kubeconfig／憑據；認證由 kubectl 環境提供（KUBECONFIG／IRSA 等）。
+- helm parameters 僅為參考資訊；漂移比對以 annotation 為準。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass, field
+from typing import Callable
+
+from app.services.app_reconciler import ActualApplication, AppSpec
+from app.services.template_ports import resolve_primary_port
+
+MANAGED_LABEL = "hwyuan.uk/managed-by"
+MANAGED_LABEL_VALUE = "app-reconciler"
+APP_SPEC_ANNOTATION = "hwyuan.uk/app-spec"
+TASK_ANNOTATION = "hwyuan.uk/task"
+DESTINATION_SERVER = "https://kubernetes.default.svc"
+
+# WORKPKG-BO1：TLS／imagePullSecret／entrypoint 默认值（env 可覆盖；显式设空值＝
+# 停用该参数）。与 direct_deploy.DEFAULT_TLS_CERT 及 BD1 手動修正的集群實態一致。
+DEFAULT_TLS_SECRET_NAME = "***"
+DEFAULT_IMAGE_PULL_SECRET = "***"
+DEFAULT_ENTRY_POINT = "websecure"
+
+# runner 介面：(argv, stdin) -> (returncode, stdout, stderr)
+Runner = Callable[[list[str], "str | None"], tuple[int, str, str]]
+
+
+class KubectlError(RuntimeError):
+    """kubectl 呼叫失敗（非零結束碼、JSON 解析錯誤、配置缺失）。"""
+
+
+def default_runner(
+    argv: list[str], stdin: str | None = None, timeout: float = 60.0
+) -> tuple[int, str, str]:
+    """真實子程序執行（標準函式庫，零第三方依賴）。"""
+    proc = subprocess.run(  # nosec - argv 由本模組構造，不经 shell
+        argv, input=stdin, capture_output=True, text=True, timeout=timeout
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def _split_image_ref(image: str) -> tuple[str, str, str]:
+    """映像引用拆成 ``(repository, digest, tag)``；digest 優先，無 tag 回 ``""``。
+
+    WORKPKG-BO1：chart 的 ``image.digest``／``image.tag`` 是兩個獨立參數，
+    ECR digest 引用（``repo@sha256:...``）不得再附 tag。
+    """
+    image = (image or "").strip()
+    if "@" in image:
+        repository, _, digest = image.rpartition("@")
+        return repository or image, digest, ""
+    head, sep, tail = image.rpartition(":")
+    if sep and "/" not in tail:  # tag 不含 '/'；host:port 不算 tag
+        return head, "", tail
+    return image, "", ""
+
+
+def _cfg(name: str, fallback: str) -> str:
+    """env 覆蓋；显式设空值代表停用该参数（回空字串）。"""
+    value = os.environ.get(name)
+    return fallback if value is None else value
+
+
+def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
+    """AppSpec → generic-app chart helm parameters（WORKPKG-BO1 根因修正）。
+
+    舊實作只傳 ``image``／``replicas`` 兩參數：chart ``hostname`` 預設空 →
+    IngressRoute 不渲染（URL 404）；``ports`` 預設空 → Service 不渲染；
+    TLS／imagePullSecrets 缺失 → 准入與拉 image 失敗（BD1 曾手動補同一組）。
+    此處把 ``app_reconciler.spec_for`` 的 values 完整映射為 chart
+    ``values.schema.json``（``additionalProperties: false``）合法的參數。
+    """
+    values = dict(spec.values or {})
+    run_options = dict(values.get("run_options") or {})
+    params: list[dict[str, str]] = []
+
+    def put(name: str, value: object) -> None:
+        params.append({"name": name, "value": str(value)})
+
+    repository, digest, tag = _split_image_ref(spec.image)
+    put("image.repository", repository)
+    if digest:
+        put("image.digest", digest)
+    if tag:
+        put("image.tag", tag)
+    mode = str(values.get("mode") or "service")
+    if mode in ("service", "job", "cronjob", "interactive"):
+        put("mode", mode)
+    os_name = str(values.get("os") or "")
+    if os_name in ("linux", "windows"):
+        put("os", os_name)
+    hostname = str(values.get("subdomain") or "").strip()
+    if hostname:
+        put("hostname", hostname)
+    put("replicas", int(spec.replicas))
+    cpu = int(values.get("cpu_millicores") or 0)
+    memory = int(values.get("memory_mb") or 0)
+    if cpu > 0:
+        put("resources.requests.cpu", f"{cpu}m")
+        put("resources.limits.cpu", f"{min(cpu * 2, 32000)}m")
+    if memory > 0:
+        put("resources.requests.memory", f"{memory}Mi")
+        put("resources.limits.memory", f"{min(memory * 2, 65536)}Mi")
+    ports = run_options.get("ports") or []
+    if not ports and mode == "service":
+        # 映像無 EXPOSE metadata／未填 ports 時：service 模式預設暴露 80，
+        # 否則 chart 不渲染 Service／IngressRoute，URL 永遠 404（BO1 根因）。
+        ports = [80]
+    # WORKPKG-BQ1: 通用主埠選擇（HTTP 候選優先、不取 SSH；無 per-image 特例）。
+    # 原本所有 int port 都是 name=http/expose=http → 多埠映像（如 gitea 22+3000）
+    # 會產生同名 Service port，且 chart IngressRoute 取最後一個 expose=http
+    # （可能是 SSH 22）。現在：主埠 expose=http（IngressRoute 路由到它），
+    # 其餘 expose=tcp（僅集群內 Service 存取）；使用者可顯式指定 primary_port。
+    int_ports = [int(p) for p in ports if not isinstance(p, dict)]
+    primary = resolve_primary_port(int_ports, run_options.get("primary_port"))
+    if primary is None and int_ports and mode in ("service", "interactive"):
+        raise KubectlError(
+            f"無法確定 HTTP 主埠：ports {int_ports} 全部是 SSH 埠（22），"
+            "請指定 run_options.primary_port 或調整映像曝露埠"
+        )
+    for i, port in enumerate(ports):
+        if isinstance(port, dict):
+            name = str(port.get("name") or "http")
+            container = int(port.get("containerPort") or port.get("port") or 80)
+            expose = str(port.get("expose") or "http")
+        else:
+            container = int(port)
+            if primary is not None and container == primary:
+                name, expose = "http", "http"
+            else:
+                name, expose = f"port-{container}", "tcp"
+        put(f"ports[{i}].name", name)
+        put(f"ports[{i}].containerPort", container)
+        put(f"ports[{i}].protocol", "TCP")
+        if expose in ("http", "tcp", "udp", "none"):
+            put(f"ports[{i}].expose", expose)
+    entry_point = _cfg("ARGOCD_ENTRY_POINT", DEFAULT_ENTRY_POINT)
+    if entry_point:
+        put("ingressRoute.entryPoints[0]", entry_point)
+    tls_secret = _cfg("ARGOCD_TLS_SECRET", DEFAULT_TLS_SECRET_NAME)
+    if tls_secret:
+        put("ingressRoute.tls.secretName", tls_secret)
+    pull_secret = _cfg("ARGOCD_IMAGE_PULL_SECRET", DEFAULT_IMAGE_PULL_SECRET)
+    if pull_secret:
+        put("imagePullSecrets[0].name", pull_secret)
+    autoscaling = run_options.get("autoscaling") or {}
+    if autoscaling.get("enabled"):
+        put("autoscaling.enabled", True)
+        put("autoscaling.min", int(autoscaling.get("min") or autoscaling.get("min_replicas") or 1))
+        put("autoscaling.max", int(autoscaling.get("max") or autoscaling.get("max_replicas") or 6))
+        cpu_target = autoscaling.get("cpu") or autoscaling.get("target_cpu_percent")
+        if cpu_target:
+            put("autoscaling.cpu", int(cpu_target))
+    return params
+
+
+@dataclass
+class KubectlArgoCDClient:
+    """以 kubectl 實現 ``ArgoCDClient`` Protocol 的真實 Argo CD client。
+
+    - ``runner``：注入點（測試用 fake；預設 subprocess）。
+    - ``namespace``：Application 所在 namespace（預設 ``argocd``）。
+    - ``project``：AppProject（預設 ``default``；租戶应用应设 ``tenants``）。
+    - ``repo_url``：chart source repoURL（必填，fail-loud）。
+    - ``context``：kubectl context（預設用 KUBECONFIG 環境）。
+    - ``dry_run``：apply 加 ``--dry-run=server``（伺服端校驗、不落盤）。
+    - ``calls``：所有 (argv, stdin) 审计记录。
+    """
+
+    runner: Runner = field(default=default_runner)
+    context: str | None = None
+    namespace: str = "argocd"
+    project: str = "default"
+    repo_url: str | None = None
+    target_revision: str = "main"
+    chart_path: str = ""
+    default_namespace: str = "default"
+    auto_sync: bool = False
+    dry_run: bool = False
+    calls: list[tuple[list[str], str | None]] = field(default_factory=list)
+
+    @classmethod
+    def from_env(cls, **overrides) -> "KubectlArgoCDClient":
+        """從環境變數組態（不讀任何憑據；認證交給 kubectl 環境）。"""
+        kwargs = {
+            "context": os.environ.get("ARGOCD_CONTEXT") or None,
+            "namespace": os.environ.get("ARGOCD_NAMESPACE", "argocd"),
+            "project": os.environ.get("ARGOCD_PROJECT", "default"),
+            "repo_url": os.environ.get("ARGOCD_REPO_URL") or None,
+            "target_revision": os.environ.get("ARGOCD_TARGET_REVISION", "main"),
+            "chart_path": os.environ.get("ARGOCD_CHART_PATH", ""),
+            "default_namespace": os.environ.get("ARGOCD_DEFAULT_NAMESPACE", "default"),
+            "auto_sync": os.environ.get("ARGOCD_AUTO_SYNC", "").lower()
+            in ("1", "true", "yes"),
+        }
+        kwargs.update(overrides)
+        return cls(**kwargs)
+
+    # --- ArgoCDClient Protocol ---
+
+    def list_applications(self) -> list[ActualApplication]:
+        """列出本元件管理的 Application（無 managed-by label 的不納入）。"""
+        rc, out, err = self._run(
+            self._argv(
+                "get", "applications.argoproj.io", "-n", self.namespace, "-o", "json"
+            )
+        )
+        self._check(rc, err, f"list applications in {self.namespace}")
+        try:
+            payload = json.loads(out or "{}")
+        except json.JSONDecodeError as e:
+            raise KubectlError(f"kubectl 输出无法解析为 JSON: {e}") from e
+        apps: list[ActualApplication] = []
+        for item in payload.get("items", []):
+            meta = item.get("metadata") or {}
+            labels = meta.get("labels") or {}
+            if labels.get(MANAGED_LABEL) != MANAGED_LABEL_VALUE:
+                continue  # 非本元件管理：不納入 diff（避免誤刪 orphan）
+            annotations = meta.get("annotations") or {}
+            raw = annotations.get(APP_SPEC_ANNOTATION)
+            try:
+                tracked = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                tracked = {}  # 损坏的 annotation 视为空 spec（drift 会捕获）
+            status = item.get("status") or {}
+            # WORKPKG-BO1：condition／health message → error 欄位（供
+            # app_deploy_sync 回寫 app.status；如 InvalidSpecError）。
+            conditions = status.get("conditions") or []
+            error_parts = [
+                # 带上 condition type 前綴（如「InvalidSpecError: ...」），便於
+                # portal／audit 直接看出失敗種類。
+                f"{c.get('type')}: {c.get('message')}"
+                if c.get("message") and c.get("type")
+                else str(c.get("message") or c.get("type") or "")
+                for c in conditions
+                if isinstance(c, dict) and (c.get("message") or c.get("type"))
+            ]
+            error = "; ".join(part for part in error_parts if part)[:500]
+            if not error:
+                error = str((status.get("health") or {}).get("message") or "")[:500]
+            replicas_raw = tracked.get("replicas", 1)
+            apps.append(
+                ActualApplication(
+                    name=str(meta.get("name", "")),
+                    image=str(tracked.get("image", "")),
+                    replicas=int(replicas_raw) if replicas_raw is not None else 1,
+                    values=dict(tracked.get("values") or {}),
+                    sync_status=str(
+                        (status.get("sync") or {}).get("status", "OutOfSync")
+                    ),
+                    health_status=str(
+                        (status.get("health") or {}).get("status", "Unknown")
+                    ),
+                    error=error,
+                )
+            )
+        return apps
+
+    def apply(self, spec: AppSpec) -> None:
+        """建立或更新 Application（kubectl apply 冪等 upsert）。"""
+        self._apply(spec, f"apply application {spec.name}")
+
+    def delete(self, name: str) -> None:
+        rc, _out, err = self._run(
+            self._argv(
+                "delete",
+                f"application.argoproj.io/{name}",
+                "-n",
+                self.namespace,
+                "--ignore-not-found",
+            )
+        )
+        self._check(rc, err, f"delete application {name}")
+
+    # --- 内部 ---
+
+    def destination_namespace(self, name: str) -> str:
+        """``<tenant>--<app>`` → ``t-<tenant>``；无分隔符则用 default_namespace。"""
+        if "--" in name:
+            return f"t-{name.split('--', 1)[0]}"
+        return self.default_namespace
+
+    def build_manifest(self, spec: AppSpec) -> dict:
+        """组 Argo CD Application manifest（annotation 存 tracked 欄位）。"""
+        if not self.repo_url:
+            raise KubectlError(
+                "repo_url 未设置（ARGOCD_REPO_URL）：拒绝生成 placeholder source 的 manifest"
+            )
+        # WORKPKG-BO1 根因修正①：chart_path 缺席時 ArgoCD 報 InvalidSpecError
+        # （spec.source.repoURL and either spec.source.path or spec.source.chart
+        # are required），Application 永不 sync（n8n 卡死即此）。fail-loud。
+        if not self.chart_path:
+            raise KubectlError(
+                "chart_path 未设置（ARGOCD_CHART_PATH）：拒绝生成无 source.path 的 "
+                "Application（ArgoCD 会报 InvalidSpecError；见 docs/WORKPKG-BO1.md）"
+            )
+        tracked = {
+            "image": spec.image,
+            "replicas": int(spec.replicas),
+            "values": dict(spec.values),
+        }
+        source: dict[str, object] = {
+            "repoURL": self.repo_url,
+            "targetRevision": self.target_revision,
+            "path": self.chart_path,
+        }
+        # WORKPKG-BO1 根因修正②：完整 helm 參數映射（hostname／ports／resources／
+        # TLS／imagePullSecrets／autoscaling），不再只傳 image＋replicas。
+        source["helm"] = {"parameters": _helm_parameters(spec)}
+        manifest: dict[str, object] = {
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {
+                "name": spec.name,
+                "namespace": self.namespace,
+                "labels": {MANAGED_LABEL: MANAGED_LABEL_VALUE},
+                # WORKPKG-BO1 根因修正③：ArgoCD resource finalizer——刪除
+                # Application 時由 ArgoCD 級聯 prune 其渲染出的
+                # Deployment／Service／IngressRoute／HPA（否則留孤兒資源，
+                # 同名 App 重建時衝突）。通用機制，不 tied 任何映像。
+                "finalizers": ["resources-finalizer.argocd.argoproj.io"],
+                "annotations": {
+                    APP_SPEC_ANNOTATION: json.dumps(
+                        tracked, sort_keys=True, ensure_ascii=False
+                    ),
+                    TASK_ANNOTATION: "1.38",
+                },
+            },
+            "spec": {
+                "project": self.project,
+                "source": source,
+                "destination": {
+                    "server": DESTINATION_SERVER,
+                    "namespace": self.destination_namespace(spec.name),
+                },
+            },
+        }
+        if self.auto_sync:
+            manifest["spec"]["syncPolicy"] = {  # type: ignore[index]
+                "automated": {"prune": True, "selfHeal": True}
+            }
+        return manifest
+
+    def _apply(self, spec: AppSpec, what: str) -> None:
+        manifest = self.build_manifest(spec)
+        argv = self._argv("apply", "-f", "-")
+        if self.dry_run:
+            argv.append("--dry-run=server")
+        rc, _out, err = self._run(argv, stdin=json.dumps(manifest, ensure_ascii=False))
+        self._check(rc, err, what)
+
+    def _argv(self, *args: str) -> list[str]:
+        argv = ["kubectl", *args]
+        if self.context:
+            argv += ["--context", self.context]
+        return argv
+
+    def _run(self, argv: list[str], stdin: str | None = None) -> tuple[int, str, str]:
+        self.calls.append((list(argv), stdin))
+        return self.runner(argv, stdin)
+
+    @staticmethod
+    def _check(rc: int, err: str, what: str) -> None:
+        if rc != 0:
+            raise KubectlError(f"{what} 失败（rc={rc}）: {err.strip()[:300]}")

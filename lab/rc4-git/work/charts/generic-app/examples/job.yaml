@@ -1,0 +1,35 @@
+# 範例 3：一次性任務（mode: job）＋persistent 卷（獨立 PVC）
+mode: job
+tier: shared
+os: linux
+
+image:
+  repository: 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/docker-hub/library/busybox
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+
+command: ["/bin/sh", "-c"]
+args:
+  - |
+    echo "backup start"
+    # 任務邏輯（此處僅示範）
+    sleep 5
+    echo "backup done"
+
+restartPolicy: Never
+terminationGracePeriodSeconds: 60
+
+volumes:
+  - path: /backup
+    type: persistent
+    size: 5Gi
+    storageClass: ebs-gp3
+    # BUG-IE-3 修（WORKPKG-LT）：busybox 映像無 /backup → seed initContainer 的
+    # [ -d ] guard 自動跳過複製（先前無條件 cp -a 造成 Init:Error），本範例原样可 install。
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

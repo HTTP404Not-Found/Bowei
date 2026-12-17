@@ -1,0 +1,24 @@
+# 用量查詢樣板（任務 2.5：各應用 CPU、記憶體、流量與費用）
+# 資料來源：kube-prometheus-stack（Prometheus）＋ loki（日誌/流量）；
+# 費用：【推定】由帳單/成本聚合服務提供（Cost Explorer API 或 kube-cost-analyzer 類），接口待定。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: usage-queries
+  namespace: usage-dashboard
+  annotations:
+    hwyuan.uk/task: "2.5"
+data:
+  # 各應用 CPU 用量（依租戶 namespace 前綴 tenant-*）
+  cpu.yaml: |
+    sum by (namespace) (rate(container_cpu_usage_seconds_total{namespace=~"tenant-.*"}[5m]))
+  # 各應用記憶體用量
+  memory.yaml: |
+    sum by (namespace) (container_memory_working_set_bytes{namespace=~"tenant-.*"})
+  # 流量（經 Traefik entrypoint；實際指標名以 loki/traefik 匯出為準，【推定】）
+  traffic.yaml: |
+    sum by (namespace) (rate(traefik_entrypoint_requests_total{namespace=~"tenant-.*"}[5m]))
+  # 費用：骨架 placeholder——資料來源與計算方式待確認（不確定，勿猜測）
+  cost.yaml: |
+    # TODO(2.5): 費用資料來源（Cost Explorer / 分攤模型）待定；此處僅佔位
+    placeholder: true

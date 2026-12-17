@@ -1,0 +1,25 @@
+# Fixture 10/10：grafana-prometheus（監控堆疊）
+# 覆蓋：相對路徑 bind mount（converter 應列「已調整」）、depends_on list、
+#       雙服務各帶具名卷、埠映射。
+name: fixture-monitoring
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+volumes:
+  prom_data:
+  grafana_data:

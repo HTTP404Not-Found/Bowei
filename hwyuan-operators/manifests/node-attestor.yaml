@@ -1,0 +1,135 @@
+# node-attestor 部署範例（任務 0.28、1.27a）
+#
+# 依據 architecture.md〈介面定義 5〉：
+#   - node-attestor 以 static pod 跑在控制節點（hostNetwork），使用 rke2-server
+#     的 ec2:DescribeInstances 權限與「只能讀寫 Node」的專用 kubeconfig，
+#     不依賴任何標籤就能啟動，也就能為控制節點本身加上標籤。
+#   - 決策邏輯見 ../node-attestor/attestor.go（Attest 函式）。
+#
+# 注意：本檔已於 W2（2026-12-17）apply 至 Lab 控制節點（見下方 Pod 段註解）。
+# static pod 置放路徑：RKE2 為 /var/lib/rancher/rke2/agent/pod-manifests/（實測確認）。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-attestor
+  namespace: kube-system
+---
+# 只能讀寫 Node 的 ClusterRole（專用 kubeconfig 綁定此 Role）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: node-attestor
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: node-attestor
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: node-attestor
+subjects:
+  - kind: ServiceAccount
+    name: node-attestor
+    namespace: kube-system
+---
+# Static pod：直接放在控制節點的 pod-manifests 目錄，kubelet 自行讀取，
+# 不需要 APIServer 先存在，因此可在任何節點（含控制節點本身）啟動。
+# 【W2 2026-12-17 已 apply】經 SSM Run Command 置於控制節點 i-089739bd5c907ece9
+# （ip-172-31-8-178）的 /var/lib/rancher/rke2/agent/pod-manifests/node-attestor.yaml。
+# 映像以 digest 參照＋imagePullSecrets（kube-system/ecr-pull，12h 效期）；
+# pull 成功後 image 快取在節點，IfNotPresent 使後續重啟不依赖 token 效期。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: node-attestor
+  namespace: kube-system
+  labels:
+    app: node-attestor
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  # 注意：kubelet 拒绝 static pod 引用 serviceAccountName 與 secrets volume
+  # （"static pods may not reference serviceaccounts/secrets"），故改用
+  # hostPath：控制節點上 /etc/node-attestor/ 由管理流程預置
+  #   - config.yaml（集群配置）
+  #   - sa/token、sa/ca.crt（来自 secret node-attestor-token，綁定 SA node-attestor，
+  #     chown 65534:65534、chmod 600，容器以非 root 65534 執行可讀）
+  # 注意：static pod 亦不得引用 imagePullSecrets（kubelet 同樣报
+  # "static pods may not reference secrets"），故映像须先在節點上預拉：
+  #   docker save → S3 → 節點 ctr -n k8s.io images import（見 WORKPKG-W2.md）
+  # static pod 不依賴排程，但保留 toleration 以相容任何 taint（含 startup taint）。
+  tolerations:
+    - operator: Exists
+  priorityClassName: system-node-critical
+  containers:
+    - name: node-attestor
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan/node-attestor@sha256:4e01337ee9ecbcff26582ff6566040acbb4c6caa046d6800dc2821a5b6f102dd
+      imagePullPolicy: IfNotPresent
+      args:
+        - --config=/etc/node-attestor/config.yaml
+        - --sns-topic=arn:aws:sns:us-west-2:175827184138:node-attestor-alerts
+        - --interval=60s
+        # hostNetwork → 可達本機 API server（RKE2 kube-apiserver 監聽 6443，
+        # serving cert SAN 含 127.0.0.1）；token/CA 由下方 hostPath 掛載。
+        - --api-server=https://127.0.0.1:6443
+      env:
+        - name: AWS_REGION
+          value: us-west-2
+        # AWS 憑據：控制節點 LabInstanceProfile（ec2:DescribeInstances／sns:Publish／s3:GetObject）
+      volumeMounts:
+        - name: config
+          mountPath: /etc/node-attestor
+          readOnly: true
+        - name: satoken
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+      securityContext:
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 128Mi
+  volumes:
+    - name: config
+      hostPath:
+        path: /etc/node-attestor
+        type: DirectoryOrCreate
+        # 內容預置（static pod 不能引用 secret volume，改用 hostPath）：
+        #   /etc/node-attestor/config.yaml：
+        #     controlASG: hwyuan-control
+        #     sharedASGs: [hwyuan-shared-a, hwyuan-shared-b, hwyuan-shared-c]
+        #     launchTemplateID: lt-0a607f9d8f7fd8899
+        #     launchTemplateVersion: "1"
+        #     amiID: ami-09233953b3b64def8
+        #     dedicatedRegistry: s3://hwyuan-node-broker/registrations.json  # 任務 1.27a 登錄表
+        #   /etc/node-attestor/sa/token、sa/ca.crt：
+        #     来自 secret node-attestor-token（kubernetes.io/service-account-token，
+        #     綁定 ServiceAccount node-attestor）；chown 65534:65534、chmod 600。
+    - name: satoken
+      hostPath:
+        path: /etc/node-attestor/sa
+        type: DirectoryOrCreate
+#
+# IAM（控制節點角色，任務 0.x）：
+#   ec2:DescribeInstances（比對 providerID、狀態、AZ、ASG tag、Launch Template、AMI）
+#   sns:Publish（告警）
+#   s3:GetObject（讀 node-broker 專屬節點登錄表，任務 1.27a）
+#
+# 行為摘要（attestor.Attest）：
+#   1. providerID 格式 aws:///<zone>/<instance-id>，實例存在且 running、AZ 一致；
+#   2. 專屬節點：在 node-broker 登錄表且租戶 tag 一致 → pool=dedicated + tenant 標籤；
+#   3. 共享／控制：ASG membership、Launch Template ID＋版本、AMI 全符合
+#      → 設定 node-restriction.kubernetes.io/pool=shared|control 並移除 startup taint；
+#   4. 任一項不符 → 保留 taint、不標記、SNS 告警（手動加入的 EC2 → manual-join）。

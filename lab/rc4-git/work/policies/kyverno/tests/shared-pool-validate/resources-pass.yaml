@@ -1,0 +1,27 @@
+# 合規：runtimeClassName=kata、nodeSelector 指向 pool=shared、無 nodeName／host 權限。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-ok
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  containers:
+    - name: app
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/docker-hub/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 合規：ClusterIP Service 允許。
+apiVersion: v1
+kind: Service
+metadata:
+  name: shared-ok-svc
+  namespace: t-shared1
+spec:
+  type: ClusterIP
+  selector:
+    app: shared-ok
+  ports:
+    - port: 80
+      targetPort: 8080

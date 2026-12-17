@@ -1,0 +1,41 @@
+== 0. 前置狀態 ==
+[before] replicas={'api': 3, 'web': 2} pods=5 httproutes=['ic146-demo.example.com']
+  [PASS] 停機前副本數 api=3, web=2
+  [PASS] 停機前 HTTPRoute ic146-demo.example.com 存在
+== 1. worker/executor 組裝完成（attach_suspension 已挂 hook） ==
+== 2. 狀態機推進 ==
+  check_balance(-1.00) → low_balance
+  check_balance(-1.00, +1h) → grace_period
+  check_balance(-1.00, +73h) → suspended  ← 應触发 on_suspend
+  [PASS] 狀態機進入 SUSPENDED
+== 3. 停機後集群實測 ==
+[suspended] replicas={'api': 0, 'web': 0} pods=0 httproutes=[]
+  [PASS] 所有 Deployment 缩 0
+  [PASS] pod 已終止/終止中
+  [PASS] HTTPRoute ic146-demo.example.com 已撤除
+  [PASS] 副本快照正确 {'api': 3, 'web': 2}
+== 4. 冪等 check ==
+  [PASS] 重复 suspend() 未產生任何 kubectl 呼叫
+== 5. 儲值恢復 ==
+  topup(+10.00) → balance=10.00, state=active
+  [PASS] 狀態機回到 ACTIVE
+[resumed] replicas={'api': 3, 'web': 2} pods=5 httproutes=['ic146-demo.example.com']
+  [PASS] 副本數從快照還原 api=3, web=2
+  [PASS] HTTPRoute ic146-demo.example.com 重建
+  [PASS] executor 已標記為非停機狀態
+  [PASS] 未停機時 resume() 未產生 kubectl 呼叫
+
+== 結果 ==
+ALL PASS：停機（缩 0＋撤路由）與恢復（還原副本＋重建路由）真实集群實測通過
+kubectl 呼叫總數：9
+
+== kubectl 呼叫清單（依序） ==
+  $ kubectl get deployments -n ic146-rehearsal -o 'jsonpath={.items[*].metadata.name}'
+  $ kubectl get deployment/api -n ic146-rehearsal -o 'jsonpath={.spec.replicas}'
+  $ kubectl scale deployment/api -n ic146-rehearsal --replicas=0
+  $ kubectl get deployment/web -n ic146-rehearsal -o 'jsonpath={.spec.replicas}'
+  $ kubectl scale deployment/web -n ic146-rehearsal --replicas=0
+  $ kubectl delete httproute/ic146-demo.example.com -n ic146-rehearsal --ignore-not-found
+  $ kubectl scale deployment/api -n ic146-rehearsal --replicas=3
+  $ kubectl scale deployment/web -n ic146-rehearsal --replicas=2
+  $ kubectl apply -f - -n ic146-rehearsal  [stdin: 1007 bytes manifest]

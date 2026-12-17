@@ -1,0 +1,13 @@
+# 版本鎖（任務 2.2）：升級版本集中於此 ConfigMap，Plan 以 env 引用。
+# CI 檢查規則：只能逐 minor 往上升、不得降版（DoD 要求；WORKPKG-NX 已實作：
+#   .github/workflows/validate.yml 的 version-lock job ＋ scripts/check-rke2-version.sh，不在本檔）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rke2-version-lock
+  namespace: system-upgrade
+  annotations:
+    hwyuan.uk/task: "2.2"
+data:
+  # RKE2 版本鎖：server 與 agent 使用同一版本（避免 server/agent 版本漂移）
+  RKE2_VERSION: "v1.37.3+rke2r1" # 對齊 Lab 叢集實際版本（2026-12-16 `kubectl get nodes` 驗證；原【推定】v1.30.5）；升級時同步更新 AMI

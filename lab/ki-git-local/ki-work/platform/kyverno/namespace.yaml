@@ -1,0 +1,8 @@
+# kyverno Namespace（WORKPKG-DL 2026-12-16）：platform/kyverno 渲染不含
+# kind: Namespace（manifests.yaml 中的 "Namespaced*" 字樣為 CRD scope 欄位，
+# 非 Namespace 物件）；集群現況 ns kyverno 為手動建立（見 WORKPKG-BT.md）。
+# 補此檔使 kustomize build 自我完整；既有集群上為冪等操作。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno

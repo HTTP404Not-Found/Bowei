@@ -1,0 +1,99 @@
+# link-check 忽略清單（WORKPKG-HA，2026-12-16）
+# 目的：排除「非 repo 連結」的已知引用，降低誤報。規則：ref 等於条目、或以 /条目 結尾者忽略。
+# 分類依据：WORKPKG-AR §26 已判定 WORKPKG-* 檔內引用瑕疵屬各包自身歷史紀錄，不改寫歷史文件。
+# 若某條目對應的檔案日後真的建立，請將該條目移除以恢復檢查。
+
+# --- 已刻意刪除的檔案（歷史敘述引用）---
+platform/runtimeclasses/kata.yaml        # WORKPKG-BE 刪除（kata 4.x handler 改名）
+runtimeclasses/kata.yaml
+kata.yaml
+configuration-qemu-runtime-rs.toml       # kata-deploy chart 渲染產物，非 repo 檔
+
+# --- 計劃中、从未建立的檔案 ---
+_aws-preflight.md
+_task-index.json                         # 外部 scratch 檔、無 repo 副本（phase2-coverage 已註明）
+docs/WORKPKG-FR.md                       # WORKPKG-GV 明記「不存在」
+charts/generic-app/VERIFY.md             # 實為 hwyuan-charts/VERIFY.md（REVIEW-2026-12-16 已判定路徑描述混合基準）
+scripts/git-ignore-guard.sh              # 計劃中腳本
+.github/workflows/docs-ci.yml
+docs-ci.yml
+rke2-health.sh                           # 集群端腳本、未入 repo
+upgrade.sh
+hwyuan-cloud-plan-v0.11/docs/tasks.md    # 外部計畫 repo（實為 plan/docs/tasks.md，已修 STATUS.md）
+hwyuan-operators/tests.yml               # 實為 hwyuan-operators/.github/workflows/tests.yml
+api-reference-final.md
+platform/rke2-traefik/helmchartconfig.yaml  # WORKPKG-GX 明記「本包未新增」之未來建議路徑
+lab/ARGOCD-BOOTSTRAP.sh                  # 實為 lab/ARGOCD-BOOTSTRAP.md
+compose-converter/STATUS.md              # WORKPKG-AH 明記「尚未建立」
+hwyuan-operators/compose-converter/STATUS.md
+manifests/install.yaml                   # Argo 官方上游 manifest（外部）
+pkg/crds/yaml/generated/upgrade.cattle.io_plans.yaml  # system-upgrade-controller 上游路徑
+
+# --- lab/ 敏感檔（.gitignore 刻意排除、存在於本机但不入 repo）---
+lab/token_meta.json
+lab/pw_fingerprint.txt
+lab/kubeconfig.yaml
+kubeconfig-prod.yaml
+
+# --- 集群端／臨時腳本（历史實測紀錄引用）---
+hd_e2e.py                                # WORKPKG-HD 明示為 scratch 腳本（非 repo 檔）
+ay-stress.py
+ay-chaos-monitor.sh
+ay-chaos-monitor2.sh
+ay-stress-30080.json
+ay-stress-30090.json
+ay-stress-30081.json
+ay-stress-30080/81/90.json
+mk-admin-basic-auth.py
+swap-admin-rule.py
+docker-entrypoint.sh
+hwyuan-site/deploy.yml                   # 實為 hwyuan-site/.github/workflows/deploy.yml（已修兩處文档）
+
+# --- 文件內範例／示意檔名（非 repo 檔）---
+config.yaml
+secrets.yaml
+compose.yaml
+crd.yaml
+acme.json
+placeholder.yaml
+manifest.json
+apps.json
+usage.csv
+audit.json
+ops.json
+openapi-fresh.json
+cloud-integration.json
+session.json
+discovery.json
+creds.json
+eg-admin-rule.json
+fx-platform-pattern.json
+keys.json
+extraScrapeConfigs.yaml
+v124-noschema.yaml
+v152.yaml
+system-upgrade-controller.yaml
+templates/secret.yaml
+dedicated-validate-vpol.yaml
+dedicated-mutate-mpol.yaml
+templates/hooks/pre-install-check-legacy-policies.yaml
+hwyuan-gitops/foo/secrets.yaml           # git-strategy.md 內假路徑範例
+01-store.png
+stale.txt
+marker.txt
+data.txt
+data.other.txt
+_test.yaml
+tests/t.yaml
+crds/traefik.io_middlewares.yaml
+install.yaml
+cluster-autoscaler-autodiscover.yaml
+resources-deny-non2022.yaml
+wpk_headers.txt
+reader-from-nodeB.txt
+upgrade.cattle.io_plans.yaml
+secret.yaml
+t.yaml
+90.json
+pre-install-check-legacy-policies.yaml
+traefik.io_middlewares.yaml

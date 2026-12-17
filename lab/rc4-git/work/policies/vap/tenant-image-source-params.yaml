@@ -1,0 +1,17 @@
+# 任務 1.17a：tenant-image-source VAP 的参数 ConfigMap（WORKPKG-BC 新增）。
+# 【WORKPKG-LB 2026-12-16】佔位字已回填真實 ECR host，enforcement 正式啟用：
+#   ecr-registry-host: "175827184138.dkr.ecr.us-west-2.amazonaws.com"
+# 與 Kyverno ValidatingPolicy tenant-images（WORKPKG-GB）同一真實值，雙軌一致。
+# CEL 守衛仍保留：若 key 不存在或值含 REPLACE 佔位字，validation 放行（不擋合法來源）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-image-source-params
+  # 【WORKPKG-BC】paramKind ConfigMap 为 namespace-scoped：binding 的 paramRef 若未指
+  #   namespace，API server 会以「被评估对象的 namespace」寻找参数。本参数为集群级
+  #   单一设定，故固定放在 kube-system，并由 binding paramRef.namespace 对应指定。
+  namespace: kube-system
+  annotations:
+    hwyuan.uk/task: "1.17a"
+data:
+  ecr-registry-host: "175827184138.dkr.ecr.us-west-2.amazonaws.com"

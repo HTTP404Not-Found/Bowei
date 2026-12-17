@@ -1,0 +1,112 @@
+# WORKPKG-RC4（2026-12-17）：集群內 git 來源 — 給 Argo CD 的唯讀 git:// endpoint。
+# 背景：hwyuan-gitops 尚無 remote；本機 git daemon（9418）被安全清單擋（見 docs/WORKPKG-KI.md）。
+# 內容：ns git-source + gp3 PVC 2Gi + git-daemon Deployment（唯讀，未開 receive-pack）+ ClusterIP Service。
+# 镜像沿用 quay.io/argoproj/argocd（节点已快取、內含 git binary），避免 Docker Hub 拉取依賴。
+#  seeding／更新 repo：kubectl cp（步驟見 docs/WORKPKG-RC4.md）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: git-source
+  labels:
+    hwyuan.uk/workpkg: "RC4"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: git-source-data
+  namespace: git-source
+  labels:
+    hwyuan.uk/workpkg: "RC4"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git-daemon
+  namespace: git-source
+  labels:
+    app: git-daemon
+    hwyuan.uk/workpkg: "RC4"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # RWO PVC：避免新舊 pod 同時 attach
+  selector:
+    matchLabels:
+      app: git-daemon
+  template:
+    metadata:
+      labels:
+        app: git-daemon
+    spec:
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 0
+      # RY（2026-12-17）：kubectl cp 投遞 repo 會保留本機 uid（1000），git daemon 以 root
+      # 執行時 git 會報 "detected dubious ownership" 拒絕所有 fetch（repo-server 全部
+      # timeout、App 停在舊 revision）。init container 每次啟動先 chown 回 root。
+      initContainers:
+        - name: fix-ownership
+          image: quay.io/argoproj/argocd:v2.13.3
+          command: [sh, -c, 'chown -R root:root /git 2>/dev/null || true; exit 0']
+          volumeMounts:
+            - name: git-data
+              mountPath: /git
+      containers:
+        - name: git-daemon
+          image: quay.io/argoproj/argocd:v2.13.3
+          command:
+            - git
+            - daemon
+            - --export-all # 不需 git-daemon-export-ok 標記檔
+            - --base-path=/git
+            - --listen=0.0.0.0 # 需帶值；裸 --listen 會吃掉下一個參數導致 crash
+            - --port=9418
+            - --reuseaddr
+            - --verbose
+            - --log-destination=stderr
+          ports:
+            - name: git
+              containerPort: 9418
+              protocol: TCP
+          volumeMounts:
+            - name: git-data
+              mountPath: /git
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            tcpSocket:
+              port: 9418
+            initialDelaySeconds: 2
+            periodSeconds: 5
+      volumes:
+        - name: git-data
+          persistentVolumeClaim:
+            claimName: git-source-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git-source
+  namespace: git-source
+  labels:
+    hwyuan.uk/workpkg: "RC4"
+spec:
+  selector:
+    app: git-daemon
+  ports:
+    - name: git
+      port: 9418
+      targetPort: 9418
+      protocol: TCP

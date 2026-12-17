@@ -1,0 +1,27 @@
+# 任務 1.6a：admin.hwyuan.uk 之 Ingress（經 Traefik websecure entrypoint）。
+# DoD 主路径：ALB admin.hwyuan.uk 先 authenticate-cognito（營運者帳號池）再以 HTTPS 轉送
+# Traefik-admin（控制節點 hostNetwork 8443）——該 ALB listener/Cognito 属 Terraform 職責，
+# 不在本 repo。此處 Ingress 為 Traefik 側之 basicAuth 防線與路由示例。【未 apply】【推定】
+# 注意：Traefik-admin 獨立實例（hostNetwork 8443）之 Deployment 不在本工作包範圍內；
+#       若 admin 路由由主 traefik 實例承接，請依實際部署調整 entryPoints/service。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admin
+  namespace: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-admin-chain@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: admin.hwyuan.uk
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: traefik-admin   # 【推定】placeholder：指向 Traefik-admin 實例之 Service
+                port:
+                  number: 8443        # DoD：Traefik-admin 监听 8443

@@ -1,0 +1,99 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: "inspect-7f7d30b7fdd0"
+  namespace: "img-ja-test"
+  labels:
+    app.kubernetes.io/name: image-inspector
+    app.kubernetes.io/component: inspector
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: image-inspector
+        job-name: "inspect-7f7d30b7fdd0"
+    spec:
+      runtimeClassName: "kata"
+      nodeSelector:
+        kubernetes.io/hostname: "ip-172-31-6-23"
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      hostNetwork: false
+      serviceAccountName: "img-ja-pull"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inspector
+          image: "175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-image-inspector:ja-amd64-v1"
+          imagePullPolicy: IfNotPresent
+          command: ["inspector"]
+          args:
+            - "inspect"
+            - "--image"
+            - "docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+            - "--format"
+            - "json"
+          env:
+            - name: HWYUAN_IMAGE_REF
+              value: "docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "inspect-7f7d30b7fdd0-egress"
+  namespace: "img-ja-test"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: image-inspector
+      job-name: "inspect-7f7d30b7fdd0"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - "127.0.0.0/8"
+              - "10.0.0.0/8"
+              - "172.16.0.0/12"
+              - "192.168.0.0/16"
+              - "169.254.0.0/16"
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

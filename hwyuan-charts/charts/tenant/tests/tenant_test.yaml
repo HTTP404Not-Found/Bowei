@@ -1,0 +1,564 @@
+suite: tenant chart（任務 1.19／1.19b：namespace／ResourceQuota／LimitRange／網路政策；GNP 正式版含 allow＋deny）
+release:
+  name: t-alice
+  namespace: default
+tests:
+  # ── Namespace ──────────────────────────────────────────────
+  - it: 未填 tenant 時算繪不出任何資源（方便 helm lint／dry-run）
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: Namespace 名稱為 t-<tenant>，PSA 設為 privileged
+    template: namespace.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: kind
+          value: Namespace
+      - equal:
+          path: metadata.name
+          value: t-alice
+      - equal:
+          path: metadata.labels
+          value:
+            platform.hwyuan.uk/tenant: alice
+            platform.hwyuan.uk/tier: shared
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: tenant-0.1.0
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/audit: privileged
+            pod-security.kubernetes.io/warn: privileged
+
+  - it: tier 預設為 shared，Namespace 產出 platform.hwyuan.uk/tier 標籤（WORKPKG-F 缺口修補）
+    template: namespace.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            platform.hwyuan.uk/tenant: alice
+            platform.hwyuan.uk/tier: shared
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: tenant-0.1.0
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/audit: privileged
+            pod-security.kubernetes.io/warn: privileged
+
+  - it: tier=dedicated 時同样產出 tier 標籤（VAP tier 變數與 dedicated 准入政策依賴）
+    template: namespace.yaml
+    set:
+      tenant: bob
+      tier: dedicated
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            platform.hwyuan.uk/tenant: bob
+            platform.hwyuan.uk/tier: dedicated
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: tenant-0.1.0
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/audit: privileged
+            pod-security.kubernetes.io/warn: privileged
+
+  - it: tier 標籤也出現在 ResourceQuota（同租戶資源一致）
+    template: resourcequota.yaml
+    set:
+      tenant: alice
+      tier: dedicated
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            platform.hwyuan.uk/tenant: alice
+            platform.hwyuan.uk/tier: dedicated
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: tenant-0.1.0
+
+  - it: name 可覆寫 namespace 名稱
+    template: namespace.yaml
+    set:
+      tenant: alice
+      name: custom-tenant-ns
+    asserts:
+      - equal:
+          path: metadata.name
+          value: custom-tenant-ns
+
+  - it: podSecurity 可調整 PSA 等級
+    template: namespace.yaml
+    set:
+      tenant: alice
+      podSecurity.enforce: restricted
+      podSecurity.audit: restricted
+      podSecurity.warn: restricted
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            platform.hwyuan.uk/tenant: alice
+            platform.hwyuan.uk/tier: shared
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: tenant-0.1.0
+            pod-security.kubernetes.io/enforce: restricted
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/warn: restricted
+
+  # ── ResourceQuota ──────────────────────────────────────────
+  - it: ResourceQuota 名稱為 tenant-quota，hard 配額照 values 注入
+    template: resourcequota.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: kind
+          value: ResourceQuota
+      - equal:
+          path: metadata.name
+          value: tenant-quota
+      - equal:
+          path: metadata.namespace
+          value: t-alice
+      - equal:
+          path: spec.hard
+          value:
+            requests.cpu: "4"
+            requests.memory: 8Gi
+            limits.cpu: "8"
+            limits.memory: 16Gi
+            requests.storage: 50Gi
+            persistentvolumeclaims: "10"
+            pods: "20"
+
+  - it: portal-api 注入的 hard 配額（自訂 pods）會反映在 spec.hard
+    template: resourcequota.yaml
+    set:
+      tenant: alice
+      resourceQuota.hard.pods: "5"
+    asserts:
+      - equal:
+          path: spec.hard.pods
+          value: "5"
+
+  - it: resourceQuota.enabled=false 時不产生 ResourceQuota
+    template: resourcequota.yaml
+    set:
+      tenant: alice
+      resourceQuota.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # ── LimitRange（WORKPKG-CD 缺陷 B：default／defaultRequest 必須為 flat 標量）──
+  - it: LimitRange 名稱為 tenant-defaults，default／defaultRequest 為 flat 資源標量
+    template: limitrange.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: kind
+          value: LimitRange
+      - equal:
+          path: metadata.name
+          value: tenant-defaults
+      - equal:
+          path: metadata.namespace
+          value: t-alice
+      - equal:
+          path: spec.limits[0].type
+          value: Container
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "1"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 1Gi
+      - equal:
+          path: spec.limits[0].defaultRequest.cpu
+          value: 100m
+      - equal:
+          path: spec.limits[0].defaultRequest.memory
+          value: 128Mi
+
+  - it: LimitRange default／defaultRequest 不可含巢狀 requests／limits 鍵（API schema 回規，WORKPKG-CD 缺陷 B）
+    template: limitrange.yaml
+    set:
+      tenant: alice
+    asserts:
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+      - isNull:
+          path: spec.limits[0].defaultRequest.requests
+      - isNull:
+          path: spec.limits[0].defaultRequest.limits
+
+  - it: "舊版巢狀 {requests, limits} 寫法被展平：default 取 limits、defaultRequest 取 requests（向後相容）"
+    template: limitrange.yaml
+    set:
+      tenant: alice
+      limitRange.default.requests.cpu: 100m
+      limitRange.default.requests.memory: 128Mi
+      limitRange.default.limits.cpu: "1"
+      limitRange.default.limits.memory: 1Gi
+      limitRange.defaultRequest.requests.cpu: 100m
+      limitRange.defaultRequest.requests.memory: 128Mi
+    asserts:
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "1"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 1Gi
+      - equal:
+          path: spec.limits[0].defaultRequest.cpu
+          value: 100m
+      - equal:
+          path: spec.limits[0].defaultRequest.memory
+          value: 128Mi
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+
+  - it: "flat 值＋深合并 null 殘留（requests: null）時殘留鍵被剔除"
+    template: limitrange.yaml
+    set:
+      tenant: alice
+      limitRange.default.requests: null
+      limitRange.default.limits: null
+      limitRange.default.cpu: "2"
+      limitRange.default.memory: 2Gi
+      limitRange.defaultRequest.requests: null
+      limitRange.defaultRequest.cpu: 250m
+      limitRange.defaultRequest.memory: 256Mi
+    asserts:
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "2"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 2Gi
+      - equal:
+          path: spec.limits[0].defaultRequest.cpu
+          value: 250m
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+
+  - it: limitRange.enabled=false 時不产生 LimitRange
+    template: limitrange.yaml
+    set:
+      tenant: alice
+      limitRange.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # ── NetworkPolicy（基準，k8s 允許列）──────────────────────
+  - it: tenant-baseline NetworkPolicy 同時管 Ingress 與 Egress
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: kind
+          value: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: tenant-baseline
+      - equal:
+          path: metadata.namespace
+          value: t-alice
+      - equal:
+          path: spec.podSelector
+          value: {}
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Ingress
+            - Egress
+
+  - it: 入站允許同 namespace 與 Traefik namespace
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].podSelector
+          value: {}
+      - equal:
+          path: spec.ingress[1].from[0].namespaceSelector.matchExpressions[0].key
+          value: kubernetes.io/metadata.name
+      - equal:
+          path: spec.ingress[1].from[0].namespaceSelector.matchExpressions[0].values[0]
+          value: traefik
+
+  - it: 出站放行 CoreDNS（kube-system，UDP／TCP 53）
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[0].to[0].namespaceSelector.matchExpressions[0].values[0]
+          value: kube-system
+      - equal:
+          path: spec.egress[0].ports[0].port
+          value: 53
+      - equal:
+          path: spec.egress[0].ports[0].protocol
+          value: UDP
+      - equal:
+          path: spec.egress[0].ports[1].protocol
+          value: TCP
+
+  - it: 出站放行同 namespace 與網際網路 allow-list（0.0.0.0/0）
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[1].to[0].podSelector
+          value: {}
+      - equal:
+          path: spec.egress[2].to[0].ipBlock.cidr
+          value: 0.0.0.0/0
+
+  - it: traefikNamespaces 可自訂（多值照列輸出）
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+      networkPolicy.traefikNamespaces[0]: traefik-prod
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].namespaceSelector.matchExpressions[0].values[0]
+          value: traefik-prod
+
+  - it: networkPolicy.enabled=false 時不产生 tenant-baseline
+    template: networkpolicy.yaml
+    set:
+      tenant: alice
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # ── Calico GlobalNetworkPolicy（1.19b 正式版：allow＋deny，WORKPKG-HU）───────────
+  - it: GNP 名稱為 t-<tenant>-deny，order 預設 100，types 為 Ingress＋Egress
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: kind
+          value: GlobalNetworkPolicy
+      - equal:
+          path: metadata.name
+          value: t-alice-deny
+      - equal:
+          path: spec.order
+          value: 100
+      - equal:
+          path: spec.types
+          value:
+            - Ingress
+            - Egress
+      - equal:
+          path: spec.namespaceSelector
+          value: platform.hwyuan.uk/tenant == 'alice'
+
+  - it: GNP ingress 允許 Traefik namespace 與同租戶 namespace（其餘預設拒絕＝跨 ns 入站被擋）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.ingress[0].action
+          value: Allow
+      - equal:
+          path: spec.ingress[0].source.namespaceSelector
+          value: "kubernetes.io/metadata.name == 'traefik'"
+      - equal:
+          path: spec.ingress[1].action
+          value: Allow
+      - equal:
+          path: spec.ingress[1].source.namespaceSelector
+          value: platform.hwyuan.uk/tenant == 'alice'
+
+  - it: GNP ingress Traefik 多 namespace 時以 OR 串列輸出
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    values:
+      - fixtures/gnp-multi-traefik-ns.yaml
+    asserts:
+      - equal:
+          path: spec.ingress[0].source.namespaceSelector
+          value: "kubernetes.io/metadata.name == 'traefik' || kubernetes.io/metadata.name == 'edge'"
+
+  - it: GNP 未設定 Traefik namespace 時不輸出 Traefik 入站規則（僅同租戶入站）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    values:
+      - fixtures/gnp-empty-traefik-ns.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+      - equal:
+          path: spec.ingress[0].source.namespaceSelector
+          value: platform.hwyuan.uk/tenant == 'alice'
+
+  - it: GNP egress 先放行 DNS 53（kube-system CoreDNS，UDP／TCP 各一條規則）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[0].action
+          value: Allow
+      - equal:
+          path: spec.egress[0].protocol
+          value: UDP
+      - equal:
+          path: spec.egress[0].destination.namespaceSelector
+          value: "kubernetes.io/metadata.name == 'kube-system'"
+      - equal:
+          path: spec.egress[0].destination.ports[0]
+          value: 53
+      - equal:
+          path: spec.egress[1].protocol
+          value: TCP
+      - equal:
+          path: spec.egress[1].destination.namespaceSelector
+          value: "kubernetes.io/metadata.name == 'kube-system'"
+      - equal:
+          path: spec.egress[1].destination.ports[0]
+          value: 53
+
+  - it: GNP DNS allow 的 namespace 跟隨 networkPolicy.kubeSystemNamespace（GNP 复用 NP 值，單一資料來源）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+      networkPolicy.kubeSystemNamespace: coredns
+    asserts:
+      - equal:
+          path: spec.egress[0].destination.namespaceSelector
+          value: "kubernetes.io/metadata.name == 'coredns'"
+
+  - it: GNP egress 拒絕郵件埠與 UDP 放大埠（在同租戶 allow 之前，維持舊版「無條件擋郵件埠」語意）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[2].action
+          value: Deny
+      - equal:
+          path: spec.egress[2].protocol
+          value: TCP
+      - equal:
+          path: spec.egress[2].destination.ports[0]
+          value: 25
+      - equal:
+          path: spec.egress[2].destination.ports[2]
+          value: 587
+      - equal:
+          path: spec.egress[3].protocol
+          value: UDP
+      - equal:
+          path: spec.egress[3].destination.ports[0]
+          value: 19
+
+  - it: GNP egress 允許同租戶 namespace（置於 CIDR deny 之前：Pod IP 落於 Pod CIDR，同 ns 互通不被誤擋）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[4].action
+          value: Allow
+      - equal:
+          path: spec.egress[4].destination.namespaceSelector
+          value: platform.hwyuan.uk/tenant == 'alice'
+
+  - it: GNP egress 拒絕 169.254.0.0/16（含 IMDS），最後以 Allow 基準收尾（網際網路出站）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: spec.egress[5].action
+          value: Deny
+      - equal:
+          path: spec.egress[5].destination.nets[0]
+          value: 169.254.0.0/16
+      - equal:
+          path: spec.egress[6]
+          value:
+            action: Allow
+
+  - it: GNP 拒絕自訂 deniedNets（portal-api 注入叢集 Pod／Service／VPC CIDR，擋跨 ns／跨 VPC）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    values:
+      - fixtures/gnp-custom-denied-nets.yaml
+    asserts:
+      - equal:
+          path: spec.egress[5].destination.nets[1]
+          value: 10.42.0.0/16
+      - equal:
+          path: spec.egress[5].destination.nets[2]
+          value: 10.43.0.0/16
+
+  - it: GNP apiVersion 預設為 projectcalico.org/v3（標準 Calico）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+    asserts:
+      - equal:
+          path: apiVersion
+          value: projectcalico.org/v3
+
+  - it: GNP apiVersion 可設為 crd.projectcalico.org/v1（canal 環境，WORKPKG-BZ 新发现 ①）
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+      calicoGlobalPolicy.apiGroup: crd.projectcalico.org/v1
+    asserts:
+      - equal:
+          path: apiVersion
+          value: crd.projectcalico.org/v1
+      - equal:
+          path: kind
+          value: GlobalNetworkPolicy
+
+  - it: calicoGlobalPolicy.apiGroup 留空（null）時回落預設 projectcalico.org/v3
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+      calicoGlobalPolicy.apiGroup: null
+    asserts:
+      - equal:
+          path: apiVersion
+          value: projectcalico.org/v3
+
+  - it: calicoGlobalPolicy.enabled=false（平台已有全域 GNP）時不产生
+    template: globalnetworkpolicy.yaml
+    set:
+      tenant: alice
+      calicoGlobalPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

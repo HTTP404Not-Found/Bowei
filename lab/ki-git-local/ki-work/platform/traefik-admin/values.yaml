@@ -1,0 +1,19 @@
+# 任務 1.6a 背景記錄（本目錄非 helm 渲染，無 chart values；此檔為參數與決策記錄）。
+# 【未 apply】Lab 叢集 API 無法連線。
+entrypoint: websecure            # 既有 platform/traefik：websecure :8443
+host: admin.hwyuan.uk
+auth:
+  type: basicAuth                # DoD 主路径為 ALB authenticate-cognito（Terraform 職責）；
+                                 # Traefik 側 basicAuth 為第二層防線（【推定】）
+  secret: admin-basic-auth       # htpasswd Secret，外部建立、不入 Git
+  realm: "Restricted - hwyuan admin"
+rateLimit:
+  average: 30                    # 【推定】admin 較嚴格
+  burst: 60
+  ipStrategyDepth: 1             # 【推定】ALB 為第一层代理
+service:
+  name: traefik-admin            # 【推定】placeholder
+  port: 8443                     # DoD：Traefik-admin hostNetwork 8443
+crd:
+  source: traefik chart 43.3.0 crds/traefik.io_middlewares.yaml
+  note: 既有 platform/traefik 不含 CRD；此份為 repo 內唯一副本（traefik-security 共用）。

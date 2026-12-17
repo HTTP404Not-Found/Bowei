@@ -1,0 +1,23 @@
+{{- if and .Values.tenant .Values.stack .Values.limitRange.enabled -}}
+# 任務 1.61：容器預設資源請求／上限。
+# LimitRange API 的 default／defaultRequest 要 flat 資源標量，不可巢狀 {requests, limits}；
+# stack.flatResource 負責把舊版巢狀寫法展平（WORKPKG-AW 問題 A）。
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: stack-defaults
+  namespace: {{ include "stack.nsName" . }}
+  labels:
+    {{- include "stack.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      {{- with .Values.limitRange.default }}
+      default:
+        {{- include "stack.flatResource" (dict "res" . "prefer" "limits") | nindent 8 }}
+      {{- end }}
+      {{- with .Values.limitRange.defaultRequest }}
+      defaultRequest:
+        {{- include "stack.flatResource" (dict "res" . "prefer" "requests") | nindent 8 }}
+      {{- end }}
+{{- end -}}

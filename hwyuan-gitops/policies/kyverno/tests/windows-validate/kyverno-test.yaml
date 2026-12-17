@@ -1,0 +1,47 @@
+# 任務 2.17：windows-validate 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 情境：合法 Windows Pod（os.name=windows＋windows-2022 RuntimeClass、非特權、無 HostProcess）通過；
+# HostProcess、特權 Windows Pod、Linux Pod 誤用 windows-2022 RuntimeClass 被拒。
+# 2026-12-16 新增（工作包 R 補缺）。
+# 2026-12-16 更新（工作包 HS，見 docs/WORKPKG-HS.md）：政策已遷移為 policies.kyverno.io
+# ValidatingPolicy（CEL）。CEL 政策無 rule 名稱，results 僅以 policy＋resource 斷言
+# （同 tests/tenant-images/ 之 CEL 測試格式）；另補「非 t-* namespace 之 Windows Pod 不受
+# 管轄」與「initContainers HostProcess」兩個案例。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: windows-validate
+policies:
+  - ../../windows-validate.yaml
+resources:
+  - namespace.yaml
+  - resources-pass.yaml
+  - resources-deny.yaml
+results:
+  - policy: windows-validate
+    resources:
+      - win-ok
+    result: pass
+  - policy: windows-validate
+    resources:
+      - linux-ok
+    result: pass
+  - policy: windows-validate
+    resources:
+      - pass-non-tenant-ns
+    result: pass
+  - policy: windows-validate
+    resources:
+      - deny-hostprocess
+    result: fail
+  - policy: windows-validate
+    resources:
+      - deny-privileged
+    result: fail
+  - policy: windows-validate
+    resources:
+      - deny-linux-wrong-rc
+    result: fail
+  - policy: windows-validate
+    resources:
+      - deny-hostprocess-init
+    result: fail

@@ -1,0 +1,108 @@
+suite: "stack chart BD 工作包（LimitRange flat 標量回規，WORKPKG-AW 問題 A）"
+release:
+  name: s-bd
+  namespace: t-alice--blog
+set:
+  tenant: alice
+  stack: blog
+tests:
+  # ── 預設 values：default／defaultRequest 必須是 flat 資源標量 ──
+  - it: "LimitRange 預設值為 flat 標量（default.cpu／default.memory）"
+    template: limitrange.yaml
+    asserts:
+      - equal:
+          path: kind
+          value: LimitRange
+      - equal:
+          path: metadata.name
+          value: stack-defaults
+      - equal:
+          path: metadata.namespace
+          value: t-alice--blog
+      - equal:
+          path: spec.limits[0].type
+          value: Container
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "1"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 1Gi
+      - equal:
+          path: spec.limits[0].defaultRequest.cpu
+          value: 100m
+      - equal:
+          path: spec.limits[0].defaultRequest.memory
+          value: 128Mi
+
+  - it: "LimitRange default／defaultRequest 不可含巢狀 requests／limits 鍵（API schema 回規）"
+    template: limitrange.yaml
+    asserts:
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+      - isNull:
+          path: spec.limits[0].defaultRequest.requests
+      - isNull:
+          path: spec.limits[0].defaultRequest.limits
+
+  # ── 舊版巢狀寫法向後相容：模板展平為 flat ──
+  - it: "舊版巢狀 {requests, limits} 寫法被展平：default 取 limits、defaultRequest 取 requests"
+    template: limitrange.yaml
+    set:
+      limitRange.default.requests.cpu: 250m
+      limitRange.default.requests.memory: 256Mi
+      limitRange.default.limits.cpu: "2"
+      limitRange.default.limits.memory: 2Gi
+      limitRange.defaultRequest.requests.cpu: 500m
+      limitRange.defaultRequest.requests.memory: 512Mi
+    asserts:
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "2"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 2Gi
+      - equal:
+          path: spec.limits[0].defaultRequest.cpu
+          value: 500m
+      - equal:
+          path: spec.limits[0].defaultRequest.memory
+          value: 512Mi
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+
+  # ── helm 深合并 null 殘留（WORKPKG-AW 的绕法形状）──
+  - it: "flat 值＋深合并 null 殘留（requests: null）時殘留鍵被剔除"
+    template: limitrange.yaml
+    set:
+      limitRange.default.requests: null
+      limitRange.default.limits: null
+      limitRange.default.cpu: "1"
+      limitRange.default.memory: 1Gi
+      limitRange.defaultRequest.requests: null
+      limitRange.defaultRequest.cpu: 100m
+      limitRange.defaultRequest.memory: 128Mi
+    asserts:
+      - equal:
+          path: spec.limits[0].default.cpu
+          value: "1"
+      - equal:
+          path: spec.limits[0].default.memory
+          value: 1Gi
+      - isNull:
+          path: spec.limits[0].default.requests
+      - isNull:
+          path: spec.limits[0].default.limits
+
+  # ── 開關 ──
+  - it: "limitRange.enabled=false 時不產生 LimitRange"
+    template: limitrange.yaml
+    set:
+      limitRange.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

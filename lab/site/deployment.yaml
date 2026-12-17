@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: hwyuan-site
+  name: hwyuan-site
+  namespace: site-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hwyuan-site
+  template:
+    metadata:
+      labels:
+        app: hwyuan-site
+    spec:
+      containers:
+      - image: nginx:1.27-alpine
+        name: nginx
+        ports:
+        - containerPort: 80
+        resources:
+          limits:
+            memory: 128Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        volumeMounts:
+        - mountPath: /usr/share/nginx/html
+          name: site
+          readOnly: true
+      tolerations:
+      - effect: NoSchedule
+        key: node.kubernetes.io/disk-pressure
+        operator: Exists
+      volumes:
+      - configMap:
+          items:
+          - key: 404.html
+            path: 404.html
+          - key: architecture.html
+            path: architecture.html
+          - key: assets__diagrams__app-states.svg
+            path: assets/diagrams/app-states.svg
+          - key: assets__diagrams__aws-overview.svg
+            path: assets/diagrams/aws-overview.svg
+          - key: assets__diagrams__build-phases.svg
+            path: assets/diagrams/build-phases.svg
+          - key: assets__diagrams__console-navigation.svg
+            path: assets/diagrams/console-navigation.svg
+          - key: assets__diagrams__control-node-recovery.svg
+            path: assets/diagrams/control-node-recovery.svg
+          - key: assets__diagrams__dedicated-node-lifecycle.svg
+            path: assets/diagrams/dedicated-node-lifecycle.svg
+          - key: assets__diagrams__deploy-compose.svg
+            path: assets/diagrams/deploy-compose.svg
+          - key: assets__diagrams__deploy-from-store.svg
+            path: assets/diagrams/deploy-from-store.svg
+          - key: assets__diagrams__diagrams.css
+            path: assets/diagrams/diagrams.css
+          - key: assets__diagrams__image-routing.svg
+            path: assets/diagrams/image-routing.svg
+          - key: assets__diagrams__nodes-and-allocation.svg
+            path: assets/diagrams/nodes-and-allocation.svg
+          - key: assets__diagrams__platform-cicd.svg
+            path: assets/diagrams/platform-cicd.svg
+          - key: assets__diagrams__public-entrypoints.svg
+            path: assets/diagrams/public-entrypoints.svg
+          - key: assets__diagrams__rebalancing.svg
+            path: assets/diagrams/rebalancing.svg
+          - key: assets__diagrams__shared-pool-autoscaling.svg
+            path: assets/diagrams/shared-pool-autoscaling.svg
+          - key: assets__diagrams__tenant-isolation.svg
+            path: assets/diagrams/tenant-isolation.svg
+          - key: assets__favicon.svg
+            path: assets/favicon.svg
+          - key: assets__fonts__OFL.txt
+            path: assets/fonts/OFL.txt
+          - key: assets__fonts__martian-mono-400.woff2
+            path: assets/fonts/martian-mono-400.woff2
+          - key: assets__fonts__martian-mono-600.woff2
+            path: assets/fonts/martian-mono-600.woff2
+          - key: assets__site.css
+            path: assets/site.css
+          - key: index.html
+            path: index.html
+          - key: robots.txt
+            path: robots.txt
+          - key: status-report.html
+            path: status-report.html
+          - key: status-report.json
+            path: status-report.json
+          - key: status.html
+            path: status.html
+          name: hwyuan-site
+        name: site

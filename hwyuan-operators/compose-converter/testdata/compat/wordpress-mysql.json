@@ -1,0 +1,89 @@
+{
+  "name": "fixture-wordpress-mysql",
+  "networks": {
+    "default": {
+      "name": "fixture-wordpress-mysql_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "wordpress",
+        "MYSQL_PASSWORD": "placeholder-not-a-real-secret",
+        "MYSQL_ROOT_PASSWORD": "placeholder-not-a-real-secret",
+        "MYSQL_USER": "wordpress"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "localhost"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 5
+      },
+      "image": "mysql:8.0",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ]
+    },
+    "wordpress": {
+      "command": null,
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "WORDPRESS_DB_HOST": "db:3306",
+        "WORDPRESS_DB_NAME": "wordpress",
+        "WORDPRESS_DB_PASSWORD": "placeholder-not-a-real-secret",
+        "WORDPRESS_DB_USER": "wordpress"
+      },
+      "image": "wordpress:6.6-php8.3-apache",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "wp_data",
+          "target": "/var/www/html",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "fixture-wordpress-mysql_db_data"
+    },
+    "wp_data": {
+      "name": "fixture-wordpress-mysql_wp_data"
+    }
+  }
+}

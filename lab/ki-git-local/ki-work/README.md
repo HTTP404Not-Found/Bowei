@@ -1,0 +1,61 @@
+# hwyuan-gitops
+
+hwyuan 平台的 Argo CD GitOps 骨架與准入政策（Kyverno／VAP）YAML。
+本 repo 是 cluster 期望狀態的單一來源：`bootstrap/` 手動 apply 一次，之後全部由 Argo CD 自行管理。
+
+## 元件清單
+
+| 目錄 | 內容 | 說明 |
+|---|---|---|
+| `bootstrap/` | `root-app.yaml`、`applicationset-platform.yaml`、`appproject-tenants.yaml` | 唯一手動 apply 的 root app；ApplicationSet 以 git directory generator 自動展開 `platform/*`；AppProject 界定租戶範圍 |
+| `platform/argocd/` | Argo CD 安裝佔位 | 目前為 placeholder，values 待補強 placement |
+| `platform/traefik/` | Ingress 入口 | Traefik 安裝佔位 |
+| `platform/kyverno/`、`platform/kyverno-policies/` | 政策引擎 | Kyverno 安裝與政策下發 |
+| `platform/validating-admission-policies/` | VAP 下發 | 對應 `policies/vap/` 的 8 條規則 |
+| `platform/external-secrets/` | 密鑰同步 | ESO 安裝佔位 |
+| `platform/kube-prometheus-stack/` | 監控 | Prometheus／Grafana stack |
+| `platform/loki/` | 日誌 | 日誌聚合 |
+| `platform/cluster-autoscaler/` | 節點自動擴容 | autoscaler |
+| `platform/descheduler/` | 重新平衡 | descheduler |
+| `platform/velero/` | 備份 | Phase 2 新增 |
+| `platform/system-upgrade-controller/` | 節點升級 | Phase 2 新增 |
+| `platform/external-dns/` | DNS | Phase 2 新增 |
+| `platform/usage-dashboard/` | 用量儀表板 | Phase 2 新增 |
+| `platform/opencost/` | 成本 | Phase 2 新增 |
+| `policies/kyverno/` | Kyverno 政策＋CLI 測試 | shared-pool mutate／validate、tenant-images，含 `tests/` 測試目錄 |
+| `policies/vap/` | ValidatingAdmissionPolicy | 映像來源與 digest、runtimeClassName、節點選擇、host namespaces、hostPort、privileged、Kata annotation、Service 類型，各附 Binding（failurePolicy: Fail、Deny） |
+
+## 目錄結構
+
+```
+hwyuan-gitops/
+├── bootstrap/            # root app + ApplicationSet + AppProject（手動 apply 這層）
+├── platform/             # 15 個平台元件子目錄，各含 kustomization.yaml
+│   ├── argocd/  traefik/  kyverno/  kyverno-policies/
+│   ├── validating-admission-policies/  external-secrets/
+│   ├── kube-prometheus-stack/  loki/  cluster-autoscaler/
+│   ├── descheduler/  velero/  system-upgrade-controller/
+│   ├── external-dns/  usage-dashboard/  opencost/
+├── policies/
+│   ├── kyverno/          # 政策 YAML + tests/（kyverno test 案例）
+│   └── vap/              # ValidatingAdmissionPolicy + Binding
+├── .github/workflows/    # validate.yml CI
+├── STATUS.md             # 逐條 DoD 狀態
+├── STATUS-PHASE2.md      # Phase 2 平台元件狀態
+├── STATUS-PHASE2-OP.md   # Phase 2 營運元件狀態
+├── VERIFY.md             # 驗證紀錄
+├── KYVERNO-CLI-TESTS.md  # Kyverno CLI 測試結果
+└── VAP-FIX.md            # VAP CEL 修正紀錄
+```
+
+## 測試方式
+
+1. **YAML 解析（yq）**：全部 `.yaml`／`.yml` 以 `yq eval '.'` 驗證可解析。
+2. **Kustomize build**：每個含 `kustomization.yaml` 的目錄跑 `kubectl kustomize <dir>`，全數可 build。
+3. **Kyverno CLI 測試**：`cd policies/kyverno && kyverno test tests/<案例>/`（CLI 固定 **v1.19.2**，因政策為 kyverno.io/v1 legacy 型，v1.20 已移除其執行支援）。
+4. **CI**：`.github/workflows/validate.yml` 於 push／PR 自動執行上述三步。
+
+## 部署備註
+
+- 手動 apply 僅限 `bootstrap/root-app.yaml`；repoURL 為 placeholder（`REPLACE_OWNER`），推送前須替換。
+- 政策與 VAP 已於 lab cluster 單獨 apply 驗證（見 `VAP-FIX.md`）。

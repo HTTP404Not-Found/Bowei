@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t-shared1
+  labels:
+    platform.hwyuan.uk/tier: shared
+    platform.hwyuan.uk/tenant: t-shared1

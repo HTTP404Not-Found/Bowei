@@ -1,0 +1,10 @@
+[PASS] 1-list-before — managed apps=0
+[PASS] 2-diff-missing — {'missing': 1, 'orphan': 0, 'drift': 0, 'actions': 1}
+[PASS] 3-dry-run-apply — --dry-run=server 通过
+[PASS] 4-create-list-roundtrip — actual=iu138-rehearsal--probe image=nginx:1.27-rehearsal replicas=1 values={'os': 'linux', 'workpackage': 'IU'} sync=Unknown health=Unknown
+[PASS] 5-converged-after-create
+[PASS] 6a-drift-detected — {'missing': 0, 'orphan': 0, 'drift': 1, 'actions': 1}
+[PASS] 6b-converged-after-update
+[PASS] 7-delete-gone — managed apps left=0
+
+ALL PASS (8 checks)

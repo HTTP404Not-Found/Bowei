@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whoami
+  labels:
+    app: whoami
+spec:
+  replicas: 2
+  # RH1（2026-12-17）：required podAntiAffinity＋replicas=2＋shared pool 僅 2 節點時，
+  # maxSurge>0 會 deadlock（新 RS 的 surge pod 被舊 pod 的 anti-affinity 擋死、rollout 卡住，
+  # 見 WORKPKG-RH1）。maxSurge=0/maxUnavailable=1 讓舊 pod 先退出、新 pod 再排程。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: whoami
+  template:
+    metadata:
+      labels:
+        app: whoami
+    spec:
+      # WORKPKG-BG2（2026-12-17，落地 WORKPKG-W6 §10.3 路徑 2）：pod 級 sysctl 覆蓋節點
+      # containerd enable_unprivileged_ports 預設 → worker-kvm drop-in 改 false（sysbox 可用）
+      # 時仍可綁 :80；true 基線下與節點預設同值、行為不變。集群升級後需重驗 kubelet
+      # safe sysctl 清單（v1.37.3+rke2r1 實測直接接受，見 docs/evaluations/sysbox.md §11）。
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      # 排在工作節點（shared pool），不佔控制節點資源
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-restriction.kubernetes.io/pool
+                    operator: In
+                    values:
+                      - shared
+        # BL-014 同源硬化（WORKPKG-FT）：兩副本分開節點，避免共享 pool 節點重排後兩 pod 同節點。
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: whoami
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: whoami
+          image: traefik/whoami:v1.10.2
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            # BL-017：traefik/whoami:v1.10.2 映像以 root（UID 0）執行、無非 root 變體；
+            # 原 runAsNonRoot: true 會使 kubelet 拒絕啟動（CreateContainerConfigError）。
+            # 改為明確 false（與 WORKPKG-BN live patch 一致），其餘硬化維持不變。
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault

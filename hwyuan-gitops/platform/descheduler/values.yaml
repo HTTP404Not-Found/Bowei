@@ -1,0 +1,43 @@
+# 任務 1.51：descheduler（policy 依 architecture.md 介面定義 14；thresholds 為【推定】待實測）
+# chart: descheduler/descheduler 0.37.0（CronJob 模式，每 2 分鐘）
+# BE 修補（WORKPKG-BE.md）：DefaultEvictor 補 labelSelector，對齊 generic-app chart 1.52
+#   的搬移標籤 platform.hwyuan.uk/rebalance: allowed（architecture.md:604/1036）。
+#   v0.37.0 DefaultEvictorArgs 支援 labelSelector（pkg/framework/plugins/defaultevictor/types.go）。
+#   契約其餘差異（metricsProviders、Deployment 模式、nodeSelector、topologySpread 插件）
+#   屬 AM 未解決第 2/5 點，留待上游工作包，本包不動。
+deschedulerPolicy:
+  profiles:
+    - name: ProfileRebalance
+      pluginConfig:
+        - name: DefaultEvictor
+          args:
+            labelSelector:
+              matchLabels:
+                platform.hwyuan.uk/rebalance: "allowed"
+            podProtections:
+              defaultDisabled:
+                - "PodsWithLocalStorage"
+              extraEnabled:
+                - "PodsWithPVC"
+        - name: RemoveDuplicates
+          args: {}
+        - name: LowNodeUtilization
+          args:
+            thresholds:
+              cpu: 60
+              memory: 60
+              pods: 60
+            targetThresholds:
+              cpu: 80
+              memory: 80
+              pods: 80
+kindSelector:
+  excludedNamespaces:
+    - kube-system
+    - kube-node-lease
+    - kube-public
+    - kyverno
+    - argocd
+    - logging
+    - monitoring
+deschedulingInterval: 5m

@@ -1,0 +1,104 @@
+# WORKPKG-KA：promtail DaemonSet
+# 排程規則（对应 1.10 DoD「收集代理不得在租戶專屬節點上執行」）：
+#   - nodeAffinity requiredDuringScheduling：node-restriction.kubernetes.io/pool
+#     NotIn [dedicated, dedicated-x86, dedicated-gpu, dedicated-arm64, dedicated-windows-2022]
+#     → 租戶專屬池節點一律不排；目前集群 5 節點均為 shared／無池標籤，全覆蓋。
+#   - tolerations：容忍 control-plane taint，讓 control plane 日誌也被收集。
+#   - hostPath 只讀挂载 /var/log（日志）與 /var/lib/docker/containers（軟鏈備援）；
+#     positions 用 emptyDir（節點重啟後重掃，可接受）。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: promtail
+  namespace: logging
+  labels:
+    app.kubernetes.io/name: promtail
+    app.kubernetes.io/component: log-collector
+    hwyuan.uk/workpkg: KA
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: promtail
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: promtail
+        app.kubernetes.io/component: log-collector
+        hwyuan.uk/workpkg: KA
+    spec:
+      serviceAccountName: promtail
+      terminationGracePeriodSeconds: 30
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-restriction.kubernetes.io/pool
+                    operator: NotIn
+                    values:
+                      - dedicated
+                      - dedicated-x86
+                      - dedicated-gpu
+                      - dedicated-arm64
+                      - dedicated-windows-2022
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-restriction.kubernetes.io/pool
+          operator: Equal
+          value: shared
+          effect: NoSchedule
+      containers:
+        - name: promtail
+          image: docker.io/grafana/promtail:3.6.11
+          args:
+            - -config.file=/etc/promtail/config.yml
+          env:
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - containerPort: 3100
+              name: http-metrics
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+          volumeMounts:
+            - name: config
+              mountPath: /etc/promtail
+              readOnly: true
+            - name: run-promtail
+              mountPath: /run/promtail
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            - name: varlibdockercontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+          resources:
+            requests:
+              # control-plane 節點 CPU requests 已 1585m/1600m（99%），request 必須 ≤15m 才可排入
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: promtail-config
+        - name: run-promtail
+          emptyDir: {}
+        - name: varlog
+          hostPath:
+            path: /var/log
+        - name: varlibdockercontainers
+          hostPath:
+            path: /var/lib/docker/containers

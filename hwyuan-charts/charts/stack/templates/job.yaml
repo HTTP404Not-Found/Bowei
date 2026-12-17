@@ -1,0 +1,75 @@
+{{- if and .Values.tenant .Values.stack -}}
+{{- include "stack.validateNetworkModes" $ -}}
+{{- include "stack.validateDockerSocket" $ -}}
+{{- range $svcName, $svc := .Values.services }}
+{{/* 1.60：sidecar（network_mode: service:<名稱>）不单独产生 Job */}}
+{{- if eq (include "stack.networkModeService" $svc) "" }}
+{{- if eq (include "stack.isJob" (dict "services" $.Values.services "name" $svcName)) "true" }}
+{{- $wave := include "stack.wave" (dict "services" $.Values.services "name" $svcName "depth" 0) | int }}
+---
+# 任務 1.58：service_completed_successfully 的依赖（或 mode: job）→ Job；
+# Argo CD 等 Job 完成（Healthy）後才部署下一個 wave
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $svcName }}
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $svcName }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $wave | quote }}
+spec:
+  backoffLimit: {{ $svc.backoffLimit | default 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $svcName }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        {{- range $net := $svc.networks | default list }}
+        platform.hwyuan.uk/network-{{ $net }}: "true"
+        {{- end }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with $.Values.runtimeClassName }}
+      runtimeClassName: {{ . | quote }}
+      {{- end }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: {{ $svc.restartPolicy | default "OnFailure" }}
+      containers:
+        - name: {{ $svcName }}
+          image: {{ include "stack.image" $svc.image | quote }}
+          {{- with $svc.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $svc.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $svc.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- include "stack.resources" $svc.resources | nindent 10 }}
+          {{- if $svc.volumes }}
+          volumeMounts:
+            {{- range $svc.volumes }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath | quote }}
+            {{- end }}
+          {{- end }}
+      volumes:
+        {{- range $svc.volumes | default list }}
+        - name: {{ .name }}
+          persistentVolumeClaim:
+            claimName: {{ .name }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}

@@ -1,0 +1,9 @@
+# 任務 2.5：租戶用量儀表板資料層骨架（CPU、記憶體、流量、費用）。
+# 由 bootstrap/applicationset-platform.yaml 自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - queries-configmap.yaml
+# 前端（入口網站顯示）屬於 portal 範疇；本目錄僅提供資料層
+# （PromQL/Loki 查詢樣板與費用資料來源設定），見 README 註記。

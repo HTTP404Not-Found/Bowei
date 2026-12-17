@@ -1,0 +1,29 @@
+[project]
+name = "tenant-backup-api"
+version = "0.1.0"
+description = "hwyuan 任務 2.1a：租戶自助備份 API 骨架（Velero Backup/Restore CR 封装＋配額＋稽核；離線可測）"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.110",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    # WORKPKG-NY：test_real_kube.py／test_delete_dbr.py 的離線 fake 測試需要
+    # kubernetes 套件才會執行（此前 importorskip 導致 CI 默默 skip）；
+    # 測試本身注入 FakeCustomObjectsApi，不安裝也可跑、但不會驗證到 real_kube.py。
+    "kubernetes>=28.0",
+]
+
+[tool.setuptools]
+# 明確宣告套件，避免 flat-layout 自動探索把同層的 manifests/ 也當成 top-level package
+# （pip install -e ".[dev]" 會因 "Multiple top-level packages discovered" 失敗）。
+packages = ["tenant_backup_api"]
+
+[tool.pytest.ini_options]
+# 讓從 repo 根（hwyuan-operators/）執行 pytest 時，import 得到本元件原始碼。
+pythonpath = ["."]
+testpaths = ["tests"]

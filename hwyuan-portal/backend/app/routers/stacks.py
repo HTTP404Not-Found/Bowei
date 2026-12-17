@@ -1,0 +1,394 @@
+"""Stack API (task 1.62).
+
+A stack is a named multi-service definition owned by a tenant:
+{"services": [...], "volumes": [...]}. This API manages the record and
+conversion; cluster-side deployment is the reconciler's job (1.22/1.57).
+
+Endpoints:
+- POST  /v1/stacks:convert            docker-compose JSON -> stack definition
+- POST  /v1/stacks                    create
+- GET   /v1/stacks                    list
+- GET   /v1/stacks/{id}               read
+- PATCH /v1/stacks/{id}:update        update (audit-logged)
+- POST  /v1/stacks/{id}:diff          diff vs a candidate definition
+- GET   /v1/stacks/{id}/compose.yaml  export as docker-compose YAML
+- DELETE /v1/stacks/{id}              soft delete; requires
+                                      confirm_persistent_volumes=true when
+                                      the stack has persistent volumes
+"""
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse
+from sqlalchemy.orm import Session
+
+import yaml
+
+from app.auth import CurrentPrincipal
+from app.db import get_db
+from app.models import AuditLog, Stack, Tenant
+from app.schemas import (
+    StackCreate,
+    StackDeleteOut,
+    StackDiffOut,
+    StackOut,
+    StackUpdate,
+)
+
+router = APIRouter(prefix="/v1/stacks", tags=["stacks"])
+# Separate router so the path is exactly /v1/stacks:convert (the prefixed
+# router would produce /v1/stacks/convert).
+convert_router = APIRouter(tags=["stacks"])
+
+
+def _get_tenant_for(principal, db: Session) -> Tenant:
+    tenant = (
+        db.query(Tenant).filter(Tenant.cognito_sub == principal.sub).one_or_none()
+    )
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="租戶尚未建立")
+    return tenant
+
+
+def _get_stack(db: Session, tenant: Tenant, stack_id: str) -> Stack:
+    stack = (
+        db.query(Stack)
+        .filter(
+            Stack.id == stack_id,
+            Stack.tenant_id == tenant.id,
+            Stack.deleted_at.is_(None),
+        )
+        .one_or_none()
+    )
+    if stack is None:
+        raise HTTPException(status_code=404, detail="堆疊不存在")
+    return stack
+
+
+def _validate_services(services: list) -> None:
+    names = [s["name"] for s in services]
+    if len(names) != len(set(names)):
+        raise HTTPException(status_code=400, detail="服務名稱不可重複")
+    for svc in services:
+        for dep in svc.get("depends_on", []) or []:
+            if dep not in names:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"depends_on 指向不存在的服務：{dep}",
+                )
+
+
+# ---------- convert (1.62) ----------
+@convert_router.post("/v1/stacks:convert")
+def convert_compose(
+    body: dict,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    """Convert a docker-compose style JSON body into a stack definition.
+
+    Input: {"services": {"web": {"image": ..., "environment": {...}, ...}},
+            "volumes": {"data": {...}}}
+    Output: {"services": [...], "volumes": [...]}
+    """
+    _get_tenant_for(principal, db)
+    compose_services = body.get("services") or {}
+    if not isinstance(compose_services, dict) or not compose_services:
+        raise HTTPException(status_code=400, detail="compose 缺少 services")
+
+    services = []
+    for name, spec in compose_services.items():
+        spec = spec or {}
+        env = spec.get("environment") or {}
+        if isinstance(env, list):
+            env = dict(item.split("=", 1) for item in env if "=" in item)
+        services.append(
+            {
+                "name": name,
+                "image": spec.get("image", ""),
+                "replicas": int(spec.get("deploy", {}).get("replicas", 1) or 1)
+                if isinstance(spec.get("deploy"), dict)
+                else int(spec.get("scale", 1) or 1),
+                "cpu_millicores": 250,
+                "memory_mb": 256,
+                "command": spec.get("command") or None,
+                "env": {str(k): str(v) for k, v in env.items()},
+                "depends_on": spec.get("depends_on") or [],
+            }
+        )
+    volumes = []
+    for vname in (body.get("volumes") or {}):
+        volumes.append({"name": vname, "size_mb": 1024, "persistent": True})
+
+    definition = {"services": services, "volumes": volumes}
+    _validate_services(services)
+    return definition
+
+
+# ---------- CRUD ----------
+@router.post("", response_model=StackOut, status_code=201)
+def create_stack(
+    body: StackCreate,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    _validate_services([s.model_dump() for s in body.services])
+
+    stack = Stack(
+        tenant_id=tenant.id,
+        name=body.name,
+        definition={
+            "services": [s.model_dump() for s in body.services],
+            "volumes": [v.model_dump() for v in body.volumes],
+        },
+        status="active",
+    )
+    db.add(stack)
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.create",
+            target=stack.name,
+            detail={"services": len(body.services)},
+        )
+    )
+    db.commit()
+    db.refresh(stack)
+    return stack
+
+
+@router.get("", response_model=list[StackOut])
+def list_stacks(
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    return (
+        db.query(Stack)
+        .filter(Stack.tenant_id == tenant.id, Stack.deleted_at.is_(None))
+        .order_by(Stack.created_at)
+        .all()
+    )
+
+
+@router.get("/{stack_id}", response_model=StackOut)
+def get_stack(
+    stack_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    return _get_stack(db, tenant, stack_id)
+
+
+# ---------- update ----------
+@router.patch("/{stack_id}:update", response_model=StackOut)
+def update_stack(
+    stack_id: str,
+    body: StackUpdate,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+
+    current = stack.definition or {}
+    cur_services = {s["name"]: s for s in current.get("services", [])}
+    cur_volumes = {v["name"]: v for v in current.get("volumes", [])}
+
+    added: list[str] = []
+    removed: list[str] = []
+    changed: list[str] = []
+    unchanged: list[str] = []
+    if body.services is not None:
+        services = [s.model_dump() for s in body.services]
+        _validate_services(services)
+        new_services = {s["name"]: s for s in services}
+        # 1.62: only services whose definition actually changed are
+        # re-synced; unchanged entries keep their existing record.
+        added = sorted(set(new_services) - set(cur_services))
+        removed = sorted(set(cur_services) - set(new_services))
+        for name in sorted(set(cur_services) & set(new_services)):
+            (changed if cur_services[name] != new_services[name] else unchanged).append(name)
+        stack.definition = {**stack.definition, "services": services}
+
+    retained_volumes: list[str] = []
+    if body.volumes is not None:
+        volumes = [v.model_dump() for v in body.volumes]
+        new_volume_names = {v["name"] for v in volumes}
+        # 1.62: named volume data is retained — persistent volumes dropped
+        # from the definition are recorded here, never purged by an update.
+        retained_volumes = sorted(
+            n for n in set(cur_volumes) - new_volume_names if cur_volumes[n].get("persistent")
+        )
+        stack.definition = {
+            **stack.definition,
+            "volumes": volumes,
+            "retained_volumes": sorted(
+                set(stack.definition.get("retained_volumes", [])) | set(retained_volumes)
+            ),
+        }
+
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.update",
+            target=stack.id,
+            detail={
+                "added": added,
+                "removed": removed,
+                "changed": changed,
+                "unchanged": unchanged,
+                "retained_volumes": retained_volumes,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(stack)
+    return stack
+
+
+# ---------- diff ----------
+@router.post("/{stack_id}:diff", response_model=StackDiffOut)
+def diff_stack(
+    stack_id: str,
+    body: StackUpdate,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+
+    current = stack.definition or {}
+    cur_services = {s["name"]: s for s in current.get("services", [])}
+    new_services = (
+        {s.name: s.model_dump() for s in body.services}
+        if body.services is not None
+        else cur_services
+    )
+    cur_volumes = {v["name"] for v in current.get("volumes", [])}
+    new_volumes = (
+        {v.name for v in body.volumes} if body.volumes is not None else cur_volumes
+    )
+
+    added = sorted(set(new_services) - set(cur_services))
+    removed = sorted(set(cur_services) - set(new_services))
+    changed = []
+    for name in sorted(set(cur_services) & set(new_services)):
+        if cur_services[name] != new_services[name]:
+            changed.append(
+                {
+                    "name": name,
+                    "before": cur_services[name],
+                    "after": new_services[name],
+                }
+            )
+    diff = StackDiffOut(
+        stack_id=stack.id,
+        added=added,
+        removed=removed,
+        changed=changed,
+        volume_added=sorted(new_volumes - cur_volumes),
+        volume_removed=sorted(cur_volumes - new_volumes),
+    )
+    # 工作包 NZ（1.62 DoD「所有操作寫入 audit_logs」）：diff 也是操作之一。
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.diff",
+            target=stack.id,
+            detail={
+                "added": added,
+                "removed": removed,
+                "changed_names": [c["name"] for c in changed],
+            },
+        )
+    )
+    db.commit()
+    return diff
+
+
+# ---------- compose export ----------
+@router.get("/{stack_id}/compose.yaml", response_class=PlainTextResponse)
+def export_compose(
+    stack_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+
+    services = {}
+    for svc in (stack.definition or {}).get("services", []):
+        entry: dict = {"image": svc.get("image", "")}
+        if svc.get("command"):
+            entry["command"] = svc["command"]
+        if svc.get("env"):
+            entry["environment"] = svc["env"]
+        if svc.get("depends_on"):
+            entry["depends_on"] = svc["depends_on"]
+        if svc.get("replicas", 1) > 1:
+            entry["deploy"] = {"replicas": svc["replicas"]}
+        services[svc["name"]] = entry
+
+    volumes = {
+        v["name"]: None for v in (stack.definition or {}).get("volumes", [])
+    }
+    doc = {"services": services}
+    if volumes:
+        doc["volumes"] = volumes
+    # 工作包 NZ（1.62 DoD「所有操作寫入 audit_logs」）：匯出 compose 也是操作之一。
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.export",
+            target=stack.id,
+            detail={"services": sorted(services), "volumes": sorted(volumes)},
+        )
+    )
+    db.commit()
+    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+
+
+# ---------- delete ----------
+@router.delete("/{stack_id}", response_model=StackDeleteOut)
+def delete_stack(
+    stack_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+    confirm_persistent_volumes: bool = Query(default=False),
+):
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+
+    persistent = [
+        v["name"]
+        for v in (stack.definition or {}).get("volumes", [])
+        if v.get("persistent")
+    ]
+    if persistent and not confirm_persistent_volumes:
+        raise HTTPException(
+            status_code=409,
+            detail="此堆疊含持久卷，必須以 confirm_persistent_volumes=true 確認刪除",
+        )
+
+    from datetime import datetime, timezone
+
+    stack.deleted_at = datetime.now(timezone.utc)
+    stack.status = "deleted"
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.delete",
+            target=stack.id,
+            detail={"persistent_volumes": persistent},
+        )
+    )
+    db.commit()
+    return StackDeleteOut(
+        stack_id=stack.id, deleted=True, persistent_volumes=persistent
+    )

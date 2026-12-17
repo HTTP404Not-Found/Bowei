@@ -1,0 +1,58 @@
+{
+  "name": "fixture-traefik",
+  "networks": {
+    "default": {
+      "name": "fixture-traefik_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "reverse-proxy": {
+      "command": [
+        "--providers.docker=true",
+        "--providers.docker.exposedbydefault=false",
+        "--entrypoints.web.address=:80",
+        "--entrypoints.websecure.address=:443"
+      ],
+      "entrypoint": null,
+      "image": "traefik:v3.1",
+      "labels": {
+        "traefik.enable": "true"
+      },
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 443,
+          "published": "443",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/var/run/docker.sock",
+          "target": "/var/run/docker.sock",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ]
+    }
+  }
+}

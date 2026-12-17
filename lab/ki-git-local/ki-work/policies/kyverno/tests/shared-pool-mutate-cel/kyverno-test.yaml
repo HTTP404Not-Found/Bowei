@@ -1,0 +1,49 @@
+# 任務 1.17（遷移／WORKPKG-HE）：shared-pool-mutate-cel MutatingPolicy CLI 測試。
+# 格式：cli.kyverno.io/v1alpha1 Test（同上游 test/cli/test-mutating-policy/mutating-label）。
+# namespaceSelector（tier=shared）經 values.namespaceSelector 提供——CLI v1.20.0 限制：
+# clusterResources／resources 提供的 Namespace 不會解析 namespaceSelector（實測 he-diag2 變體 D），
+# 須用 values 機制（同 legacy tests 寫法）。clusterresources.yaml 保留未引用（不刪檔）。
+# 斷言：isMutatingPolicy＋patchedResources 全量比對（上游 mutate-existing 模式）。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-pool-mutate-cel
+policies:
+  - ../../shared-pool-mutate-cel.yaml
+values:
+  namespaceSelector:
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+resources:
+  - resources.yaml
+results:
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: shared-pool-mutate-cel
+    resources:
+      - t-shared1/shared-minimal
+    patchedResources: expected-shared-minimal.yaml
+    result: pass
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: shared-pool-mutate-cel
+    resources:
+      - t-shared1/shared-with-runc
+    patchedResources: expected-shared-with-runc.yaml
+    result: pass
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: shared-pool-mutate-cel
+    resources:
+      - t-shared1/shared-with-nodeselector
+    patchedResources: expected-shared-with-nodeselector.yaml
+    result: pass
+  - isMutatingPolicy: true
+    kind: Pod
+    policy: shared-pool-mutate-cel
+    resources:
+      - t-shared1/shared-with-toleration
+    patchedResources: expected-shared-with-toleration.yaml
+    result: pass

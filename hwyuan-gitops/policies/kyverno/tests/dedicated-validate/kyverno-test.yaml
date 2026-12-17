@@ -1,0 +1,34 @@
+# 任務 1.18：dedicated-validate 的 Kyverno CLI 測試案例（cli.kyverno.io/v1alpha1 Test）。
+# 情境：nodeSelector 指向自己租戶通過；跨租戶 nodeSelector 與 nodeName 被拒。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: dedicated-validate
+policies:
+  - ../../dedicated-validate.yaml
+resources:
+  - namespace.yaml
+  - resources-pass.yaml
+  - resources-deny.yaml
+values:
+  namespaceSelector:
+    - name: t-dedicated1
+      labels:
+        platform.hwyuan.uk/tier: dedicated
+        platform.hwyuan.uk/tenant: t-dedicated1
+results:
+  - policy: dedicated-validate
+    rule: node-selector-own-tenant-only
+    resources:
+      - dedicated-ok
+    result: pass
+  - policy: dedicated-validate
+    rule: node-selector-own-tenant-only
+    resources:
+      - deny-cross-tenant
+    result: fail
+  - policy: dedicated-validate
+    rule: deny-nodename
+    resources:
+      - deny-nodename
+    result: fail

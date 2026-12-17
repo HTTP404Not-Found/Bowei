@@ -1,0 +1,13 @@
+apiVersion: v2
+name: stack
+description: hwyuan.uk docker-compose 堆疊 chart（任務 1.58–1.61：逐服務資源＋同名 headless Service、depends_on→sync wave、具名卷→PVC、自訂 networks→NetworkPolicy、t-<user>--<stack> namespace）
+type: application
+# 版本規則：major 對應平台相容性；minor 對應 values 新增；patch 對應模板修正
+version: 0.3.1
+appVersion: "1.0.0"
+keywords:
+  - hwyuan
+  - stack
+  - compose
+maintainers:
+  - name: hwyuan platform

@@ -1,0 +1,37 @@
+# 【WORKPKG-EK】tenant-images「已配置狀態」enforcement 測試（DoD 1.18 覆盖保留）。
+# 【WORKPKG-GB 2026-12-16】本目錄以 fixture 範例值（123456789012／ap-northeast-1）獨立驗證；
+# 生產政策真實值（175827184138／us-west-2）的 enforcement 測試見 ../tenant-images/。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-images-configured
+policies:
+  - tenant-images-configured.yaml
+resources:
+  - resources-configured.yaml
+results:
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - images-ok-mirror
+    result: pass
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - images-ok-tenant
+    result: pass
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-no-digest
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-bad-prefix
+    result: fail
+  - policy: tenant-images
+    rule: image-source-and-digest
+    resources:
+      - deny-placeholder-image
+    result: fail

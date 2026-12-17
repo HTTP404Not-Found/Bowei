@@ -1,0 +1,6 @@
+# WORKPKG-MD：缩减 build context（Dockerfile 会 rm -rf node_modules 后 npm ci 重建；
+# .next 由 npm run build 产生）
+node_modules/
+.next/
+.git/
+npm-debug.log*

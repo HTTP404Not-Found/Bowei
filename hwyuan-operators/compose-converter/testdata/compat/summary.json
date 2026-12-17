@@ -1,0 +1,69 @@
+{
+  "fixtures": {
+    "gitea": {
+      "services": [
+        "db",
+        "server"
+      ],
+      "missing_vars": []
+    },
+    "grafana-prometheus": {
+      "services": [
+        "grafana",
+        "prometheus"
+      ],
+      "missing_vars": []
+    },
+    "minio": {
+      "services": [
+        "minio"
+      ],
+      "missing_vars": []
+    },
+    "mongo": {
+      "services": [
+        "mongo"
+      ],
+      "missing_vars": []
+    },
+    "nextcloud": {
+      "services": [
+        "db",
+        "nextcloud"
+      ],
+      "missing_vars": []
+    },
+    "nginx": {
+      "services": [
+        "web"
+      ],
+      "missing_vars": []
+    },
+    "postgres": {
+      "services": [
+        "db"
+      ],
+      "missing_vars": []
+    },
+    "redis": {
+      "services": [
+        "cache"
+      ],
+      "missing_vars": []
+    },
+    "traefik": {
+      "services": [
+        "reverse-proxy"
+      ],
+      "missing_vars": []
+    },
+    "wordpress-mysql": {
+      "services": [
+        "db",
+        "wordpress"
+      ],
+      "missing_vars": []
+    }
+  },
+  "errors": {}
+}

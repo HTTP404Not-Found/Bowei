@@ -1,0 +1,55 @@
+# 任務 1.2：platform/* 每個子目錄自動成為一個 Application。
+# 由 root-app（任務 1.1）管理 bootstrap/ 目錄時一併部署。
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    hwyuan.uk/task: "1.2"
+spec:
+  goTemplate: true
+  generators:
+    - git:
+        repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+        revision: main
+        directories:
+          - path: platform/*
+  template:
+    metadata:
+      name: "platform-{{.path.basename}}"
+      annotations:
+        hwyuan.uk/task: "1.2"
+    spec:
+      project: default # 【推定】平台元件用 default project；如需收斂可另建 platform AppProject
+      source:
+        repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+        targetRevision: main
+        path: "{{.path.path}}"
+      destination:
+        server: https://kubernetes.default.svc
+      # UA4a: platform-argocd 的 argocd-secret 由 Argo CD 运行时写入（admin.password／
+      # tls 等），git 端是空模板 → 不忽略則永久 OutOfSync。只影響同名資源。
+      ignoreDifferences:
+        - group: ""
+          kind: Secret
+          name: argocd-secret
+          jsonPointers:
+            - /data/admin.password
+            - /data/admin.passwordMtime
+            - /data/server.secretkey
+            - /data/tls.crt
+            - /data/tls.key
+        # W7b: ns traefik 由 traefik{,-admin,-security} 三 app 冪等宣告（WORKPKG-DL 設計）；
+        # .live 物件帶外部 kubectl apply 寫入的 app.kubernetes.io/instance label（git 內沒有，
+        # 且觀測到會變動）→ admin/security 永久 OutOfSync＋selfHeal  oscillation。
+        # 只忽略此 ns 的 label 漂移；kind/name 不符的資源不受影響。
+        - group: ""
+          kind: Namespace
+          name: traefik
+          jsonPointers:
+            - /metadata/labels
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true

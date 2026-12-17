@@ -1,0 +1,6 @@
+# 任務 1.2：platform/cluster-autoscaler 自動成為一個 Application（bootstrap/applicationset-platform.yaml）。
+# 真 manifests：helm template 上游官方 chart 渲染（chart 版本與 values 骨架見 WORKPKG-E.md）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests.yaml

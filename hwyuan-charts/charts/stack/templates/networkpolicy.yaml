@@ -1,0 +1,75 @@
+{{- if and .Values.tenant .Values.stack .Values.networkPolicy.enabled -}}
+# 基準網路政策（1.60：堆疊之間預設不互通）：
+# - 入站：同 namespace（allowSameNamespace）、Traefik 所在 namespace、
+#   同租戶堆疊（僅 allowTenantStacks: true 時）
+# - 出站：CoreDNS、同 namespace（同上開關）、網際網路、同租戶堆疊（同上開關）
+# - IMDS／Pod／Service／VPC CIDR 的 deny 由 tenant chart 的 Calico GlobalNetworkPolicy
+#   處理（本 namespace 帶 platform.hwyuan.uk/tenant 標籤，GNP 照常生效）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stack-baseline
+  namespace: {{ include "stack.nsName" . }}
+  labels:
+    {{- include "stack.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if .Values.networkPolicy.allowSameNamespace }}
+    - from:
+        - podSelector: {}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- range .Values.networkPolicy.traefikNamespaces }}
+                  - {{ . | quote }}
+                  {{- end }}
+    {{- if .Values.networkPolicy.allowTenantStacks }}
+    # 1.60：同租戶的堆疊互通（租戶開啟設定後）
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: platform.hwyuan.uk/tenant
+                operator: In
+                values:
+                  - {{ .Values.tenant | quote }}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - {{ .Values.networkPolicy.kubeSystemNamespace | quote }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- if .Values.networkPolicy.allowSameNamespace }}
+    - to:
+        - podSelector: {}
+    {{- end }}
+    - to:
+        {{- range .Values.networkPolicy.egressInternetCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+    {{- if .Values.networkPolicy.allowTenantStacks }}
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: platform.hwyuan.uk/tenant
+                operator: In
+                values:
+                  - {{ .Values.tenant | quote }}
+    {{- end }}
+{{- end -}}

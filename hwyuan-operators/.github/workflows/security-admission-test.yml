@@ -1,0 +1,51 @@
+# 3.1 准入層安全測試排程（每日）——節點偽造／標籤竄改／VXLAN 探查
+#
+# 補 isolation-test.sh 標記「未測（前置未部署）」的三個 DoD 項目：
+#   T4 偽造節點（VAP system-nodes-create-only）
+#   T5 受限標籤／欄位竄改（VAP tenant-host-isolation、tenant-runtimeclass-and-nodes、
+#      tenant-kata-annotations-and-svc）
+#   T6 VXLAN 偽造（pod 層探查；節點級實測程序見 node-broker/CREDENTIAL-INVENTORY-1.27b.md §三）
+#
+# ⚠️ 與 isolation-test.yml 相同：需要能連到 lab 集群的 KUBECONFIG，
+#   runs-on: [self-hosted, linux]（託管 runner 無 kubeconfig、連不到 private 端點）。
+#   kubeconfig 只留 runner 本機（預設 $HOME/hwyuan/lab/kubeconfig.yaml），不寫入 repo、
+#   不上传任何 artifact。腳本只建立/刪除 test-security-* namespace，測完自動清理。
+#
+# 排程：每日 16:45 UTC = 00:45 CST（臺北），紧接 isolation-test（16:30）之後。
+# 另支援手動 workflow_dispatch。
+name: security-admission-test-schedule
+
+on:
+  schedule:
+    - cron: "45 16 * * *"   # 每日 00:45 Asia/Taipei（UTC 16:45）
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  security-admission-test:
+    name: 3.1 security admission test (self-hosted only)
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preflight（確認 kubeconfig 與 kubectl 存在）
+        run: |
+          KUBECONFIG="${KUBECONFIG:-$HOME/hwyuan/lab/kubeconfig.yaml}"
+          export KUBECONFIG
+          if ! command -v kubectl >/dev/null 2>&1; then
+            echo "::error::runner 上没有 kubectl；本 job 只能在 lab host 的 self-hosted runner 上跑。"
+            exit 1
+          fi
+          if [ ! -f "$KUBECONFIG" ]; then
+            echo "::error::找不到 kubeconfig：$KUBECONFIG（不写入 repo；请确认 runner 在本机）。"
+            exit 1
+          fi
+          kubectl version --client=true >/dev/null
+
+      - name: 執行 security-admission-test.sh（限時 10 分鐘）
+        run: |
+          export KUBECONFIG="${KUBECONFIG:-$HOME/hwyuan/lab/kubeconfig.yaml}"
+          timeout 600 ./tests/security-admission-test.sh 2>&1 | tee /tmp/security-admission-$(date -u +%Y%m%d-%H%M%S).log

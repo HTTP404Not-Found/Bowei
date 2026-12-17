@@ -1,0 +1,18 @@
+# metrics-server chart 3.14.0（appVersion v0.9.0）values 骨架＋本次渲染參數記錄。
+# manifests.yaml 即以下參數的 helm template 結果；【未 apply】。
+replicas: 1   # 現況底稿；如需 HA 可改 2（【推定】，未實測）
+args:
+  - --kubelet-insecure-tls   # RKE2 kubelet 自建憑證，略過驗證
+resources:
+  requests:
+    cpu: 100m
+    memory: 200Mi
+nodeSelector:
+  node-role.kubernetes.io/control-plane: "true"
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+apiService:
+  insecureSkipTLSVerify: true
+# 【不確定】RKE2 內建 metrics-server 與本 chart 是否衝突（APIService 同名），apply 前須確認。

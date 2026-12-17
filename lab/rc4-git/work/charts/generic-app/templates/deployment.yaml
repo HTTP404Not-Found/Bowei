@@ -1,0 +1,33 @@
+{{/* mode: service／interactive 且無 persistent 卷 → Deployment */}}
+{{- $hasPersistent := include "generic-app.hasPersistent" . | trim -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) (ne $hasPersistent "true") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  {{- if ne .Values.mode "interactive" }}
+  replicas: {{ .Values.replicas }}
+  {{- else }}
+  replicas: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "generic-app.selectorLabels" . | nindent 6 }}
+  {{/* 1.52：rolling update 預設。
+       注意：不可用 `| default` —— 整數 0 在 Go template 是 falsy，
+       maxUnavailable: 0 會被吞掉渲染成 "25%"（BK 叢集實測發現）。改用 nil 判斷。 */}}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ if ne .Values.updateStrategy.maxSurge nil }}{{ .Values.updateStrategy.maxSurge }}{{ else }}"25%"{{ end }}
+      maxUnavailable: {{ if ne .Values.updateStrategy.maxUnavailable nil }}{{ .Values.updateStrategy.maxUnavailable }}{{ else }}"25%"{{ end }}
+  template:
+    metadata:
+      labels:
+        {{- include "generic-app.podLabels" . | nindent 8 }}
+    spec:
+      {{- include "generic-app.podSpec" . | nindent 6 }}
+{{- end }}

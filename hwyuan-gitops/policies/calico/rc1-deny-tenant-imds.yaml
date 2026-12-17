@@ -1,0 +1,30 @@
+# RC1 安全底線 1：封鎖租戶工作負載連到 EC2 Instance Metadata Service (IMDS)
+# 目的：防止租戶 pod 透過 169.254.169.254 窃取節點 IAM 角色臨時憑證。
+#
+# 設計重點（與既有租戶 GlobalNetworkPolicy 共存）：
+#   - 既有租戶 GNP（t-*-deny）由 Helm tenant chart 渲染，order=100，內含
+#     「Deny 169.254.0.0/16 (TCP)」與「Allow 基準」規則。
+#   - 本政策 order=10（較小＝先評估），在租戶 GNP 之前生效，且「只放 Deny、不放
+#     Allow 基準」——因此不會短路租戶 GNP 的 SMTP/放大埠/跨租戶 deny 規則。
+#   - 目的地用 /32 精確指向 IMDS，全協定（不限 TCP），補齊租戶 GNP 只擋 TCP 的缺口。
+#   - 未受租戶 GNP 保護的租戶 ns（iq-demo/iq-dind-test/t-hf-test/t-kb-test）將由本
+#     政策涵蓋；其正常出境由 rc1-tenant-egress-baseline（order=1000）的 Allow 基準放行，
+#     避免 Calico default-deny 把正常 egress 也封死。
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: rc1-deny-tenant-imds
+  labels:
+    platform.hwyuan.uk/pkg: RC1
+    platform.hwyuan.uk/component: imds-deny
+spec:
+  order: 10
+  types:
+    - Egress
+  # 租戶 ns：tier=shared|dedicated 或具有 platform.hwyuan.uk/tenant 標籤（涵蓋全部 t-* 租戶 ns）
+  namespaceSelector: platform.hwyuan.uk/tier in {'shared','dedicated'} || has(platform.hwyuan.uk/tenant)
+  egress:
+    - action: Deny
+      destination:
+        nets:
+          - 169.254.169.254/32

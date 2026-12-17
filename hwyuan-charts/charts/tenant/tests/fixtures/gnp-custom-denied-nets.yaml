@@ -1,0 +1,8 @@
+# helm unittest 測試用 values 片段（WORKPKG-HU）：
+# 自訂 deniedNets 情境（portal-api 注入 Cluster Pod／Service CIDR），
+# 驗證 GNP egress 的跨 ns deny 規則隨注入內容渲染。
+calicoGlobalPolicy:
+  deniedNets:
+    - 169.254.0.0/16
+    - 10.42.0.0/16
+    - 10.43.0.0/16

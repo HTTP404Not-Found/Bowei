@@ -1,0 +1,21 @@
+# 任務 1.2／1.17／1.17a／1.18：kyverno 政策目錄（由 platform/kyverno-policies 引用）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - dedicated-mutate.yaml
+  - dedicated-validate.yaml
+  - shared-pool-mutate.yaml
+  - shared-pool-validate.yaml
+  - tenant-images.yaml
+  # 任務 2.17：Windows 准入 validate（docs/windows/README.md §6）。
+  # 2026-12-16 補：先前 windows-validate.yaml 未列入，屬孤兒檔不會部署。
+  # 2026-12-16（工作包 HS）：已遷移為 policies.kyverno.io ValidatingPolicy（CEL），
+  # 見 docs/WORKPKG-HS.md（legacy 型在 Kyverno v1.20 不再執行，見 WORKPKG-GF.md）。
+  - windows-validate.yaml
+  # 2026-12-16（工作包 HE）：4 個 legacy ClusterPolicy 遷移為 CEL 政策，見 docs/WORKPKG-HE.md。
+  # 上方 legacy 4 檔保留（Kyverno v1.20 不再執行，READY=False reason=Unsupported；僅供參考）。
+  # 部署與 VAP 雙軌取捨屬 owner 決策（WORKPKG-HE.md §4），本節僅加入 repo 清單。
+  - dedicated-mutate-cel.yaml
+  - dedicated-validate-cel.yaml
+  - shared-pool-mutate-cel.yaml
+  - shared-pool-validate-cel.yaml

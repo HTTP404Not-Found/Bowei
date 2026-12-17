@@ -1,0 +1,64 @@
+# WORKPKG-RI（2026-12-17）：hwyuan-site 公開上線路由（Traefik IngressRoute）
+#
+# 背景：RD 審計 P0「cloud.hwyuan.uk 無 DNS、無 ingress」。
+# 原提案（CNAME → S3 website endpoint）實測不可行：S3 website endpoint 以
+# Host header 辨識 bucket，自訂網域 CNAME 過去會回 NoSuchBucket（404，
+# BucketName=cloud.hwyuan.uk）。改道：Cloudflare CNAME cloud.hwyuan.uk →
+# hwyuan-apps-nlb（NLB TCP 80/443 → traefik NodePort 30879/30091），由
+# traefik 依 Host 路由到本 ns 的 hwyuan-site service（同一份 ConfigMap 內容）。
+#
+# 為什麼用 IngressRoute 而非 Ingress：集群正在安裝 AWS Load Balancer
+# Controller（2026-12-17 視察），其 validating webhook
+# vingress.elbv2.k8s.aws 後端 service 尚無 endpoints，所有
+# networking.k8s.io/v1 Ingress 的建立都被 webhook 擋下（InternalError:
+# failed calling webhook）。Traefik IngressRoute CRD 不走該 webhook，且任務
+# 明示「Ingress/IngressRoute」皆可。ALB controller 安装完成後若需改回
+# Ingress，本檔规则可原样移植（见 docs/WORKPKG-RI.md）。
+#
+# 两条规则：
+# - cloud.hwyuan.uk      → web entrypoint（HTTP）。任務驗收標準是
+#   http://cloud.hwyuan.uk/ 回 200。注意 traefik 有 catch-all IngressRoute
+#   「web-to-https-redirect」（HostRegexp(`.*`) → 301 https）；精確
+#   Host(`...`) 規則優先級高於 HostRegexp catch-all，应直接服务 HTTP
+#   （apply 後實測確認；若被 catch-all 搶走需另商定位方式）。
+# - cloud.apps.hwyuan.uk → websecure entrypoint（HTTPS）。*.apps.hwyuan.uk
+#   萬用 DNS 已 alias 到同一 NLB（Route53 zone Z02622313PJERHS2R12NW）。
+#
+# ⚠️ 约束：RH1 正在修 traefik TLS——本文件不设 tls 段、不建/不改任何
+# TLS secret、不碰 cert-manager。websecure rule 暂用 traefik 默认凭证书
+# （實測 TLS 交握 OK、回 404 無路由），凭证落地后由 RH1 机制接手。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hwyuan-site-cloud
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: Host(`cloud.hwyuan.uk`)
+      services:
+        - name: hwyuan-site
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hwyuan-site-cloud-apps
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`cloud.apps.hwyuan.uk`)
+      services:
+        - name: hwyuan-site
+          port: 80

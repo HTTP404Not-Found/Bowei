@@ -1,0 +1,5 @@
+# 任務 1.2＋1.17a：ValidatingAdmissionPolicy（源檔在 ../../policies/vap）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../policies/vap

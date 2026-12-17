@@ -1,0 +1,40 @@
+# 任務 1.17（遷移／WORKPKG-HE）：合法資源（應通過）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-ok
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  containers:
+    - name: app
+      image: nginx
+---
+# 多餘鍵（arch）與 pool 共存：子集語意放行（同 legacy 期望檔 expected-shared-with-nodeselector）
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-extra-ns
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    kubernetes.io/arch: arm64
+    node-restriction.kubernetes.io/pool: shared
+  containers:
+    - name: app
+      image: nginx
+---
+# ClusterIP Service：Pod 規則經 has() 守衛安全通過；type 規則放行
+apiVersion: v1
+kind: Service
+metadata:
+  name: shared-ok-svc
+  namespace: t-shared1
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 8080

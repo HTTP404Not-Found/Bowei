@@ -1,0 +1,59 @@
+# 任務 1.5：Traefik ingress（公網 NLB）。chart traefik/traefik 43.3.0；
+# annotations 用 AWS Load Balancer Controller NLB 模式（service.spec.type 預設 LoadBalancer）。
+# BL-017／WORKPKG-FO（2026-12-16）：修正本檔與 manifests.yaml 的落差——
+#   chart 43.x 的 placement 鍵在頂層（nodeSelector／tolerations／affinity），原寫在 deployment.* 下
+#   被 chart 默默忽略（helm template 不產生對應欄位）；ingressClass.isDefaultClass 預設 true，
+#   與原註解「不設 default」矛盾。以下皆為 chart 有效鍵，改後以 helm template 重渲染 manifests.yaml。
+# WORKPKG-FT（2026-12-16）：BL-013／BL-014 持久化與硬化：
+#   - BL-013：ETP=Local 在 service.spec；NLB TG preserve_client_ip=true 以 LBC annotation 宣告期望狀態
+#     （現況 NLB 為 CLI 直建、無 LBC，cloud 端屬性須依 WORKPKG-FT 的 aws cli 程序維持）。
+#   - BL-014：podAntiAffinity（required）確保 2 個 pod 必在不同節點；ETP=Local 下各節點各只服務本地
+#     endpoint，兩 pod 同節點會讓 NLB TG 健康目標由 2/3 掉到 1/3。若 worker 少於 2 台，第二個 pod 會
+#     Pending（刻意取捨：寧可少 replica 也不要有節點單點）。
+deployment:
+  replicas: 2
+# 1.5 DoD：Traefik 須在工作節點。原 control-plane nodeSelector＋toleration 與 DoD 相反且從未生效；
+# 改以 nodeAffinity「不存在 control-plane 角色標籤」涵蓋全部 worker（含未打 pool 標籤的節點）。
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+            app.kubernetes.io/instance: traefik-traefik
+        topologyKey: kubernetes.io/hostname
+service:
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "external"
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
+    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    # BL-013：與 ETP=Local 成對的 NLB TG 屬性（DN 實測：單獨 ETP 不足以保留客戶端 IP）。
+    # AWS Load Balancer Controller 納管後由本 annotation 下發到 TG；目前 NLB 為 CLI 直建、無 LBC，
+    # annotation 僅為宣告期望狀態（不生效），cloud 端需用 WORKPKG-FT 記載的指令維持／重建後重跑。
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: "preserve_client_ip.enabled=true"
+    # 憑證路徑：ACM＋NLB SNI 為主（DoD 2.4）；TLS certificate 於租戶層定義
+  spec:
+    # WORKPKG-DN 已於 live 驗證並落地：ETP=Local＋NLB TG preserve_client_ip=true 才保留客戶端 IP。
+    # 納入版控避免 apply -k 退回 Cluster（BL-013 連動；TG 屬性在 cloud 端、無法由本 repo 管理）。
+    externalTrafficPolicy: Local
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+  websecure:
+    port: 8443
+    exposedPort: 443
+ingressClass:
+  enabled: true
+  name: traefik
+  # 不設 default，避免搶占租戶層 ingress（chart 預設 true，須明確設 false）
+  isDefaultClass: false
+ingressRoute:
+  dashboard:
+    enabled: false

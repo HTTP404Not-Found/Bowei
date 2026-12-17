@@ -1,0 +1,7 @@
+# 任務 2.4：自訂網域綁定（external-dns + ACM/Let's Encrypt + CNAME）。
+# 由 bootstrap/applicationset-platform.yaml 自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+# Helm 安裝參數骨架見 values.yaml（IRSA、TXT owner ID、網域 allowlist）

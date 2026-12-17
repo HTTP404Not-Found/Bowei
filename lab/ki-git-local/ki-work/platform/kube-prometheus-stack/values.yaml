@@ -1,0 +1,90 @@
+# 任務 1.9：基礎監控（kube-prometheus-stack chart 96.2.2 / Prometheus v0.95.2 系）
+# WORKPKG-BL 調整：4×t3.large（32GB）小Cluster —
+#   - 控制節點 CPU 已滿（requests 86%），全部元件改排 worker（移除 control-plane nodeSelector/toleration）
+#   - 所有元件設定很小 requests/limits
+#   - PVC 用 gp3、縮小容量與保留期
+#   - Alertmanager / NodeExporter 保留
+# Alertmanager 通知走 SNS（webhook/lambda 待辦）
+cleanPrometheusOperatorObjectNames: true
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 128Mi
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          resources:
+            requests:
+              storage: 2Gi
+prometheus-node-exporter:
+  enabled: true
+grafana:
+  enabled: true
+  # 不寫任何密碼/金鑰：admin 密碼用 chart 預設 random secret，不改、不外暴露
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  persistence:
+    enabled: false   # 小 Cluster：dashboard 用 sidecar/預設即可，不佔 PVC
+prometheus:
+  prometheusSpec:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 300Mi
+      limits:
+        cpu: 500m
+        memory: 800Mi
+    retention: 5d              # 小 Cluster 縮短保留期【WORKPKG-BL 調整】
+    retentionSize: 10GB        # 磁碟上限【WORKPKG-BL 調整】
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          resources:
+            requests:
+              storage: 20Gi
+kube-state-metrics:
+  enabled: true
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+kubelet:
+  enabled: true
+kubeApiServer:
+  enabled: true
+coreDns:
+  enabled: true
+defaultRules:
+  create: true
+  # 注記（WORKPKG-HB，2026-12-16）：KubeProxyDown 為假陽性，已自 manifests.yaml 移除。
+  # 根因：RKE2 kube-proxy metrics 僅綁 127.0.0.1:10249，且 Service selector
+  # k8s-app=kube-proxy 與實際 pod 標籤 component=kube-proxy 不符 → job 永遠無 target。
+  # 正解需節點層 kube-proxy-arg --metrics-bind-address=0.0.0.0:10249 ＋ 修 selector，
+  # 詳見 docs/WORKPKG-HB.md。重新 render chart 時請保持移除狀態。
+# 關掉小 Cluster 不需要的元件
+prometheus-windows-exporter:
+  enabled: false

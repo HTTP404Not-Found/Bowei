@@ -1,0 +1,86 @@
+suite: "statefulset.yaml（persistent 卷 → StatefulSet＋volumeClaimTemplates＋volume-seed initContainer）"
+templates:
+  - templates/statefulset.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/postgres
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - path: /var/lib/postgresql/data
+      type: persistent
+      size: 20Gi
+      storageClass: ebs-gp3
+tests:
+  - it: "渲染 StatefulSet 並含 volumeClaimTemplates"
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.serviceName
+          value: test-app-headless
+      - lengthEqual:
+          path: spec.volumeClaimTemplates
+          count: 1
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+          value: 20Gi
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+          value: ebs-gp3
+      - matchSnapshot: {}
+
+  - it: "volume-seed initContainer：同一映像複製映像原目錄內容到空卷；含 [ -d ] 存在性 guard（BUG-IE-3 回規）、以 root 執行（BUG-IE-4 回規）、新卷清理 lost+found（BUG-IE-2 回規）"
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: "registry.example.com/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.runAsUser
+          value: 0
+      - equal:
+          path: spec.template.spec.initContainers[0].command[2]
+          value: |
+            if [ -d /var/lib/postgresql/data ]; then
+              cp -a /var/lib/postgresql/data/. /seed-target/ || exit 1
+            fi
+            if [ -d /seed-target/lost+found ] && [ -z "$(ls -A /seed-target | grep -vx lost+found)" ]; then
+              rm -rf /seed-target/lost+found
+            fi
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts[0].mountPath
+          value: /seed-target
+
+  - it: "無 persistent 卷時不渲染 StatefulSet"
+    set:
+      volumes: []
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "persistent 卷未填 size/storageClass 時預設 10Gi 与 ebs-gp3"
+    set:
+      volumes:
+        - path: /data
+          type: persistent
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+          value: 10Gi
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+          value: ebs-gp3
+
+  - it: "emptyDir 卷不產生 volumeClaimTemplates（僅 persistent 卷）"
+    set:
+      volumes:
+        - path: /var/cache/nginx
+          type: emptyDir
+    asserts:
+      - hasDocuments:
+          count: 0

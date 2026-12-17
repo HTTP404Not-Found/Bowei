@@ -1,0 +1,34 @@
+# 任務 1.6b：console.hwyuan.uk 套用安全 middleware 鏈之 Ingress 範例。
+# 【未 apply】【推定】：service 名稱為 placeholder；ALB 側入口见
+# platform/alb-controller/console-ingress-example.yaml。
+# 注意：ALB → Traefik 為 HTTPS 轉送時，TLS 政策（TLS1.2+）在 ALB listener（Terraform）
+# 與 Traefik entrypoint 靜态配置（platform/traefik，本包不得修改）設定；
+# 超時（timeouts）亦属 entryPoint/服務层配置，不在 middleware 表達範圍（【不確定】細節）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: console-security-example
+  namespace: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-console-chain@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: console.hwyuan.uk
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: portal-api        # 【推定】placeholder
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: console-frontend  # 【推定】placeholder
+                port:
+                  number: 80

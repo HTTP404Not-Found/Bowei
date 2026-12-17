@@ -1,0 +1,203 @@
+# 任務 1.51：descheduler 渲染 manifests（chart descheduler/descheduler 0.37.0）。
+# 渲染方式：helm template descheduler ./descheduler -n descheduler -f values.yaml
+# （values.yaml 同目錄）。BE 修補（WORKPKG-BE.md 第 2 項，2026-12-16）：
+# DefaultEvictor 補 labelSelector matchLabels platform.hwyuan.uk/rebalance=allowed，
+# 對齊 generic-app chart 1.52 的搬移標籤（architecture.md:604/1036）；
+# checksum/config 隨新 policy 重算。注意：AZ 子代理正在 apply descheduler，
+# 本檔變更只影響 repo 與下一次同步，集群狀態以 AZ 實際套用為準【不確定】。
+---
+# Source: descheduler/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: descheduler
+  namespace: descheduler
+  labels:
+    app.kubernetes.io/name: descheduler
+    helm.sh/chart: descheduler-0.37.0
+    app.kubernetes.io/instance: descheduler
+    app.kubernetes.io/version: "0.37.0"
+    app.kubernetes.io/managed-by: Helm
+---
+# Source: descheduler/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: descheduler
+  namespace: descheduler
+  labels:
+    app.kubernetes.io/name: descheduler
+    helm.sh/chart: descheduler-0.37.0
+    app.kubernetes.io/instance: descheduler
+    app.kubernetes.io/version: "0.37.0"
+    app.kubernetes.io/managed-by: Helm
+data:
+  policy.yaml: |
+    apiVersion: "descheduler/v1alpha2"
+    kind: "DeschedulerPolicy"
+    profiles:
+    - name: ProfileRebalance
+      # KE 実測（WORKPKG-KE 2026-12-16）：pluginConfig 只是組態、.enabled 列表才是開關；
+      # 無此區塊時 v0.37 零 plugin 執行（CronJob 每次 no-op、totalEvicted 恒 0）。
+      # DefaultEvictor 是 evictor（框架自动使用），不可放入 balance.enabled。
+      # LowNodeUtilization 属 requests-based（sum(pod requests)/allocatable），不依赖 metrics-server。
+      plugins:
+        balance:
+          enabled:
+          - RemoveDuplicates
+          - LowNodeUtilization
+      pluginConfig:
+      - args:
+          labelSelector:
+            matchLabels:
+              platform.hwyuan.uk/rebalance: allowed
+          podProtections:
+            defaultDisabled:
+            - PodsWithLocalStorage
+            extraEnabled:
+            - PodsWithPVC
+        name: DefaultEvictor
+      - args: {}
+        name: RemoveDuplicates
+      - args:
+          targetThresholds:
+            cpu: 80
+            memory: 80
+            pods: 80
+          thresholds:
+            cpu: 60
+            memory: 60
+            pods: 60
+        name: LowNodeUtilization
+
+---
+# Source: descheduler/templates/clusterrole.yaml
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: descheduler
+  labels:
+    app.kubernetes.io/name: descheduler
+    helm.sh/chart: descheduler-0.37.0
+    app.kubernetes.io/instance: descheduler
+    app.kubernetes.io/version: "0.37.0"
+    app.kubernetes.io/managed-by: Helm
+rules:
+- apiGroups: ["events.k8s.io"]
+  resources: ["events"]
+  verbs: ["create", "update"]
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: [""]
+  resources: ["namespaces"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: [""]
+  resources: ["pods/eviction"]
+  verbs: ["create"]
+- apiGroups: ["scheduling.k8s.io"]
+  resources: ["priorityclasses"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "watch", "list"]
+---
+# Source: descheduler/templates/clusterrolebinding.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: descheduler
+  labels:
+    app.kubernetes.io/name: descheduler
+    helm.sh/chart: descheduler-0.37.0
+    app.kubernetes.io/instance: descheduler
+    app.kubernetes.io/version: "0.37.0"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: descheduler
+subjects:
+  - kind: ServiceAccount
+    name: descheduler
+    namespace: descheduler
+---
+# Source: descheduler/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: descheduler
+  namespace: descheduler
+  labels:
+    app.kubernetes.io/name: descheduler
+    helm.sh/chart: descheduler-0.37.0
+    app.kubernetes.io/instance: descheduler
+    app.kubernetes.io/version: "0.37.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: "Forbid"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          name: descheduler
+          annotations:
+            checksum/config: 5df4efc9887b2c1875ff309238780bde0794e0d4bf651b7ca362e0a3d88f526d
+          labels:
+            app.kubernetes.io/name: descheduler
+            app.kubernetes.io/instance: descheduler
+        spec:
+          priorityClassName: system-cluster-critical
+          serviceAccountName: descheduler
+          restartPolicy: "Never"
+          containers:
+            - name: descheduler
+              image: "registry.k8s.io/descheduler/descheduler:v0.37.0"
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/descheduler
+              args:
+                - --policy-config-file=/policy-dir/policy.yaml
+                - --v=3
+              livenessProbe:
+                failureThreshold: 3
+                httpGet:
+                  path: /healthz
+                  port: 10258
+                  scheme: HTTPS
+                initialDelaySeconds: 5
+                periodSeconds: 20
+                timeoutSeconds: 5
+              ports:
+                - containerPort: 10258
+                  protocol: TCP
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+                requests:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                privileged: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 1000
+              volumeMounts:
+                - mountPath: /policy-dir
+                  name: policy-volume
+          volumes:
+          - name: policy-volume
+            configMap:
+              name: descheduler

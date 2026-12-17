@@ -1,0 +1,11 @@
+# 任務 2.17：RuntimeClass 目錄（docs/windows/README.md §6）。
+# BE 修補（WORKPKG-BE.md 第 3 項）：kata.yaml 已刪除——RC `kata` 由
+# platform/kata-deploy/ 創建（chart 4.4.0，handler kata-qemu-runtime-rs、含
+# overhead），已實測套用（WORKPKG-AV）；本目錄舊檔為 kata 3.x 假設
+# （handler `kata` 不存在於 4.x），且雙 Application 同名 RC 會互打。
+# 名稱錨點（Kyverno/VAP 以 RC 名稱 `kata` 為準）不受影響。詳見本目錄 README.md。
+# 只含新檔：windows-2022.yaml；不改既有目录。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - windows-2022.yaml

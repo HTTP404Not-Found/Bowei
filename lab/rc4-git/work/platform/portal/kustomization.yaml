@@ -1,0 +1,11 @@
+# portal：多租戶入口網站後端（hwyuan-portal/backend）。
+# 工作包 RG1：把 RF2 發現②的真 k8s 接線（logs/rebalance/exec env＋RBAC）
+# 納入 gitops（本目錄即 platform ApplicationSet 的一個 platform/* 項目）。
+# 集群實際套用來源：hwyuan-portal/deploy/lab-override/（內容與本目錄同步）。
+# 驗證：kubectl kustomize platform/portal/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - backend.yaml

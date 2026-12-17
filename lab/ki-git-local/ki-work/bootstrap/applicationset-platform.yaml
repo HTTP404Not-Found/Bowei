@@ -1,0 +1,34 @@
+# 任務 1.2：platform/* 每個子目錄自動成為一個 Application。
+# 由 root-app（任務 1.1）管理 bootstrap/ 目錄時一併部署。
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    hwyuan.uk/task: "1.2"
+spec:
+  goTemplate: true
+  generators:
+    - git:
+        repoURL: https://github.com/REPLACE_OWNER/hwyuan-gitops.git
+        revision: main
+        directories:
+          - path: platform/*
+  template:
+    metadata:
+      name: "platform-{{.path.basename}}"
+      annotations:
+        hwyuan.uk/task: "1.2"
+    spec:
+      project: default # 【推定】平台元件用 default project；如需收斂可另建 platform AppProject
+      source:
+        repoURL: https://github.com/REPLACE_OWNER/hwyuan-gitops.git
+        targetRevision: main
+        path: "{{.path.path}}"
+      destination:
+        server: https://kubernetes.default.svc
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true

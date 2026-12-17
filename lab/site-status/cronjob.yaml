@@ -1,0 +1,61 @@
+# WORKPKG-SC：每 5 分鐘跑一次 status_check（27 端點），把動態狀態頁／報告／JSON
+# 寫回 ConfigMap hwyuan-site（服務器端渲染，nginx 直接服務，無 JavaScript）。
+# 工具碼挂载自 ConfigMap hwyuan-status-tools（status_check.py＋status_cron.py）。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hwyuan-status-check
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Asia/Taipei"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 240
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            app: hwyuan-status-check
+        spec:
+          serviceAccountName: site-status-checker
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: status-check
+              image: python:3.12-alpine
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "/tools/status_cron.py"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+          volumes:
+            - name: tools
+              configMap:
+                name: hwyuan-status-tools
+                defaultMode: 0555

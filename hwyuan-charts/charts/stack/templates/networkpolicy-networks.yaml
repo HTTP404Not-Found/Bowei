@@ -1,0 +1,61 @@
+{{- if and .Values.tenant .Values.stack .Values.networkPolicy.enabled -}}
+{{- range $netName, $net := .Values.networks }}
+---
+# 任務 1.60：自訂網路 → NetworkPolicy，只有同網路的服務互通。
+# 注意：k8s NetworkPolicy 為「允許列聯集」語義；若基準政策的 allowSameNamespace
+# 仍為 true，同 namespace 互通會覆蓋本隔離（嚴格隔離時請設 false）。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "net-%s" $netName }}
+  namespace: {{ include "stack.nsName" $ }}
+  labels:
+    {{- include "stack.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: platform.hwyuan.uk/network-{{ $netName }}
+        operator: In
+        values:
+          - "true"
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 只允許同網路的服務（带相同網路標籤的 Pod）
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: platform.hwyuan.uk/network-{{ $netName }}
+                operator: In
+                values:
+                  - "true"
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: platform.hwyuan.uk/network-{{ $netName }}
+                operator: In
+                values:
+                  - "true"
+    # 維持 DNS 與網際網路出站（被本政策選取後，基準政策的其他規則仍為聯集的一部分，
+    # 但此處顯式保留，避免 allowSameNamespace: false 時斷線）
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - {{ $.Values.networkPolicy.kubeSystemNamespace | quote }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        {{- range $.Values.networkPolicy.egressInternetCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+{{- end }}
+{{- end -}}

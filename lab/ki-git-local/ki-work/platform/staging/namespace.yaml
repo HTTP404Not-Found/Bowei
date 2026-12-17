@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging
+  labels:
+    platform.hwyuan.uk/env: staging
+    app.kubernetes.io/part-of: hwyuan-staging

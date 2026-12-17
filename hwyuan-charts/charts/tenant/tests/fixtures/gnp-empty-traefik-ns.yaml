@@ -1,0 +1,4 @@
+# helm unittest 測試用 values 片段（WORKPKG-HU）：
+# 未設定 Traefik namespace 的邊界情境，驗證 GNP 不輸出 Traefik 入站規則。
+networkPolicy:
+  traefikNamespaces: []

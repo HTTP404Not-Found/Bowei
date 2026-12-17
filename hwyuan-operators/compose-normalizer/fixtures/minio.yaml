@@ -1,0 +1,22 @@
+# Fixture 8/10：minio（物件儲存）
+# 覆蓋：command 字串形式、雙埠（API＋console）、environment 根凭据（佔位值）、healthcheck。
+name: fixture-minio
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: placeholder-not-a-real-secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+volumes:
+  minio_data:

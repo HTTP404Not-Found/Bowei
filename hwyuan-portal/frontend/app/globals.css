@@ -1,0 +1,396 @@
+/* hwyuan console 設計系統（WORKPKG-RB2）
+   設計語言取自 hwyuan-site/site/assets/site.css（唯讀來源，未修改）：
+   白底、淺灰藍區塊、細分隔線、深藍黑內文；強調色只有連結藍與狀態燈綠。
+   無漸層、無陰影堆疊；圓角一律 6px；最寬 68rem；純 CSS、無外部字型 CDN。 */
+
+@font-face {
+  font-family: "Martian Mono";
+  src: url("/fonts/martian-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Martian Mono";
+  src: url("/fonts/martian-mono-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --paper: #FFFFFF;
+  --mist: #F2F5F7;
+  --rule: #D6DEE4;
+  --ink: #15212C;
+  --muted: #5A6A77;
+  --link: #1B3FD1;
+  --link-dark: #142F9E;
+  --ok: #0E7C57;
+
+  --sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
+  --mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --step-0: 1rem;        /* 16px 內文 */
+  --step-1: 1.25rem;     /* 20px 小標／區塊題 */
+  --step-2: 1.75rem;     /* 28px 頁題 */
+  --step-3: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem); /* 主標（登入頁等） */
+  --step-caption: 0.875rem; /* 14px 輔助字（表格、標註） */
+
+  --wrap: 68rem;
+  --gap: clamp(1.25rem, 0.8rem + 2vw, 2.5rem);
+  --radius: 6px;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--step-0);
+  line-height: 1.75;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+h1 { font-size: var(--step-2); }
+h2 { font-size: var(--step-1); }
+h3 { font-size: var(--step-0); }
+p { margin: 0; }
+
+a { color: var(--link); text-underline-offset: 0.2em; }
+a:hover { color: var(--link-dark); }
+
+code, kbd, .mono {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  background: var(--mist);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* ---------- 版面 ---------- */
+.wrap {
+  width: 100%;
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 0 var(--gap);
+}
+
+.band { background: var(--mist); }
+
+/* ---------- 頂部導覽 ---------- */
+.top {
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.top__inner {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  min-height: 4rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+.brand:hover { color: var(--ink); }
+.top__nav {
+  display: flex;
+  gap: 1.5rem;
+  margin-right: auto;
+  flex-wrap: wrap;
+}
+.top__nav a {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.top__nav a:hover { color: var(--ink); }
+.top__nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.top__actions {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--step-caption);
+  white-space: nowrap;
+}
+
+/* ---------- 按鈕 ---------- */
+.btn {
+  display: inline-block;
+  background: var(--link);
+  color: var(--paper);
+  text-decoration: none;
+  font-weight: 600;
+  font-family: var(--sans);
+  font-size: var(--step-0);
+  padding: 0.6rem 1.25rem;
+  border-radius: var(--radius);
+  border: 2px solid var(--link);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.btn:hover { background: var(--link-dark); border-color: var(--link-dark); color: var(--paper); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn--ghost { background: transparent; color: var(--link); }
+.btn--ghost:hover { background: var(--mist); color: var(--link-dark); border-color: var(--link); }
+.btn--small { padding: 0.3rem 0.85rem; font-size: var(--step-caption); border-width: 1px; }
+.btn--quiet {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+}
+.btn--quiet:hover { color: var(--ink); background: var(--mist); border-color: var(--rule); }
+
+.link-quiet { color: var(--ink); text-decoration: none; }
+.link-quiet:hover { color: var(--link); text-decoration: underline; }
+
+/* ---------- 表單 ---------- */
+input[type="text"],
+input[type="search"],
+input[type="number"],
+input[type="email"],
+input[type="password"],
+select,
+textarea {
+  font-family: var(--sans);
+  font-size: var(--step-0);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  line-height: 1.5;
+  max-width: 100%;
+}
+textarea { font-family: var(--mono); font-size: var(--step-caption); }
+input:focus, select:focus, textarea:focus {
+  outline: 3px solid var(--link);
+  outline-offset: 1px;
+  border-color: var(--link);
+}
+label { font-size: var(--step-caption); color: var(--muted); }
+button { font-family: var(--sans); }
+
+/* ---------- 表格 ---------- */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--paper);
+  font-size: var(--step-caption);
+}
+.table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--ink);
+  white-space: nowrap;
+}
+.table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.table tr:last-child td { border-bottom: none; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); }
+
+/* ---------- 狀態燈與徽章 ---------- */
+.dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--ok);
+  margin-right: 0.5rem;
+  flex: none;
+}
+.dot--off { background: var(--rule); }
+.dot--warn { background: var(--ink); }
+.status {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--step-caption);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.status--running { color: var(--ink); font-weight: 600; }
+
+/* ---------- 提示條（取代舊色塊） ---------- */
+.notice {
+  font-size: var(--step-caption);
+  background: var(--mist);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 0.65rem 0.9rem;
+  color: var(--muted);
+  margin: 0.75rem 0;
+}
+.notice--ok { color: var(--ok); border-color: var(--rule); }
+.notice--err { color: var(--ink); border-color: var(--ink); }
+
+/* ---------- 空狀態 ---------- */
+.empty {
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: 2.5rem 0;
+  text-align: center;
+  color: var(--muted);
+  max-width: 40em;
+  margin: 1.5rem auto;
+}
+.empty h3 { color: var(--ink); margin-bottom: 0.4rem; }
+.empty p { font-size: var(--step-caption); }
+.empty .btn { margin-top: 1rem; }
+
+/* ---------- 頁首 ---------- */
+.pagehead { padding: 2.5rem 0 1.5rem; }
+.pagehead__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.pagehead__lead { margin-top: 0.75rem; color: var(--muted); max-width: 40em; font-size: var(--step-caption); }
+
+/* ---------- 定義清單（兩欄、上方細線；不做卡片牆） ---------- */
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(2rem, 1rem + 4vw, 5rem);
+  margin: 1.5rem 0 0;
+}
+.features div { padding: 1.1rem 0; border-top: 1px solid var(--rule); }
+.features dt { font-weight: 600; font-size: var(--step-0); margin-bottom: 0.3rem; }
+.features dd { margin: 0; color: var(--muted); max-width: 34em; font-size: var(--step-caption); }
+
+/* ---------- 金黃值對（key/value 定義列） ---------- */
+.kv { margin: 0; padding: 0; }
+.kv > div {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  column-gap: 1rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--step-caption);
+}
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ---------- details/summary（原生折疊） ---------- */
+details { border-top: 1px solid var(--rule); }
+details:last-of-type { border-bottom: 1px solid var(--rule); }
+summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 0.9rem 2rem 0.9rem 0;
+  font-weight: 600;
+  font-size: var(--step-0);
+  position: relative;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "+";
+  position: absolute;
+  right: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--mono);
+  color: var(--link);
+  font-size: 1.25rem;
+}
+details[open] summary::after { content: "−"; }
+details > div, details > p { padding: 0 0 1.1rem; color: var(--muted); }
+
+/* ---------- 頁尾 ---------- */
+.foot {
+  background: var(--mist);
+  color: var(--muted);
+  font-size: var(--step-caption);
+  border-top: 1px solid var(--rule);
+  margin-top: 3rem;
+}
+.foot__inner {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1.25rem;
+  padding-bottom: 1.25rem;
+  flex-wrap: wrap;
+}
+.foot a { color: var(--muted); }
+.foot a:hover { color: var(--ink); }
+.foot__links { display: flex; gap: 1.25rem; }
+
+/* ---------- 主體 ---------- */
+.main { padding: 0 0 3rem; min-height: calc(100vh - 4rem); }
+
+/* ---------- 登入頁 ---------- */
+.login-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+  padding: var(--gap);
+}
+.login-card {
+  width: 100%;
+  max-width: 26rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 2.5rem 2rem;
+  background: var(--paper);
+}
+.login-card h1 { font-size: var(--step-2); margin-bottom: 0.4rem; }
+.login-card .lede { color: var(--muted); font-size: var(--step-caption); margin-bottom: 1.5rem; }
+
+/* ---------- 進場動畫：僅載入時一次上浮／淡入 ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise 0.5s ease-out both; }
+  .fade { animation: fade 0.4s ease-out both; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(0.5rem); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- 窄螢幕 ---------- */
+@media (max-width: 860px) {
+  .top__inner { gap: 1rem; flex-wrap: wrap; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  .top__nav { gap: 1rem; }
+  .features { grid-template-columns: minmax(0, 1fr); }
+  .kv > div { grid-template-columns: minmax(0, 1fr); row-gap: 0.1rem; }
+}
+@media (max-width: 480px) {
+  .top__nav { display: none; }
+  .top__actions { margin-left: 0; }
+}

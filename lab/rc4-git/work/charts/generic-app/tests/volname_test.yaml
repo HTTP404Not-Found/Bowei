@@ -1,0 +1,49 @@
+suite: "BUG-IE-1 回規：卷 path 含底線／大寫 → RFC 1123 合法卷名（statefulset.yaml；/var/jenkins_home → var-jenkins-home）"
+templates:
+  - templates/statefulset.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/jenkins
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - path: /var/jenkins_home
+      type: persistent
+      size: 8Gi
+tests:
+  - it: "volumeClaimTemplates／initContainer／volumeMount 卷名皆無底線（集群實測曾遭 API 拒收）"
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: var-jenkins-home
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: seed-var-jenkins-home
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: var-jenkins-home
+
+  - it: "显式 volumes[].name 優先（不受 path 轉換影響，沿用既有 workaround 語義）"
+    set:
+      volumes:
+        - path: /var/jenkins_home
+          name: my-vol
+          type: persistent
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: my-vol
+
+  - it: "path 含大寫 → 小寫化（RFC 1123 不允許大寫；原本必然被 API 拒，無向後相容問題）"
+    set:
+      volumes:
+        - path: /Data/Logs
+          type: persistent
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: data-logs

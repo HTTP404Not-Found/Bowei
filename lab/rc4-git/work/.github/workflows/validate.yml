@@ -1,0 +1,153 @@
+# GitOps repo CI：yq 驗 YAML、kubectl kustomize、kyverno test（雙版本：v1.20.0 現行＋v1.19.2 legacy 過渡，WORKPKG-LO）
+name: gitops-validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  yaml-lint:
+    name: yq 驗 YAML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq \
+            https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
+
+      - name: 驗證所有 YAML 可被解析
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            if ! yq eval '.' "$f" > /dev/null 2>&1; then
+              echo "::error file=$f::YAML 解析失敗"
+              status=1
+            fi
+          done < <(find . -type f \( -name '*.yaml' -o -name '*.yml' \) -not -path './.git/*' -print0)
+          exit $status
+
+  kustomize:
+    name: kubectl kustomize build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: kustomize build（若有 kustomization.yaml）
+        run: |
+          found=0
+          while IFS= read -r -d '' d; do
+            found=1
+            echo "== kustomize build $d =="
+            kubectl kustomize "$d" > /dev/null
+          done < <(find . -name 'kustomization.yaml' -not -path './.git/*' -exec dirname {} \; -print0)
+          if [ "$found" -eq 0 ]; then
+            echo "repo 內沒有 kustomization.yaml，跳過（GitOps 目前以裸 YAML + ArgoCD 為主）"
+          fi
+
+  # 任務 2.2（WORKPKG-NX 新增）：版本鎖檢查——RKE2_VERSION 只能逐 minor 上升、不得降版，
+  # 且 server/agent plan 版本須與 versions-configmap 一致（versions-configmap.yaml 註解
+  # 原本宣告「實作於 CI」但此前并无對應 job——本 job 補齊該契約）。
+  version-lock:
+    name: RKE2 版本鎖檢查（2.2）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 單調性檢查需自 git history 取前版
+
+      - name: 版本鎖一致性＋逐 minor 升版檢查
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }} # push 事件的前版 SHA（Actions 不会自动导出 github.event.*，须显式传入）
+          GITHUB_BASE_REF: ${{ github.base_ref }}         # PR 事件的 base 分支
+        run: bash scripts/check-rke2-version.sh
+
+  # 現行口徑（WORKPKG-LO，2026-12-16）：Kyverno CLI v1.20.0 跑 7 個非 legacy 測試目錄。
+  # 升級原因：MutatingPolicy（CEL）測試在 v1.19.2 會 panic（cel-go reflect.Set bug，
+  # 見 WORKPKG-HE §3、WORKPKG-JP §2.3）；v1.20.0 為現行測試口徑（KYVERNO-CLI-TESTS.md「v1.20 對齊」節）。
+  kyverno:
+    name: kyverno test（CLI v1.20.0）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 Kyverno CLI v1.20.0
+        run: |
+          curl -sSLo kyverno.tar.gz \
+            https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          tar -xzf kyverno.tar.gz
+          sudo install -m 755 kyverno /usr/local/bin/kyverno
+          kyverno version
+
+      - name: kyverno test（排除 legacy 4 目錄）
+        working-directory: policies/kyverno
+        run: |
+          # legacy 4 目錄（kyverno.io/v1 ClusterPolicy）在 v1.20 無法載入
+          # （報「Kyverno v1.20 removed execution of legacy kyverno.io policy types」），
+          # 自本 job 排除；其測試 Coverage 由下方 kyverno-legacy job（v1.19.2）承接。
+          # owner 決定清理 legacy 政策後（WORKPKG-HE §4.6、WORKPKG-JV §四-1），
+          # 一併移除本排除邏輯與 kyverno-legacy job（本工作包不刪檔、不搬檔）。
+          LEGACY_DIRS="dedicated-mutate dedicated-validate shared-pool-mutate shared-pool-validate"
+          status=0
+          ran=0
+          for d in tests/*/; do
+            name=$(basename "$d")
+            skip=0
+            for l in $LEGACY_DIRS; do
+              [ "$name" = "$l" ] && skip=1
+            done
+            if [ "$skip" -eq 1 ]; then
+              echo "== skip $d（legacy kyverno.io/v1，由 kyverno-legacy job 以 v1.19.2 覆蓋）=="
+              continue
+            fi
+            ran=$((ran + 1))
+            echo "== kyverno test $d =="
+            kyverno test "$d" --remove-color || status=1
+          done
+          # 防呆：非 legacy 目錄數低於預期（7）代表 tests/ 結構變動或排除邏輯失效，直接紅
+          if [ "$ran" -lt 7 ]; then
+            echo "::error::只跑到的非 legacy 測試目錄數 $ran ＜ 7，請檢查 tests/ 目錄或排除清單"
+            exit 1
+          fi
+          echo "共執行 $ran 個非 legacy 測試目錄"
+          exit $status
+
+  # 過渡期雙版本並行（WORKPKG-JV §四-4）：legacy 4 測試目錄只能由 v1.19.2 執行。
+  # v1.19.2 跑 MutatingPolicy 測試會 panic，故本 job 只跑 legacy 4 目錄，
+  # 與上方 kyverno job（v1.20.0，7 目錄 45 斷言）合計 61/61，與 WORKPKG-JP §2.3 矩陣一致。
+  kyverno-legacy:
+    name: kyverno test legacy（CLI v1.19.2，過渡期）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 Kyverno CLI v1.19.2
+        run: |
+          curl -sSLo kyverno19.tar.gz \
+            https://github.com/kyverno/kyverno/releases/download/v1.19.2/kyverno-cli_v1.19.2_linux_x86_64.tar.gz
+          tar -xzf kyverno19.tar.gz
+          sudo install -m 755 kyverno /usr/local/bin/kyverno
+          kyverno version
+
+      - name: kyverno test legacy 4 目錄
+        working-directory: policies/kyverno
+        run: |
+          status=0
+          for d in tests/dedicated-mutate/ tests/dedicated-validate/ \
+                   tests/shared-pool-mutate/ tests/shared-pool-validate/; do
+            if [ ! -d "$d" ]; then
+              echo "::error file=$d::legacy 測試目錄不存在——若 legacy 政策已清理，請一併移除 kyverno-legacy job"
+              status=1
+              continue
+            fi
+            echo "== kyverno test $d =="
+            kyverno test "$d" --remove-color || status=1
+          done
+          exit $status

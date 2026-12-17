@@ -1,0 +1,87 @@
+# 任務 1.17a：ValidatingAdmissionPolicy——system:nodes 防偽造強化（WORKPKG-IP 新增）。
+# 目的：在 WORKPKG-BC 的 `system-nodes-create-only`（僅查 system:nodes 群組membership）
+#   的基礎上補強兩個偽造面向：
+#   1. 「非 node 的 system:nodes 身份」：任何在 system:nodes 群組但 username 不是
+#      system:node:<name> 的主體（例如被管理員手動加入該群組的人類帳號）不得建立 Node。
+#   2. 「節點名稱模擬」：节点只能注册「自己」的 Node 物件——username 必須等于
+#      'system:node:' + metadata.name，防止持某节点凭證者注册別台節點的身分。
+#   3. 「節點標籤模擬」：平台管理標籤 node-restriction.kubernetes.io/tenant（租戶隔離）
+#      與 node-restriction.kubernetes.io/pool（資源池）由 attestor／broker 以管理員凭證
+#      於节点注册後標記（見 docs/runbooks/attestor-reject-node.md）；kubelet（system:nodes
+#      群組）不得在 CREATE 時自行標記，也不得在 UPDATE 時「新增」這些標籤。
+#      UPDATE 規則以 oldObject 比對「新增」：kubelet 心跳若保留既有標籤（含 attestor
+#      已標的 tenant/pool）不受影響；管理員／attestor 的 UPDATE 不在 system:nodes 群組，
+#      亦不受影響。
+# 範圍：CREATE＋UPDATE on core/v1 nodes（主資源；不含 nodes/status 等子資源，
+#   kubelet 狀態心跳路徑完全不经过本政策）。
+# 與 system-nodes-create-only 的關係：本政策的驗證 1 已涵蓋其「群組 membership」檢查
+#   （更嚴： additionally 要求 system:node: 前綴＋名稱綁定）。原檔依「不得刪除」規則保留，
+#   兩者重疊無衝突（皆 Deny）；未來可由维护者評估退役旧政策（另案）。
+# failurePolicy: Fail——expressions 僅字串prefix比較與map key存在性檢查，編譯風險低；
+#   套用前已用 server dry-run 驗證 CEL 編譯（見 WORKPKG-IP.md 證據段）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: system-nodes-identity
+  annotations:
+    hwyuan.uk/task: "1.17a"
+    hwyuan.uk/dod: "system:nodes 防偽造強化：節點身分綁定（拒非 node 的 system:nodes 身份／節點名稱模擬）＋平台管理標籤防伪造（WORKPKG-IP）"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["nodes"]
+  variables:
+    # 请求者是否属 system:nodes 群組（kubelet 凭證所在群組）
+    - name: nodeGroup
+      expression: "'system:nodes' in request.userInfo.groups"
+    # username 是否為節點身分格式 system:node:<name>（kubelet 凭證 CN）
+    - name: nodeIdentity
+      expression: "request.userInfo.username.startsWith('system:node:')"
+    # 節點只能注册自己：username 须等于 'system:node:' + metadata.name
+    # （VAP CEL 中受审物件即顶层 `object`，非 `request.object`）
+    - name: ownNodeName
+      expression: "request.userInfo.username == 'system:node:' + object.metadata.name"
+    # 新物件是否带租户隔离标签（平台管理，attestor 标记）
+    - name: hasTenantLabel
+      expression: "has(object.metadata.labels) && 'node-restriction.kubernetes.io/tenant' in object.metadata.labels"
+    # 新物件是否带资源池标签（平台管理）
+    - name: hasPoolLabel
+      expression: "has(object.metadata.labels) && 'node-restriction.kubernetes.io/pool' in object.metadata.labels"
+    # UPDATE 時是否「新增」租戶標籤（oldObject 已存在则不算新增，保护 kubelet 心跳保留标签的行为）
+    - name: addsTenantLabel
+      expression: >-
+        request.operation == 'UPDATE' && variables.hasTenantLabel &&
+        !(has(oldObject.metadata.labels) && 'node-restriction.kubernetes.io/tenant' in oldObject.metadata.labels)
+    # UPDATE 時是否「新增」资源池标签（同上）
+    - name: addsPoolLabel
+      expression: >-
+        request.operation == 'UPDATE' && variables.hasPoolLabel &&
+        !(has(oldObject.metadata.labels) && 'node-restriction.kubernetes.io/pool' in oldObject.metadata.labels)
+  validations:
+    # 驗證 1（CREATE）：建立 Node 者必須是節點身分且屬 system:nodes 群組
+    #   → 拒绝「非 node 的 system:nodes 身份」（如被手动加进群組的人類帳號）偽造 Node
+    - expression: "request.operation != 'CREATE' || (variables.nodeIdentity && variables.nodeGroup)"
+      message: "建立 Node 的身分必須為節點身分（system:node:<name>）且屬 system:nodes 群組；拒绝非 node 的 system:nodes 身份偽造 Node"
+    # 驗證 2（CREATE）：節點只能注册自己的 Node 物件 → 拒绝節點名稱模擬
+    - expression: "request.operation != 'CREATE' || variables.ownNodeName"
+      message: "节点只能注册自己的 Node 物件（metadata.name 须與 system:node:<name> 的身分一致）；拒绝節點名稱模擬"
+    # 驗證 3（CREATE）：kubelet 不得於注册時自行標記平台管理標籤 → 拒绝 CREATE 阶段的標籤模擬
+    - expression: "request.operation != 'CREATE' || !(variables.nodeGroup && (variables.hasTenantLabel || variables.hasPoolLabel))"
+      message: "节点注册（CREATE）不得自行标记平台管理标签（node-restriction.kubernetes.io/tenant／pool，由 attestor 标记）；拒绝節點標籤模擬"
+    # 驗證 4（UPDATE）：kubelet 不得「新增」平台管理標籤（保留既有标签不受影响）
+    - expression: "!(variables.nodeGroup && (variables.addsTenantLabel || variables.addsPoolLabel))"
+      message: "system:nodes 身分（kubelet）不得於 UPDATE 新增平台管理标签（node-restriction.kubernetes.io/tenant／pool）；拒绝節點標籤模擬"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: system-nodes-identity
+  annotations:
+    hwyuan.uk/task: "1.17a"
+spec:
+  policyName: system-nodes-identity
+  validationActions: [Deny]

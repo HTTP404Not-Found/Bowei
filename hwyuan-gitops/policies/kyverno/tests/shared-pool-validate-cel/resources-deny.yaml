@@ -1,0 +1,102 @@
+# 任務 1.17（遷移／WORKPKG-HE）：拒絕資源（應 fail）。每資源只違反一條規則，便於定位。
+# runtimeClassName 非 kata
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-runtimeclass
+  namespace: t-shared1
+spec:
+  runtimeClassName: runc
+  containers:
+    - name: app
+      image: nginx
+---
+# nodeSelector pool 非 shared
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-nodeselector
+  namespace: t-shared1
+spec:
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: dedicated
+  containers:
+    - name: app
+      image: nginx
+---
+# 設定 nodeName
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-nodename
+  namespace: t-shared1
+spec:
+  nodeName: node-42
+  containers:
+    - name: app
+      image: nginx
+---
+# hostNetwork
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostnetwork
+  namespace: t-shared1
+spec:
+  hostNetwork: true
+  containers:
+    - name: app
+      image: nginx
+---
+# hostPath 卷
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostpath
+  namespace: t-shared1
+spec:
+  volumes:
+    - name: host-etc
+      hostPath:
+        path: /etc
+  containers:
+    - name: app
+      image: nginx
+---
+# hostPort（修正版規則抓 containers[].ports[].hostPort；legacy bug 會漏掉）
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-hostport
+  namespace: t-shared1
+spec:
+  containers:
+    - name: app
+      image: nginx
+      ports:
+        - containerPort: 80
+          hostPort: 8080
+---
+# NodePort Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: deny-nodeport
+  namespace: t-shared1
+spec:
+  type: NodePort
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+# LoadBalancer Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: deny-loadbalancer
+  namespace: t-shared1
+spec:
+  type: LoadBalancer
+  ports:
+    - port: 80
+      targetPort: 8080

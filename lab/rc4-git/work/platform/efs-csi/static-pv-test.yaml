@@ -1,0 +1,45 @@
+# 任務 2.10（WORKPKG-CB）：EFS CSI 靜態 PV 測試資源。
+# 指向已建立嘅 EFS：fs-03c0dd792405db57b（us-west-2，default VPC vpc-054b65e2735f9464e）。
+# 用靜態 PV（volumeHandle = filesystem ID）避開 provisioner 需要 elasticfilesystem AWS API
+# 權限嘅問題（LabRole 無 IRSA，VocLab policy 唔確定有無 EFS CreateAccessPoint 權限）。
+# mount target SG：sg-09a06c67c2ab55763（efs-cb-test-sg，只开 2049，來源 hwyuan-lab-sg + VPC CIDR）。
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: efs-cb-sc
+provisioner: efs.csi.aws.com
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: efs-cb-pv
+  labels:
+    hwyuan.uk/task: "2.10"
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: efs-cb-sc
+  csi:
+    driver: efs.csi.aws.com
+    volumeHandle: fs-03c0dd792405db57b
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: efs-cb-pvc
+  namespace: efs-cb-test
+  labels:
+    hwyuan.uk/task: "2.10"
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: efs-cb-sc
+  volumeName: efs-cb-pv
+  resources:
+    requests:
+      storage: 100Gi

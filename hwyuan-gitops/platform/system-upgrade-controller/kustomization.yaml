@@ -1,0 +1,14 @@
+# 任務 2.2：system-upgrade-controller（SUC）：server plan 一次一台、agent plan、版本鎖。
+# 由 bootstrap/applicationset-platform.yaml 自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - manifests.yaml
+  - versions-configmap.yaml
+  - plan-server.yaml
+  - plan-agent.yaml
+# SUC 本体與 Plan CRD 以官方 GitHub release manifest v0.14.2 交付（manifests.yaml）；
+# 未採用 rancher/system-upgrade-controller Helm chart 的原因（模板硬編碼 cattle-system、
+# ClusterRoleBinding 綁 cluster-admin、缺 Plan CRD）見 docs/WORKPKG-Y.md。
+# Plan/versions 以 kustomize resources 交付。

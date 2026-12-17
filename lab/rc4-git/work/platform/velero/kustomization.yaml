@@ -1,0 +1,14 @@
+# 任務 2.1：Velero 備份（IRSA、每日排程、租戶 namespace 還原）。
+# 由 bootstrap/applicationset-platform.yaml 自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - manifests.yaml
+  - schedule.yaml
+  - cred-refresh-cronjob.yaml # BL-040：IMDS 定期刷新 cloud-credentials secret（不改 Velero 主 Deployment）
+  # restore 範例（演練用，預設不啟用；需要還原時再取消註解）
+  # - restore-example.yaml
+# manifests.yaml 由上游官方 chart vmware-tanzu/velero 12.2.6（appVersion v1.18.2）
+# 以 helm template --include-crds 渲染（含 Velero CRD）；渲染所用實際 values 與
+# 決策依據見 values.yaml 與 docs/WORKPKG-Y.md。

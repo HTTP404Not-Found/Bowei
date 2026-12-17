@@ -1,0 +1,11 @@
+# 任務 1.44：OpenCost（計量計費：依 namespace 計算 CPU、記憶體、GPU、PV、網路成本）。
+# 由 bootstrap/applicationset-platform.yaml（path: platform/*）自動成為一個 Application。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# WORKPKG-BG（2026-12-16）：原 kustomize 僅渲染 ns＋SA、無 workload（AZ 须以 helm chart
+# 2.5.36 實裝，見 WORKPKG-AZ）；現以 helm template 重新渲染完整 manifests.yaml 納入 resources。
+resources:
+  - namespace.yaml
+  - manifests.yaml
+# Helm 安裝參數見 values.yaml（chart：opencost/opencost 2.5.36，appVersion 1.121.5；
+# values.yaml 為渲染 manifests.yaml 的實際 values，含 collectorDataSource 修正，非僅骨架）

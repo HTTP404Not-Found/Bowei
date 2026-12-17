@@ -1,0 +1,49 @@
+# 3.1 租戶隔離測試排程（每日）
+#
+# ⚠️ 重要：本 workflow 需要能連到 lab 集群的 KUBECONFIG。
+#   - GitHub 託管 runner（ubuntu-latest）**沒有** kubeconfig，也連不到
+#     lab 的 private 端點 → 在託管 runner 上跑沒有意義，只會 preflight 失敗。
+#   - 因此 jobs.isolation-test 指定 runs-on: [self-hosted, linux]：
+#     只有在這台機器（hwyuan lab host）註冊 self-hosted runner 後才有效。
+#     若尚未註冊，排程觸發後 job 會一直 pending（這是預期行為，不是錯誤）。
+#   - kubeconfig 一律留在 runner 本機（路徑見 script 預設值 /home/ubuntu/hwyuan/lab/kubeconfig.yaml），
+#     不寫入 repo、不放 Actions secrets 以外的任何地方；本 workflow 不上传任何 artifact。
+#
+# 排程：每日 16:30 UTC = 00:30 CST（臺北）。另支援手動 workflow_dispatch。
+# 腳本本身可重跑（只建立/刪除 test-isolation-a/b namespace，測完自動清理）。
+name: isolation-test-schedule
+
+on:
+  schedule:
+    - cron: "30 16 * * *"   # 每日 00:30 Asia/Taipei（UTC 16:30）
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  isolation-test:
+    name: 3.1 isolation test (self-hosted only)
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preflight（確認 kubeconfig 與 kubectl 存在）
+        run: |
+          KUBECONFIG="${KUBECONFIG:-$HOME/hwyuan/lab/kubeconfig.yaml}"
+          export KUBECONFIG
+          if ! command -v kubectl >/dev/null 2>&1; then
+            echo "::error::runner 上没有 kubectl；本 job 只能在 lab host 的 self-hosted runner 上跑。"
+            exit 1
+          fi
+          if [ ! -f "$KUBECONFIG" ]; then
+            echo "::error::找不到 kubeconfig：$KUBECONFIG（不写入 repo；请确认 runner 在本机）。"
+            exit 1
+          fi
+          kubectl version --client=true >/dev/null
+
+      - name: 執行 isolation-test.sh（限時 20 分鐘）
+        run: |
+          export KUBECONFIG="${KUBECONFIG:-$HOME/hwyuan/lab/kubeconfig.yaml}"
+          timeout 1200 ./tests/isolation-test.sh 2>&1 | tee /tmp/isolation-test-$(date -u +%Y%m%d-%H%M%S).log

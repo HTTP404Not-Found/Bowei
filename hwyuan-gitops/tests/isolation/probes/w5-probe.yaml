@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: w5-probe
+  namespace: t-ua12
+  labels:
+    app: w5-probe
+    app.kubernetes.io/name: w5-probe
+spec:
+  imagePullSecrets:
+    - name: ecr-pull
+  nodeSelector:
+    kubernetes.io/hostname: ip-172-31-6-23
+  containers:
+    - name: c
+      image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/docker-hub/library-nginx@sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f
+      command: ["sh", "-c"]
+      args:
+        - |
+          mkdir -p /www
+          echo served-by-w5-probe > /www/index.html
+          busybox httpd -f -p 8080 -h /www
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}

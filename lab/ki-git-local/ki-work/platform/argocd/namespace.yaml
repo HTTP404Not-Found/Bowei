@@ -1,0 +1,8 @@
+# argocd Namespace（WORKPKG-DL 2026-12-16）：platform/argocd/install.yaml 無
+# kind: Namespace；集群現況 ns argocd 為手動建立（見 WORKPKG-BT.md）。
+# 補此檔使新集群 / 未預建 ns 的環境也能由 kustomize build 自我完整；
+# 既有集群上為冪等操作。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd

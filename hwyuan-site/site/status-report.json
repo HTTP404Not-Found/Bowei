@@ -1,0 +1,334 @@
+{
+  "timestamp": "2026-12-16 18:25:43 UTC+08:00",
+  "summary": {
+    "total": 23,
+    "ok": 23,
+    "degraded": 0,
+    "down": 0,
+    "overall": "🟢 Operational（全數健康或如設計）"
+  },
+  "results": [
+    {
+      "id": 1,
+      "name": "console",
+      "url": "https://console.hwyuan.uk/",
+      "group": "網域端點",
+      "note": "ALB 入口網站",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 619,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": 2,
+      "name": "console /api/",
+      "url": "https://console.hwyuan.uk/api/",
+      "group": "網域端點",
+      "note": "308 導向 /api（無尾斜線），如設計",
+      "expected": [
+        308
+      ],
+      "status_code": 308,
+      "time_ms": 697,
+      "error": null,
+      "state": "🟢 如設計"
+    },
+    {
+      "id": 3,
+      "name": "admin",
+      "url": "https://admin.hwyuan.uk/",
+      "group": "網域端點",
+      "note": "導向 Cognito OAuth，如設計",
+      "expected": [
+        302
+      ],
+      "status_code": 302,
+      "time_ms": 603,
+      "error": null,
+      "state": "🟢 如設計"
+    },
+    {
+      "id": 4,
+      "name": "whoami.apps (HTTPS)",
+      "url": "https://whoami.apps.hwyuan.uk/",
+      "group": "網域端點",
+      "note": "NLB 应用路由",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 654,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": 5,
+      "name": "whoami.apps (HTTP)",
+      "url": "http://whoami.apps.hwyuan.uk/",
+      "group": "網域端點",
+      "note": "HTTP→HTTPS 轉址，如設計",
+      "expected": [
+        301
+      ],
+      "status_code": 301,
+      "time_ms": 446,
+      "error": null,
+      "state": "🟢 如設計"
+    },
+    {
+      "id": 22,
+      "name": "ALB DNS 直連",
+      "url": "https://hwyuan-console-alb-696415712.us-west-2.elb.amazonaws.com/",
+      "group": "LB 直連",
+      "note": "ALB 本體",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 622,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": 23,
+      "name": "NLB DNS 直連",
+      "url": "https://hwyuan-apps-nlb-2afb41ee0a1b3723.elb.us-west-2.amazonaws.com/",
+      "group": "LB 直連",
+      "note": "404 為無 SNI/Host 匹配之預設回應，如設計（經網域名存取為 200）",
+      "expected": [
+        404
+      ],
+      "status_code": 404,
+      "time_ms": 650,
+      "error": null,
+      "state": "🟢 如設計"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30080 (demo/nginx)",
+      "url": "http://16.147.49.51:30080/",
+      "group": "NodePort／control",
+      "note": "16.147.49.51",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 384,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30081 (demo/whoami)",
+      "url": "http://16.147.49.51:30081/",
+      "group": "NodePort／control",
+      "note": "16.147.49.51",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 353,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30082 (site-demo/hwyuan-site)",
+      "url": "http://16.147.49.51:30082/",
+      "group": "NodePort／control",
+      "note": "16.147.49.51",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 360,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30090 (hwyuan-portal/frontend)",
+      "url": "http://16.147.49.51:30090/",
+      "group": "NodePort／control",
+      "note": "16.147.49.51",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 391,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30080 (demo/nginx)",
+      "url": "http://54.184.57.55:30080/",
+      "group": "NodePort／worker-1",
+      "note": "54.184.57.55",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 389,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30081 (demo/whoami)",
+      "url": "http://54.184.57.55:30081/",
+      "group": "NodePort／worker-1",
+      "note": "54.184.57.55",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 355,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30082 (site-demo/hwyuan-site)",
+      "url": "http://54.184.57.55:30082/",
+      "group": "NodePort／worker-1",
+      "note": "54.184.57.55",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 359,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30090 (hwyuan-portal/frontend)",
+      "url": "http://54.184.57.55:30090/",
+      "group": "NodePort／worker-1",
+      "note": "54.184.57.55",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 373,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30080 (demo/nginx)",
+      "url": "http://34.212.27.127:30080/",
+      "group": "NodePort／worker-2",
+      "note": "34.212.27.127",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 408,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30081 (demo/whoami)",
+      "url": "http://34.212.27.127:30081/",
+      "group": "NodePort／worker-2",
+      "note": "34.212.27.127",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 380,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30082 (site-demo/hwyuan-site)",
+      "url": "http://34.212.27.127:30082/",
+      "group": "NodePort／worker-2",
+      "note": "34.212.27.127",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 394,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30090 (hwyuan-portal/frontend)",
+      "url": "http://34.212.27.127:30090/",
+      "group": "NodePort／worker-2",
+      "note": "34.212.27.127",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 363,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30080 (demo/nginx)",
+      "url": "http://44.243.159.68:30080/",
+      "group": "NodePort／worker-3",
+      "note": "44.243.159.68",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 395,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30081 (demo/whoami)",
+      "url": "http://44.243.159.68:30081/",
+      "group": "NodePort／worker-3",
+      "note": "44.243.159.68",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 391,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30082 (site-demo/hwyuan-site)",
+      "url": "http://44.243.159.68:30082/",
+      "group": "NodePort／worker-3",
+      "note": "44.243.159.68",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 357,
+      "error": null,
+      "state": "🟢 健康"
+    },
+    {
+      "id": null,
+      "name": "NodePort 30090 (hwyuan-portal/frontend)",
+      "url": "http://44.243.159.68:30090/",
+      "group": "NodePort／worker-3",
+      "note": "44.243.159.68",
+      "expected": [
+        200
+      ],
+      "status_code": 200,
+      "time_ms": 385,
+      "error": null,
+      "state": "🟢 健康"
+    }
+  ]
+}

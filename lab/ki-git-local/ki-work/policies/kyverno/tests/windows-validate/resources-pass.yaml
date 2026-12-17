@@ -1,0 +1,45 @@
+# 合規：合法 Windows Pod（spec.os.name=windows＋RuntimeClass windows-2022、非特權、無 HostProcess）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: win-ok
+  namespace: t-win1
+spec:
+  os:
+    name: windows
+  runtimeClassName: windows-2022
+  containers:
+    - name: iis
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore/iis:ltsc2022
+      ports:
+        - containerPort: 80
+---
+# 合規：Linux Pod（共享池 kata）不受 Windows 規則影響。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: linux-ok
+  namespace: t-win1
+spec:
+  runtimeClassName: kata
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 合規（工作包 HS 新增）：非 t-* namespace 的 Windows Pod 不受本政策管轄
+# （平台命名空間由 ArgoCD 管控視為可信；HostProcess 在此放行為預期行為）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pass-non-tenant-ns
+  namespace: kube-system
+spec:
+  os:
+    name: windows
+  runtimeClassName: windows-2022
+  containers:
+    - name: csi
+      image: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/mirror-public/windows/servercore:ltsc2022
+      securityContext:
+        windowsOptions:
+          hostProcess: true

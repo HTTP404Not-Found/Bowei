@@ -1,0 +1,140 @@
+# generic-app 預設 values。
+# 欄位語義依 architecture.md〈App Application 範例〉（valuesObject）與〈generic-app chart 會產生的資源〉。
+# 注意：本 chart 不對租戶字串使用 tpl（避免樣板注入）。
+
+tier: shared                 # shared | dedicated（准入政策用；chart 只記錄）
+os: linux                    # linux | windows（windows：Phase 2，僅 tier: dedicated；見 STATUS-FOLLOWUP.md）
+imagePullSecrets: []
+mode: service                # service | job | cronjob | interactive
+schedule: ""                 # mode: cronjob 必填（Cron 格式）
+
+image:
+  repository: ""             # 必填；平台快取或 tenants/<租戶>/ 前綴
+  digest: ""                 # 建議以 digest 參照（准入政策要求）
+  tag: ""                    # digest 为空时使用；留空则 :latest
+
+# 1.21a：docker run 参数对应（介面定义 4）
+command: []                  # 覆寫 ENTRYPOINT；空 = 沿用映像
+args: []                     # 覆寫 CMD；空 = 沿用映像
+workingDir: ""
+user: ""                     # "uid" 或 "uid:gid"；空 = 沿用映像（用户名需先转成 UID）
+stdin: false
+tty: false
+restartPolicy: Always        # job／cronjob 为 OnFailure 或 Never
+stopSignal: ""               # 来自映像 StopSignal；K8s PodSpec 无对应栏位，仅记录于 values（见 STATUS.md）
+terminationGracePeriodSeconds: 30
+
+hostname: ""                 # mode: service 且 expose: http 时的 Host 规则
+
+# 多埠；expose: http|tcp|udp|none；没有 EXPOSE 的映像 ports 留空即可
+ports: []
+# 範例：
+# ports:
+#   - name: http
+#     containerPort: 80
+#     protocol: TCP          # TCP | UDP
+#     expose: http           # http | tcp | udp | none
+#     backendProtocol: http  # http | https | h2c | grpc；https → 另建 ServersTransport CR（1.24）
+#     timeouts: { read: 60s, idle: 180s }   # → ServersTransport.forwardingTimeouts（readTimeout／idleConnTimeout）
+
+# HEALTHCHECK → readinessProbe（含 CMD 与 CMD-SHELL）；預設不設 livenessProbe
+healthcheck:
+  source: none               # image | custom | none；none 或 test 为空 = 不設探針（與 Docker 行為一致）
+  test: []                   # 例：["CMD", "curl", "-f", "http://localhost/"] 或 ["CMD-SHELL", "pg_isready -U postgres"]
+  intervalSeconds: 30        # → periodSeconds
+  timeoutSeconds: 5          # → timeoutSeconds
+  retries: 3                 # → failureThreshold
+  startPeriodSeconds: 0      # >0 → startupProbe
+
+# 卷：映像 VOLUME 由 image-inspector 转成 type: emptyDir；persistent 触发 StatefulSet
+volumes: []
+# 範例：
+# volumes:
+#   - { path: /var/cache/nginx, type: emptyDir }
+#   - { path: /var/lib/postgresql/data, type: persistent, size: 20Gi, storageClass: ebs-gp3 }
+
+# ephemeral-storage 未填时 chart 会注入默认值（requests 1Gi / limits 4Gi，对应 1.11a 的方案上限）
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+replicas: 1                  # mode: interactive 时强制 1
+
+autoscaling:
+  enabled: false
+  min: 1
+  max: 3
+  cpu: 70                    # CPU 使用率目标（%）
+  memory: null               # 记忆体使用率目标（%）；null = 不设
+
+# 1.52：分佈與搬移預設
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  topologyKey: kubernetes.io/hostname
+  whenUnsatisfiable: ScheduleAnyway   # ScheduleAnyway | DoNotSchedule
+rebalance:
+  enabled: false             # true → Pod 加 label platform.hwyuan.uk/rebalance: "allowed"（僅無持久卷時；
+                             # 對齊 architecture.md 動態調整分配表與 platform/descheduler policy，見 tests/rebalance_test.yaml）
+updateStrategy:
+  maxSurge: 25%              # Deployment rolling update 預設
+  maxUnavailable: 25%
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1          # 有效副本 ≥2 時才渲染（沿用 1.21 行為）
+
+env: []                      # [{name, value}]
+secretEnv: []                # Secret 名称清单（由 ESO 自 Secrets Manager 同步），以 envFrom 引用
+
+# docker run 参数对应（介面定义 4）
+runOptions:
+  capAdd: []
+  sysctls: []                # [{name, value}]（可命名空间化者）
+  shmSize: ""                # → /dev/shm Memory emptyDir（sizeLimit）
+  tmpfs: []                  # [{path, size}] → Memory emptyDir
+  readOnlyRootFilesystem: false
+  init: false                # → shareProcessNamespace: true
+  hostAliases: []            # [{ip, hostnames}]
+  devices: []                # 未实作（需要真实节点装置，超出 chart 范围）
+  privileged: false          # Windows 一律 false（os: windows 時 chart 會 fail）
+  dockerSocket: false        # true → 注入 dind sidecar（1.23）；socket 以 emptyDir 共享，不暴露 2375/2376 TCP
+
+# 1.23：dind sidecar（runOptions.dockerSocket: true 時生效）
+dind:
+  image: docker              # 映像名；平台部署時應換成 ECR 快取前綴
+  tag: "27-dind"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# 1.24：expose: tcp/udp 的入站 NetworkPolicy（自動於有 tcp/udp 埠時渲染）
+networkPolicy:
+  enabled: true
+  from: []                   # 入站來源；空 = 不限制来源（流量經平台 gateway/NLB 路徑）。
+                             # 元素格式：{namespaceSelector: {...}} | {podSelector: {...}} | {ipBlock: {cidr: ...}}
+
+# RuntimeClass：os: windows 時預設 windows-2022（依 runbooks/windows-node-failure.md）；
+# os: linux 時非空才渲染（例：kata——VAP tenant-host-isolation 要求共享池 privileged（如 dind）
+# 跑在 runtimeClassName: kata，見 README「准入政策例外」）
+runtimeClassName: ""
+
+# 2.19（Windows 模式）：排程控制。os: windows 時自動附加 os=windows NoSchedule 預設
+# toleration（使用者自訂 tolerations 會合併在後）；nodeSelector 直接透傳 Pod spec。
+nodeSelector: {}           # 例：{ kubernetes.io/os: windows }
+tolerations: []            # 例：[{ key: dedicated, operator: Equal, value: alice, effect: NoSchedule }]
+
+fsGroup: null                # persistent 卷建议设置（如 postgres 999）
+
+ingressRoute:
+  entryPoints:
+    - web                    # Traefik entrypoint 名称（以实际部署为准）
+  tls:
+    secretName: ""           # 非空時 IngressRoute 附 tls.secretName（HTTPS；租戶 ns 需先有該 Secret）

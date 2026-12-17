@@ -1,0 +1,104 @@
+#!/bin/bash
+# RKE2 agent userdata（module rke2-node role=worker；0.20/1.11 正式化，WORKPKG-HJ）
+# 語法註解同 control 模板：TF 插值用單錢號大括號；雙錢號大括號輸出字面量供 shell 展開。
+# worker 一律經內部 NLB 9345 連線 control plane，不直連單一控制節點
+# （three-control-nodes.md §2：平台元件分散三節點的依据）。
+set -euxo pipefail
+
+export PATH=/usr/local/bin:$PATH
+RKE2_VERSION="${rke2_version}"
+%{ if rke2_token_source == "ssm" }
+# --- WORKPKG-LJ：token 來源 = SSM Parameter Store（user_data 不含 token）---
+# set +x：避免 xtrace 把 token 印進開機日誌（lab 慣例，同 WORKPKG-FP）
+set +x
+export RKE2_TOKEN_SSM_PARAM="${rke2_token_ssm_param}"
+export RKE2_TOKEN_FILE=/etc/hwyuan/rke2-token
+if ! python3 - <<'PY_SSM'
+import os
+import subprocess
+import sys
+import urllib.request
+
+
+def imds_region(fallback="us-west-2"):
+    try:
+        req = urllib.request.Request(
+            "http://169.254.169.254/latest/api/token",
+            method="PUT",
+            headers={"X-aws-ec2-metadata-token-ttl-seconds": "300"},
+        )
+        tok = urllib.request.urlopen(req, timeout=5).read().decode()
+        req2 = urllib.request.Request(
+            "http://169.254.169.254/latest/meta-data/placement/region",
+            headers={"X-aws-ec2-metadata-token": tok},
+        )
+        return urllib.request.urlopen(req2, timeout=5).read().decode().strip()
+    except Exception:
+        return fallback
+
+
+region = imds_region()
+param = os.environ["RKE2_TOKEN_SSM_PARAM"]
+path = os.environ["RKE2_TOKEN_FILE"]
+try:
+    try:
+        import boto3
+    except ImportError:
+        subprocess.run(["apt-get", "update", "-y"], capture_output=True, timeout=300)
+        r = subprocess.run(["apt-get", "install", "-y", "python3-boto3"],
+                           capture_output=True, timeout=600)
+        if r.returncode != 0:
+            subprocess.run([sys.executable, "-m", "pip", "install",
+                            "--break-system-packages", "-q", "boto3"],
+                           capture_output=True, timeout=600)
+        import boto3
+    value = boto3.client("ssm", region_name=region).get_parameter(
+        Name=param, WithDecryption=True
+    )["Parameter"]["Value"].strip()
+except Exception as exc:
+    print(f"SSM_FETCH_FAIL param={param} region={region}: "
+          f"{type(exc).__name__} {str(exc)[:160]}", file=sys.stderr)
+    sys.exit(1)
+if not value:
+    print(f"SSM_FETCH_FAIL param={param}: empty value", file=sys.stderr)
+    sys.exit(1)
+parent = os.path.dirname(path)
+if parent:
+    os.makedirs(parent, exist_ok=True)
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as fh:
+    fh.write(value)
+os.chmod(path, 0o600)
+print(f"SSM_FETCH_OK param={param} len={len(value)}")
+PY_SSM
+then
+  echo "ERROR: SSM token 拉取失敗（param=$RKE2_TOKEN_SSM_PARAM）；請確認參數已發布（lab/rke2-token-publish.sh）且 instance profile 具 ssm:GetParameter。" >&2
+  exit 1
+fi
+RKE2_TOKEN="$(tr -d '\r\n' < /etc/hwyuan/rke2-token)"
+set -x
+%{ else }
+RKE2_TOKEN="${rke2_token}"
+%{ endif }
+NLB_DNS="${nlb_dns}"
+
+curl -sfL https://get.rke2.io | sh -s - agent --version "$RKE2_VERSION"
+systemctl enable rke2-agent.service
+
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+server: https://$NLB_DNS:9345
+# attestor 標記 pool=shared 由 ASG tag（Pool=shared）承載，
+# node-broker/attestor 於節點註冊時以 EC2 tag 判定（見 hwyuan-operators）。
+node-label:
+  - "hwyuan.uk/pool=shared"
+  # Kyverno shared-pool-mutate 與 CA node-template/label 使用此 key（architecture §12）；WORKPKG-LH 補
+  - "node-restriction.kubernetes.io/pool=shared"
+# 共享池 taint（architecture §12/§13；WORKPKG-LH 補）：格式 key=value:effect（RKE2 agent node-taint）
+# 與 ASG node-template/taint tag 一致，CA scale-out 後的新節點自帶相同 taint
+node-taint:
+  - "platform.hwyuan.uk/pool=shared:NoSchedule"
+EOF
+
+systemctl start rke2-agent.service

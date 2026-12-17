@@ -1,0 +1,24 @@
+# 不合規：跨租戶節點選擇（指向别人的租戶）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-cross-tenant
+  namespace: t-dedicated1
+spec:
+  nodeSelector:
+    node-restriction.kubernetes.io/tenant: t-other1
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+# 不合規：直接指定 nodeName。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deny-nodename
+  namespace: t-dedicated1
+spec:
+  nodeName: node-42
+  containers:
+    - name: app
+      image: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -1,0 +1,97 @@
+# Terraform CI（任務 0.10）
+# PR：fmt -check / validate / tflint（可選，失敗不阻擋）/ plan placeholder
+# push main：apply，需 production environment 審核
+name: terraform
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check:
+    name: fmt / validate / tflint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform/lab
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.x
+
+      - name: terraform fmt -check -recursive
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+
+      - name: terraform init (no backend)
+        run: terraform init -backend=false
+
+      - name: terraform validate
+        run: terraform validate
+
+      - name: tflint（可選，失敗不阻擋）
+        continue-on-error: true
+        run: |
+          curl -sSLo /tmp/tflint.zip https://github.com/terraform-linters/tflint/releases/latest/download/tflint_linux_amd64.zip
+          sudo apt-get update && sudo apt-get install -y unzip
+          unzip -o /tmp/tflint.zip -d /tmp/tflint-bin
+          /tmp/tflint-bin/tflint --version
+          /tmp/tflint-bin/tflint || echo "::warning::tflint 回傳非零，已在允許範圍內（不阻擋）"
+
+  plan:
+    name: terraform plan（placeholder）
+    needs: check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform/lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.x
+      - name: init + plan
+        run: |
+          terraform init -backend=false
+          # 尚未接 AWS 認證與 remote backend，plan 僅為 placeholder。
+          # 上線時需補：配置 AWS credentials（secrets/oidc）、backend 設定、
+          # 再以 terraform plan -out=tfplan 產生計劃，並用 GitHub App /
+          # 第三方工具把 plan 摘要留言到 PR（例：mapcidr/terraform-plan-comment）。
+          echo "placeholder: terraform plan 未實際執行（缺少 AWS 認證與 backend 設定）"
+          terraform validate
+
+  apply:
+    name: terraform apply（需 production 審核）
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production   # GitHub environment protection rule 需人工審核核准
+    defaults:
+      run:
+        working-directory: terraform/lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.x
+      - name: init + apply
+        run: |
+          terraform init
+          terraform plan -out=tfplan
+          terraform apply -auto-approve tfplan
+        # 假設：production environment 已設定 required reviewers；
+        # AWS 認證方式（secrets 或 OIDC）與 backend 尚未定案，接續 0.10 後續步驟補上。

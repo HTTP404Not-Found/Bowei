@@ -1,0 +1,25 @@
+%% 來源：architecture.md 第 6 張圖，改圖請兩邊一起改
+sequenceDiagram
+    autonumber
+    actor Dev as 平台營運者
+    participant Repo as GitHub 平台程式碼 repo
+    participant GHA as GitHub Actions
+    participant STS as AWS STS
+    participant ECR as Amazon ECR
+    participant GitOps as GitHub GitOps repo
+    participant Argo as Argo CD
+    participant K8s as RKE2 叢集
+
+    Dev->>Repo: push 到 main
+    Repo->>GHA: 觸發 workflow
+    GHA->>GHA: 測試、docker build、漏洞掃描、helm package
+    GHA->>STS: 以 OIDC token 換取短效憑證
+    STS-->>GHA: 臨時憑證（只限推送平台 repo 與 charts）
+    GHA->>ECR: 推送映像與 generic-app OCI chart
+    GHA->>GitOps: 更新 platform 目錄中的映像 digest 並 commit
+    Argo->>GitOps: 輪詢（webhook 選用）
+    Argo->>K8s: 滾動更新平台元件
+    alt 更新失敗
+        Dev->>GitOps: git revert
+        Argo->>K8s: 回到上一版
+    end
