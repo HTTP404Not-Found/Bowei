@@ -15,8 +15,8 @@
 
 ## 二、副本統計
 
-- 檔案數：**2,833**（rsync 2,831＋REBUILD.md＋本文件；已剔 dev.db、billing-live.sqlite）
-- 大小：~86M（含 3 份 5.7M CRD manifests、6.4M screenshots；無 >100M 檔，符合 GitHub 限制）
+- 檔案數：**2,828 入 git**（磁碟 2,833＝rsync 2,831＋REBUILD.md＋本文件，已剔 dev.db、billing-live.sqlite；其中 5 檔被 .gitignore 忽略：tfvars×3＋Next.js 生成物×2，明細見 §五）
+- 大小：~86M（含 3 份 5.7M CRD manifests 與 hwyuan-site screenshots；無 >100M 檔，符合 GitHub 單檔上限）
 - 最大單檔：`lab/rc4-git/work/platform/kyverno/manifests.yaml` 5.7M（純文字 CRD schema）
 
 ## 三、機密掃描結果與處置
@@ -58,7 +58,7 @@
   git remote add origin https://github.com/HTTP404Not-Found/Bowei.git
   git push -u origin main
   ```
-- 結果：見下方「push 結果」節（由執行端回填）。
+- 結果：✅ 已直接 push 成功（使用者授權）；明細見下方「push 結果」節。
 
 ## 六、驗證
 
@@ -68,4 +68,14 @@
 
 ## push 結果
 
-（commit hash、push 輸出、遠端驗證由 BX1 執行端回填）
+- **代碼 commit**：`0a632773a910d08ca8b2281ed8c1a42b8bd2abea`（author Zero <zero@users.noreply.github.com>，branch `main`）
+- **push**：✅ `git push -u origin main` → `* [new branch] main -> main`（走 SSH `github.com:HTTP404Not-Found/Bowei.git`，未被拒）
+- **遠端驗證**（2026-12-17）：
+  - `git ls-remote origin` → `0a632773… refs/heads/main`（與本機 HEAD 一致）✓
+  - `gh repo view` → defaultBranchRef=`main`、visibility=PUBLIC、pushedAt=2026-12-17T10:20:13Z ✓
+  - `https://github.com/HTTP404Not-Found/Bowei` → HTTP 200（可開啟）✓
+  - remote tree（recursive）＝3,557 entries（2,828 檔＋729 目錄）、truncated=false ✓
+- **git 追蹤 2,828 檔**；磁碟上有但被 .gitignore 忽略的 5 檔（皆合理）：
+  - `hwyuan-infra/terraform/ca-iam/terraform.tfvars`、`lab-control-asg/terraform.tfvars`、`lab/envs/staging.tfvars` — 專案政策排除（SECRETS-MANAGEMENT.md §1.8；變數結構見 REBUILD.md §3.1.2）
+  - `hwyuan-portal/frontend/next-env.d.ts`、`tsconfig.tsbuildinfo` — Next.js 標準產生物（create-next-app 預設忽略，build/dev 自動重生）
+- 本報告回填於第二個 commit（`docs(WORKPKG-BX1-PREP): 回填 push 結果與遠端驗證`），代碼 commit hash 以本節所述 `0a632773…` 為準。
