@@ -1,0 +1,134 @@
+suite: "網路 1.24：expose tcp/udp → ClusterIP Service＋入站 NetworkPolicy"
+templates:
+  - templates/service.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  ports:
+    - name: web
+      containerPort: 8080
+      expose: http
+    - name: raw
+      containerPort: 9000
+      expose: tcp
+    - name: dns
+      containerPort: 53
+      protocol: UDP
+      expose: udp
+tests:
+  - it: "Service 以 ClusterIP 暴露各埠，protocol 正確（未設時預設 TCP）"
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: web
+              port: 8080
+              targetPort: 8080
+              protocol: TCP
+            - name: raw
+              port: 9000
+              targetPort: 9000
+              protocol: TCP
+            - name: dns
+              port: 53
+              targetPort: 53
+              protocol: UDP
+
+  - it: "tcp/udp 埠自動渲染入站 NetworkPolicy（僅含 tcp/udp，http 不計）"
+    documentSelector:
+      path: kind
+      value: NetworkPolicy
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-app-ingress
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: test-app
+            app.kubernetes.io/instance: test-app
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Ingress
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - port: 9000
+                  protocol: TCP
+            - ports:
+                - port: 53
+                  protocol: UDP
+
+  - it: "networkPolicy.from 非空時渲染來源限制（namespaceSelector）"
+    set:
+      networkPolicy:
+        from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: platform-gateway
+    documentSelector:
+      path: kind
+      value: NetworkPolicy
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: platform-gateway
+
+---
+suite: "NetworkPolicy 負面案例（1.24）"
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+tests:
+  - it: "networkPolicy.enabled: false → 不渲染"
+    set:
+      networkPolicy:
+        enabled: false
+      ports:
+        - name: raw
+          containerPort: 9000
+          expose: tcp
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "僅 http 埠（無 tcp/udp）→ 不渲染"
+    set:
+      ports:
+        - name: web
+          containerPort: 8080
+          expose: http
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "mode: job → 不渲染"
+    set:
+      mode: job
+      ports:
+        - name: raw
+          containerPort: 9000
+          expose: tcp
+    asserts:
+      - hasDocuments:
+          count: 0

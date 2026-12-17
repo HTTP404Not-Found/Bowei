@@ -62,7 +62,7 @@
 - [ ] **0.17 RDS PostgreSQL**（S｜3h）
   - DoD：Multi-AZ、私有子網路、自動備份、密碼存 Secrets Manager
 - [ ] **0.18 Cognito**（S｜3h）
-  - DoD：租戶帳號池（Email 驗證、Google 聯合登入 `[待確認]`、`console.hwyuan.uk` callback）；**營運者帳號池**（不開放自行註冊、強制 MFA、App client 產生 client secret 並使用授權碼流程，callback 為 `admin.hwyuan.uk` 的 ALB 路徑）
+  - DoD：租戶帳號池（Email 驗證、自助註冊限 @asia.edu.tw／@live.asia.edu.tw 網域白名單【WORKPKG-RP，2026-12-17 需求更新；其他網域一律拒】、Google 聯合登入 `[待確認]`、`console.hwyuan.uk` callback）；**營運者帳號池**（不開放自行註冊、強制 MFA、App client 產生 client secret 並使用授權碼流程，callback 為 `admin.hwyuan.uk` 的 ALB 路徑）
 - [ ] **0.19 IAM 節點角色**（S｜3h）
   - DoD：`rke2-server`（含掛載 etcd 資料卷）、`rke2-shared`、租戶節點 permissions boundary 依〈介面定義 9〉；IAM Access Analyzer 無高風險發現
 - [ ] **0.19a SNS 告警主題**（S｜1h）

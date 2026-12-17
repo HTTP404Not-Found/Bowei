@@ -1,5 +1,7 @@
 # 任務 1.2：platform/* 每個子目錄自動成為一個 Application。
 # 由 root-app（任務 1.1）管理 bootstrap/ 目錄時一併部署。
+# BZ6（2026-12-17）：generator＋template repoURL 定案＝GitHub ssh（唯讀 deploy key
+# Secret repo-hwyuan-gitops-github）；原集群內 git://git-source 降為 archive。
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -11,7 +13,7 @@ spec:
   goTemplate: true
   generators:
     - git:
-        repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+        repoURL: ssh://git@github.com/HTTP404Not-Found/hwyuan-gitops.git
         revision: main
         directories:
           - path: platform/*
@@ -23,7 +25,7 @@ spec:
     spec:
       project: default # 【推定】平台元件用 default project；如需收斂可另建 platform AppProject
       source:
-        repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+        repoURL: ssh://git@github.com/HTTP404Not-Found/hwyuan-gitops.git
         targetRevision: main
         path: "{{.path.path}}"
       destination:
@@ -40,6 +42,15 @@ spec:
             - /data/server.secretkey
             - /data/tls.crt
             - /data/tls.key
+        # W7b: ns traefik 由 traefik{,-admin,-security} 三 app 冪等宣告（WORKPKG-DL 設計）；
+        # .live 物件帶外部 kubectl apply 寫入的 app.kubernetes.io/instance label（git 內沒有，
+        # 且觀測到會變動）→ admin/security 永久 OutOfSync＋selfHeal  oscillation。
+        # 只忽略此 ns 的 label 漂移；kind/name 不符的資源不受影響。
+        - group: ""
+          kind: Namespace
+          name: traefik
+          jsonPointers:
+            - /metadata/labels
       syncPolicy:
         automated:
           prune: true

@@ -1,0 +1,406 @@
+"""WORKPKG-BZ7：compose／stacks 真叢集部署（非同步 202）。
+
+根因背景（見 docs/WORKPKG-BZ7.md）：舊 ``POST /v1/stacks`` 只寫一筆 Stack
+記錄進 DB（status="active"），沒有任何叢集端部署；``direct`` 模式則在 API
+請求裡同步等 rollout 最久 90 秒。
+
+本服務把 stacks 接到與商店 app 同一條部署路（``app_reconciler.
+get_argocd_client()``：memory／kubectl／direct，依 ``ARGOCD_BACKEND``）：
+
+1. ``POST /v1/stacks``（或 ``:deploy``）→ 寫 ``Stack(status=pending)``＋
+   ``StackDeployment(status=pending)`` → 回 202＋``deployment_id``（task id）。
+2. ``enqueue_deployment`` 在背景執行緒跑 ``deploy_stack``：每個服務走
+   ``image_mirror.ensure_ecr_image_for``（ECR digest 准入合規）→ 組
+   ``AppSpec``（命名慣例同商店：``<tenant>--<stack>-<service>``）→
+   ``client.apply`` → 輪詢 health → ``Stack.status=running``／``error``、
+   ``StackDeployment.status=succeeded``／``failed``。
+3. ``GET /v1/stacks/{id}/deployments`` 供前端輪詢任務明細。
+
+Application 命名沿用商店慣例 ``<tenant_username>--<stack>-<service>``
+（``KubectlArgoCDClient.destination_namespace`` 由 ``--`` 前段解析出
+``t-<username>``，與租戶 ns 一致）。啟動時 ``recover_pending_deployments``
+把非終態任務重新入列（apply 冪等，重跑收斂到相同狀態）。
+
+已知限制（chart 現狀，非本包缺陷）：``_helm_parameters`` 只映射
+ports／resources／mode／os／replicas 等——compose 的 ``command``／``env``
+會保留在 definition 但暂不渲染進叢集；``persistent: true`` 的 volume 也
+尚未接 PVC（stack 部署一律 ``persistent=False``）。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+from app.models import AuditLog, Stack, StackDeployment, Tenant
+from app.services import image_mirror
+from app.services.app_reconciler import AppSpec, get_argocd_client
+from app.services.image_mirror import SCHEDULER_OPERATOR
+
+logger = logging.getLogger(__name__)
+
+# 背景部署執行緒池：stack 部署含映像鏡像（buildkit，最久 10 分／映像）＋
+# health 輪詢，用小執行緒池Serialization，避免一次 compose 打爆記憶體／buildkit。
+_workers = int(os.environ.get("STACK_DEPLOY_WORKERS", "2"))
+_ready_timeout_s = float(os.environ.get("STACK_DEPLOY_READY_TIMEOUT_S", "240"))
+_poll_interval_s = float(os.environ.get("STACK_DEPLOY_POLL_INTERVAL_S", "5"))
+
+_executor: ThreadPoolExecutor | None = None
+
+
+def _get_executor() -> ThreadPoolExecutor:
+    global _executor
+    if _executor is None:
+        _executor = ThreadPoolExecutor(
+            max_workers=_workers, thread_name_prefix="stack-deploy"
+        )
+    return _executor
+
+
+def _session_factory() -> Session:
+    from app.db import SessionLocal
+
+    return SessionLocal()
+
+
+def sanitize_dns_label(value: str) -> str:
+    """compose 服務／stack 名 → DNS label 片段（小寫、``[^a-z0-9-]``→``-``）。"""
+    return re.sub(r"[^a-z0-9-]+", "-", (value or "").lower()).strip("-")
+
+
+def service_app_name(tenant: Tenant, stack_name: str, service_name: str) -> str:
+    """部署單元命名：``<tenant_username>--<stack>-<service>``（商店 ``application_name`` 同慣例）。"""
+    stack = sanitize_dns_label(stack_name) or "stack"
+    svc = sanitize_dns_label(service_name) or "svc"
+    return f"{tenant.username}--{stack}-{svc}"
+
+
+def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
+    """stack service 定義 → AppSpec（values 結構與 ``app_reconciler.spec_for`` 一致）。"""
+    ports: list[int] = []
+    for p in svc.get("container_ports") or []:
+        try:
+            ports.append(int(p))
+        except (TypeError, ValueError):
+            continue
+    name = service_app_name(tenant, stack.name, str(svc.get("name") or ""))
+    return AppSpec(
+        name=name,
+        image=image,
+        replicas=int(svc.get("replicas") or 1),
+        values={
+            "os": "linux",
+            "mode": "service",
+            "run_options": {"ports": ports},
+            "cpu_millicores": int(svc.get("cpu_millicores") or 250),
+            "memory_mb": int(svc.get("memory_mb") or 256),
+            "persistent": False,
+            "namespace": tenant.namespace,
+            "app_id": f"stack:{stack.id}:{svc.get('name')}",
+            "subdomain": None,
+        },
+    )
+
+
+def wait_for_applications(
+    client,
+    names: list[str],
+    *,
+    timeout_s: float | None = None,
+    interval_s: float | None = None,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+) -> tuple[bool, str]:
+    """輪詢直到全部 Application ``Healthy``（Degraded 或逾時 → fail-loud）。
+
+    ``sleep``／``monotonic`` 可注入（離線測試）。回 ``(ok, error_message)``。
+    """
+    timeout = float(timeout_s if timeout_s is not None else _ready_timeout_s)
+    interval = float(interval_s if interval_s is not None else _poll_interval_s)
+    if not names:
+        return True, ""
+    deadline = monotonic() + timeout
+    while True:
+        by_name = {a.name: a for a in client.list_applications()}
+        missing = [n for n in names if n not in by_name]
+        degraded = [
+            by_name[n]
+            for n in names
+            if n in by_name and by_name[n].health_status == "Degraded"
+        ]
+        if degraded:
+            return False, "; ".join(
+                f"{a.name}: {a.error or 'Degraded'}" for a in degraded
+            )[:500]
+        if not missing and all(by_name[n].health_status == "Healthy" for n in names):
+            return True, ""
+        if monotonic() >= deadline:
+            detail = f"missing={missing}" if missing else "health 未達 Healthy"
+            return False, f"部署健康等待逾時（{timeout:g}s）：{detail}"[:500]
+        sleep(interval)
+
+
+def _set_definition_image(stack: Stack, service_name: str, image: str) -> None:
+    """把鏡像後的映像引用寫回 stack.definition（export／:diff 可見；需重新赋值）。"""
+    definition = dict(stack.definition or {})
+    services = [dict(s) for s in definition.get("services", [])]
+    for s in services:
+        if s.get("name") == service_name:
+            s["image"] = image
+    definition["services"] = services
+    stack.definition = definition
+
+
+def _fail(
+    db: Session,
+    stack: Stack,
+    deployment: StackDeployment,
+    message: str,
+    services: list[dict] | None = None,
+) -> None:
+    deployment.status = "failed"
+    deployment.phase = ""
+    deployment.error = str(message)[:500]
+    deployment.finished_at = datetime.now(timezone.utc)
+    if services is not None:
+        deployment.services = services
+    stack.status = "error"
+    db.add(
+        AuditLog(
+            tenant_id=stack.tenant_id,
+            actor=SCHEDULER_OPERATOR,
+            action="stack.deploy_failed",
+            target=stack.id,
+            detail={"deployment_id": deployment.id, "error": str(message)[:500]},
+        )
+    )
+    db.commit()
+
+
+def deploy_stack(
+    db: Session,
+    stack: Stack,
+    deployment: StackDeployment,
+    *,
+    client=None,
+    runner=None,
+    ready_timeout_s: float | None = None,
+    poll_interval_s: float | None = None,
+) -> None:
+    """部署一個 stack 的全部服務（背景 worker 執行；呼叫端見 ``run_deployment``）。
+
+    每個服務：映像合規（ECR 鏡像）→ AppSpec → ``client.apply``（與商店部署
+    同一條路）→ 全部 apply 後輪詢 health。任一失敗 → ``Stack.status=error``
+    ＋ ``StackDeployment.status=failed``＋audit；全部成功 → ``running``＋``succeeded``。
+    """
+    client = client or get_argocd_client()
+    tenant = db.query(Tenant).filter(Tenant.id == stack.tenant_id).one_or_none()
+    if tenant is None:
+        _fail(db, stack, deployment, "租戶不存在")
+        return
+    services = [
+        s for s in (stack.definition or {}).get("services", []) if s.get("name")
+    ]
+    if not services:
+        _fail(db, stack, deployment, "stack definition 沒有服務")
+        return
+
+    deployment.status = "deploying"
+    deployment.phase = "prepare"
+    stack.status = "pending"
+    db.add(
+        AuditLog(
+            tenant_id=stack.tenant_id,
+            actor=SCHEDULER_OPERATOR,
+            action="stack.deploy_started",
+            target=stack.id,
+            detail={
+                "deployment_id": deployment.id,
+                "services": [str(s.get("name")) for s in services],
+            },
+        )
+    )
+    db.commit()
+
+    results: list[dict] = []
+    try:
+        for svc in services:
+            svc_name = str(svc["name"])
+            image = str(svc.get("image") or "").strip()
+            if not image:
+                raise ValueError(f"服務 {svc_name} 缺少 image")
+            deployment.phase = f"mirror:{svc_name}"
+            db.commit()
+            new_image, exposed = image_mirror.ensure_ecr_image_for(
+                db,
+                stack.tenant_id,
+                image,
+                audit_target=deployment.id,
+                audit_action="stack.image_mirrored",
+                runner=runner,
+            )
+            _set_definition_image(stack, svc_name, new_image)
+            ports = list(svc.get("container_ports") or [])
+            if not ports:
+                # container_ports 缺時用映像 EXPOSE 補（BO1 ports 回填同一規則）
+                ports = sorted(
+                    {
+                        int(part)
+                        for part in (str(k).split("/", 1)[0] for k in exposed)
+                        if part.isdigit()
+                    }
+                )
+            spec = build_spec(
+                tenant, stack, {**svc, "container_ports": ports}, new_image
+            )
+            deployment.phase = f"apply:{svc_name}"
+            db.commit()
+            client.apply(spec)
+            results.append(
+                {
+                    "name": svc_name,
+                    "image": new_image,
+                    "application": spec.name,
+                    "ports": ports,
+                    "status": "applied",
+                    "error": "",
+                }
+            )
+            deployment.services = list(results)
+            db.commit()
+    except Exception as exc:  # noqa: BLE001 - 任何失敗 → ERROR（fail-loud，不默默猜）
+        logger.warning("stack %s deploy failed: %s", stack.id, exc)
+        _fail(db, stack, deployment, f"{type(exc).__name__}: {exc}", results)
+        return
+
+    deployment.phase = "waiting-health"
+    db.commit()
+    ok, message = wait_for_applications(
+        client,
+        [r["application"] for r in results],
+        timeout_s=ready_timeout_s,
+        interval_s=poll_interval_s,
+    )
+    if not ok:
+        _fail(db, stack, deployment, message, results)
+        return
+
+    now = datetime.now(timezone.utc)
+    deployment.status = "succeeded"
+    deployment.phase = ""
+    deployment.error = ""
+    deployment.finished_at = now
+    deployment.services = list(results)
+    stack.status = "running"
+    db.add(
+        AuditLog(
+            tenant_id=stack.tenant_id,
+            actor=SCHEDULER_OPERATOR,
+            action="stack.deploy_succeeded",
+            target=stack.id,
+            detail={
+                "deployment_id": deployment.id,
+                "applications": [r["application"] for r in results],
+            },
+        )
+    )
+    db.commit()
+    logger.info(
+        "stack %s deployed: %s", stack.id, [r["application"] for r in results]
+    )
+
+
+def delete_stack_applications(tenant: Tenant, stack: Stack) -> tuple[list[str], str]:
+    """best-effort 移除叢集端 Application（與部署同名慣例；失敗不阻斷軟刪除）。"""
+    client = get_argocd_client()
+    deleted: list[str] = []
+    error = ""
+    try:
+        for svc in (stack.definition or {}).get("services", []):
+            name = service_app_name(tenant, stack.name, str(svc.get("name") or ""))
+            client.delete(name)
+            deleted.append(name)
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"[:300]
+    return deleted, error
+
+
+def run_deployment(deployment_id: str) -> None:
+    """背景 worker 入口：處理一筆 pending StackDeployment（獨立 Session）。"""
+    db = _session_factory()
+    try:
+        deployment = (
+            db.query(StackDeployment)
+            .filter(StackDeployment.id == deployment_id)
+            .one_or_none()
+        )
+        if deployment is None or deployment.status != "pending":
+            return  # 已處理過／不存在：冪等跳過
+        stack = db.query(Stack).filter(Stack.id == deployment.stack_id).one_or_none()
+        if stack is None:
+            deployment.status = "failed"
+            deployment.error = "stack 不存在"
+            deployment.finished_at = datetime.now(timezone.utc)
+            db.commit()
+            return
+        deploy_stack(db, stack, deployment)
+    except Exception:  # noqa: BLE001 - worker 最後防線：不讓執行緒默默死掉
+        logger.exception("stack deployment %s worker error", deployment_id)
+        try:
+            db.rollback()
+            deployment = (
+                db.query(StackDeployment)
+                .filter(StackDeployment.id == deployment_id)
+                .one_or_none()
+            )
+            if deployment is not None and deployment.status in ("pending", "deploying"):
+                stack = (
+                    db.query(Stack)
+                    .filter(Stack.id == deployment.stack_id)
+                    .one_or_none()
+                )
+                deployment.status = "failed"
+                deployment.error = "worker 內部錯誤"
+                deployment.finished_at = datetime.now(timezone.utc)
+                if stack is not None:
+                    stack.status = "error"
+                db.commit()
+        except Exception:  # noqa: BLE001
+            logger.exception("stack deployment %s failure-marking error", deployment_id)
+    finally:
+        db.close()
+
+
+def enqueue_deployment(deployment_id: str) -> Future | None:
+    """背景執行 ``run_deployment``（202 非同步入口）；回 Future（測試可 join）。"""
+    return _get_executor().submit(run_deployment, deployment_id)
+
+
+def recover_pending_deployments() -> int:
+    """啟動時 crash recovery：非終態部署任務重新入列（``deploying`` 先重置 ``pending``）。
+
+    ``client.apply`` 為冪等 upsert，重跑收斂到相同狀態。回重新入列筆數。
+    """
+    db = _session_factory()
+    try:
+        rows = (
+            db.query(StackDeployment)
+            .filter(StackDeployment.status.in_(("pending", "deploying")))
+            .all()
+        )
+        ids: list[str] = []
+        for row in rows:
+            if row.status == "deploying":
+                row.status = "pending"
+            ids.append(row.id)
+        db.commit()
+        for deployment_id in ids:
+            enqueue_deployment(deployment_id)
+        return len(ids)
+    finally:
+        db.close()

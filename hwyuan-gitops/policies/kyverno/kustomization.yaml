@@ -1,11 +1,14 @@
 # 任務 1.2／1.17／1.17a／1.18：kyverno 政策目錄（由 platform/kyverno-policies 引用）。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# W7b（2026-12-17）：移除 4 個 legacy kyverno.io/v1 ClusterPolicy 條目。
+# 根因：Kyverno v1.20 webhook validate-policy.kyverno.svc 拒收 legacy 型
+# create/update（僅允許 read/list/export/delete）→ platform-kyverno-policies
+# sync 永久失败；且 platform-kyverno upgrade hook Job kyverno-check-legacy-policies
+# 偵測到 legacy 政策即背壓失败（backoff limit）→ platform-kyverno sync 失败。
+# 4 檔保留於本目錄僅供參考（READY=False、policy is not enforced，CEL 版已上線）；
+# 集群端 4 個 legacy ClusterPolicy 由本包刪除（見 docs/WORKPKG-W7b.md）。
 resources:
-  - dedicated-mutate.yaml
-  - dedicated-validate.yaml
-  - shared-pool-mutate.yaml
-  - shared-pool-validate.yaml
   - tenant-images.yaml
   # 任務 2.17：Windows 准入 validate（docs/windows/README.md §6）。
   # 2026-12-16 補：先前 windows-validate.yaml 未列入，屬孤兒檔不會部署。
@@ -19,3 +22,12 @@ resources:
   - dedicated-validate-cel.yaml
   - shared-pool-mutate-cel.yaml
   - shared-pool-validate-cel.yaml
+  # 2026-12-17（工作包 BZ5）：portal backend 每租戶 ns RBAC 下發
+  # （GeneratingPolicy；Kyverno v1.20 起 Stable）。带 tenant 標籤的 ns 觸發，
+  # 生成 Role＋RoleBinding 绑 SA hwyuan-portal/backend；配套收窄見
+  # platform/portal/rbac.yaml 与 docs/WORKPKG-BZ5.md。
+  - portal-tenant-rbac.yaml
+  # 2026-12-17（工作包 BZ5）：GP 下游生成所需 kyverno-background-controller
+  # 之 roles/rolebindings get/list/watch 補授（預設 core role 缺 read verbs，
+  # 見 kyverno#7353 同類缺口）。
+  - kyverno-gp-rbac.yaml

@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.auth import CurrentPrincipal
-from app.services import image_inspector, image_registry
+from app.services import image_inspector, image_registry, image_suggest
 
 router = APIRouter(prefix="/v1/images", tags=["images"])
 
@@ -59,16 +59,22 @@ def inspect_image(
         if exc.status_code == 404:
             reason = (f"registry 回 404：{exc.message}" if exc.message
                       else "registry 回 404")
+            # WORKPKG-CF1：附 Docker Hub 同名查詢建議（例「你是不是要找：
+            # n8nio/n8n？」）；無建議時 suffix 為空、維持原文案。
+            hint = image_suggest.suggestion_hint(body.image)
+            suffix = f"。{hint}" if hint else ""
             raise HTTPException(
                 status_code=404,
-                detail=f"找不到映像：{body.image}（{reason}，請確認映像引用與 tag 正確）",
+                detail=f"找不到映像：{body.image}（{reason}，請確認映像引用與 tag 正確）{suffix}",
             ) from exc
         if exc.status_code in (401, 403):
+            hint = image_suggest.suggestion_hint(body.image)
+            suffix = f"。{hint}" if hint else ""
             raise HTTPException(
                 status_code=404,
                 detail=(f"找不到映像或需登入：{body.image} — registry 拒绝匿名存取"
                         f"（HTTP {exc.status_code}；映像可能不存在或为私有，"
-                        "私有映像请确认引用正确并具 pull 权限）"),
+                        f"私有映像请确认引用正确并具 pull 权限）{suffix}"),
             ) from exc
         raise HTTPException(
             status_code=502, detail=f"上游故障：{exc}") from exc

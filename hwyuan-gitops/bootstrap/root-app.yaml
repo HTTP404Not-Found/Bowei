@@ -1,7 +1,8 @@
 # 任務 1.1：唯一需要手動 apply 的檔案。
 #   kubectl apply -f bootstrap/root-app.yaml
 # 之後 Argo CD 管理自己（root app 指向 bootstrap/ 目錄，包含本檔與 ApplicationSet）。
-# 【推定】repoURL 為 placeholder，實際 GitHub/ECR repo 路徑待定。
+# BZ6（2026-12-17）：repoURL 定案＝GitHub（唯讀 deploy key 存 argocd Secret
+# repo-hwyuan-gitops-github，ssh://）。原集群內 git://git-source 降為 archive。
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -14,7 +15,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: git://git-source.git-source.svc.cluster.local:9418/hwyuan-gitops.git
+    repoURL: ssh://git@github.com/HTTP404Not-Found/hwyuan-gitops.git
     targetRevision: main
     path: bootstrap
   destination:

@@ -52,14 +52,14 @@ MAX_TIME = 15
 # group：端點分組，對應 FINAL-URLS.md 章節。
 # ---------------------------------------------------------------------------
 
-# 硬編碼備援（2026-12-17 18:03 Lab 重啟後，以 `aws ec2 describe-instances`
-# 權威更新，WORKPKG-BV1；僅在動態查詢失敗時使用）：
+# 硬編碼備援（2026-12-18 02:25 Lab 重啟後，以 `aws ec2 describe-instances`
+# 權威更新，WORKPKG-CM2；僅在動態查詢失敗時使用）：
 _NODES_FALLBACK = [
-    ("control", "54.244.26.3"),
-    ("worker-1", "44.246.206.216"),
-    ("worker-2", "16.147.16.167"),
-    ("worker-3", "34.222.164.27"),
-    ("worker-kvm", "34.216.112.200"),
+    ("control", "44.255.78.177"),
+    ("worker-1", "34.210.13.1"),
+    ("worker-2", "35.165.176.222"),
+    ("worker-3", "184.36.72.83"),
+    ("worker-kvm", "44.243.71.111"),
 ]
 
 AWS_REGION = os.environ.get("STATUS_AWS_REGION", "us-west-2")
@@ -141,7 +141,11 @@ for _node_name, _ip in _NODES:
             "url": f"http://{_ip}:{_port}/",
             "group": f"NodePort／{_node_name}",
             "expected": (200,),
-            "note": _ip,
+            # WORKPKG-BZ4（2026-12-17 19:35）已 revoke 節點 SG 之 0.0.0.0/0→30080/30081/
+            # 30082/30090 inbound（安全收緊，詳見 docs/WORKPKG-BZ4.md 與 lab/DEPLOY_STATE.md）：
+            # 外部探測「不可達」為如設計，不得再計為 Outage（WORKPKG-CL1 調整）。
+            "expect_down": True,
+            "note": f"{_ip}（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計）",
         })
 
 STATE_OK = "🟢 健康"
@@ -177,7 +181,10 @@ def probe(ep: dict) -> dict:
     result["time_ms"] = round((time.monotonic() - t0) * 1000)
     code = result["status_code"]
     if code is None:
-        pass  # 維持 STATE_DOWN
+        # expect_down（WORKPKG-BZ4 安全收緊後外部 NodePort 被封鎖）：不可達為如設計
+        if ep.get("expect_down"):
+            result["state"] = STATE_EXPECTED
+        # 否則维持 STATE_DOWN
     elif code in ep["expected"]:
         result["state"] = STATE_EXPECTED if code != 200 else STATE_OK
     else:

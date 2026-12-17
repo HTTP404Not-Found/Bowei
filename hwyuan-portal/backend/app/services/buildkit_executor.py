@@ -17,6 +17,9 @@ buildctl build→push ECR→digest→pull 執行）：
 - 不寫任何憑據：portal process 不經手 registry 憑證；推送认证由 buildkitd pod
   挂载的 ``DOCKER_CONFIG``（``ecr-push-auth`` secret，``ecr-secret-refresh``
   cronjob 持續刷新）處理。
+- CT1：push 前冪等預建目標 ECR repo（``tenants/<ns>/<image>``；重用
+  ``image_mirror`` 的 boto3 ensure，backend SA 已有 ECR 權限——BO1 實測）。
+  根因：repo 不存在時 buildkitd push 回 ``The repository … does not exist``。
 - 輸入再驗證：repo_url 走 ``builds.validate_repo_url``（僅公共 GitHub HTTPS）；
   ref／context／dockerfile／image_name／job id 均白名单正则防注入，腳本參數
   另经 ``shlex.quote``。
@@ -31,6 +34,7 @@ buildctl build→push ECR→digest→pull 執行）：
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
@@ -38,6 +42,8 @@ import subprocess
 from typing import Callable
 
 from app.services.build_runner import image_repo_path
+
+logger = logging.getLogger(__name__)
 
 # Lab ECR registry（非密鑰；與 gitops backend.yaml 的映像位址同源）。
 DEFAULT_REGISTRY = "175827184138.dkr.ecr.us-west-2.amazonaws.com"
@@ -71,6 +77,18 @@ def _db_namespace_resolver(job) -> str:
         return tenant.namespace or ""
 
 
+def _ensure_ecr_repo_default(repo_uri: str) -> None:
+    """預設 ECR repo 預建（CT1）：重用 ``image_mirror._ensure_ecr_repository``。
+
+    BO1 實測 backend SA（IRSA）已有 ECR 權限；boto3 ``create_repository`` 冪等，
+    已存在（RepositoryExists）／暫時性失敗由該函式吞掉（debug log）——repo 真的
+    不存在時，後續 buildctl push 會 fail-loud 給出明確 ECR 錯誤，不偽造成功。
+    """
+    from app.services.image_mirror import _ensure_ecr_repository
+
+    _ensure_ecr_repository(repo_uri)
+
+
 class BuildkitExecutor:
     """BuildKit executor：kubectl exec → buildkitd pod 內 build→push ECR。
 
@@ -89,6 +107,7 @@ class BuildkitExecutor:
         timeout_s: int = _DEFAULT_TIMEOUT,
         namespace_resolver: Callable[[object], str] | None = None,
         runner: Callable[[list[str]], subprocess.CompletedProcess] | None = None,
+        ecr_ensurer: Callable[[str], None] | None = None,
     ) -> None:
         self.registry = (registry or DEFAULT_REGISTRY).rstrip("/")
         self.buildkit_namespace = buildkit_namespace
@@ -97,6 +116,8 @@ class BuildkitExecutor:
         self.timeout_s = timeout_s
         self._namespace_resolver = namespace_resolver or _db_namespace_resolver
         self._runner = runner
+        # CT1：push 前冪等預建 tenants/<ns>/<image> ECR repo（seam 供離線測試）。
+        self._ecr_ensurer = ecr_ensurer or _ensure_ecr_repo_default
 
     # -- internals ---------------------------------------------------
     def _run(self, cmd: list[str]) -> subprocess.CompletedProcess:
@@ -163,12 +184,34 @@ class BuildkitExecutor:
         repo = image_repo_path(job, tenant_namespace, self.registry)
         tag = job.id  # 32-hex，ECR tag 合法且每 job 唯一
         q = shlex.quote
-        ref = q((job.repo_ref or "main").strip())
-        url = q((job.repo_url or "").strip())
+        # CQ1 防呆：register_build 已正規化（repo_url＝repo 根），但若 DB 內
+        # 仍有旧／外來的 /tree/ URL，clone 前再解析一次取 repo 根（git clone
+        # 不吃 /tree/ 路徑）；ref 以 job.repo_ref 優先、URL /tree/<ref> 次之。
+        from app.services import builds as _builds
+
+        _parsed = _builds.parse_github_repo_url(job.repo_url or "")
+        clone_url = _parsed.repo_url if _parsed else (job.repo_url or "").strip()
+        ref = q((job.repo_ref or "").strip() or (_parsed.ref if _parsed else "") or "main")
+        url = q(clone_url)
         ctx = (job.context or ".").strip() or "."
         src = "$W/src" if ctx in ("", ".") else f"$W/src/{ctx}"
         df = (job.dockerfile or "").strip()
         df_opt = f" --opt filename={q(df)}" if df else ""
+        # 缺失 Dockerfile 前測（CI1）：clone 後、buildctl 前先確認檔存在，
+        # 不存在時直接輸出友善錯誤＋repo 顶层文件樹，避免 buildkit 的
+        # 「open Dockerfile: no such file or directory」裸訊息。
+        df_target = df or "Dockerfile"
+        precheck = f"""if [ ! -f {q(df_target)} ]; then
+  echo "ERROR_DOCKERFILE_MISSING: 在 context「{ctx}」找不到 Dockerfile（{df_target}）。" >&2
+  echo "請在建置表單的 dockerfile 欄位指定正確路徑（相對於 context，例如 docker/Dockerfile），" >&2
+  echo "或確認 repo 內含 Dockerfile。" >&2
+  echo "--- repo 顶层文件（$W/src）---" >&2
+  ls -1 "$W/src" 2>/dev/null | head -30 >&2
+  echo "--- context 目录内容 ---" >&2
+  ls -1 . 2>/dev/null | head -30 >&2
+  exit 3
+fi
+"""
         return f"""set -eu
 W=/tmp/bg1-{job.id}
 rm -rf "$W"
@@ -182,7 +225,7 @@ git clone --quiet --depth 1 --branch {ref} {url} "$W/src" || {{
   git checkout --quiet FETCH_HEAD
 }}
 cd {src}
-buildctl --addr {q(self.buildkit_addr)} build \\
+{precheck}buildctl --addr {q(self.buildkit_addr)} build \\
   --frontend dockerfile.v0 \\
   --local context={src} --local dockerfile={src}{df_opt} \\
   --output type=image,name={q(repo + ':' + tag)},push=true \\
@@ -190,12 +233,33 @@ buildctl --addr {q(self.buildkit_addr)} build \\
 cat "$W/meta.json"
 """
 
+    def _ensure_repo_best_effort(self, repo_uri: str) -> None:
+        """CT1：buildctl push 前冪等預建 ECR repo（best-effort，不阻斷）。
+
+        根因（CT1 實測）：``tenants/<tenant>/app`` repo 不存在時 buildkitd push
+        回 ``The repository with name … does not exist`` → 建置失败。預建後
+        push 直接成功；預建本身失敗（權限／網路）則照樣讓 push fail-loud，
+        錯誤訊息仍指向同一根因，不偽造成功。
+        """
+        try:
+            self._ecr_ensurer(repo_uri)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "ECR repo 預建失敗（%s）：%s——若 repo 真的不存在，push 會报错",
+                repo_uri,
+                exc,
+            )
+
     def __call__(self, job) -> str:
         """BuildExecutor 契約：build＋push，回傳 ``sha256:<hex>`` digest。"""
         self._validate(job)
         tenant_namespace = self._namespace_resolver(job)
         if not tenant_namespace:
             raise RuntimeError("tenant namespace 為空，無法定推送路徑")
+        # CT1：先確保目標 ECR repo 存在（describe→不存在就 create，冪等），
+        # 再找 pod／buildctl，避免 push 階段才報 repository does not exist。
+        repo_uri = image_repo_path(job, tenant_namespace, self.registry)
+        self._ensure_repo_best_effort(repo_uri)
         pod = self.find_pod()
         script = self.build_script(job, tenant_namespace)
         cmd = [
@@ -204,7 +268,19 @@ cat "$W/meta.json"
         ]
         cp = self._run(cmd)
         if cp.returncode != 0:
-            tail = (cp.stderr or cp.stdout or "").strip()[-400:]
+            out = (cp.stderr or cp.stdout or "").strip()
+            tail = out[-400:]
+            # CI1：Dockerfile 缺失的裸錯誤 → 友善引導＋repo 顶层文件樹。
+            if "ERROR_DOCKERFILE_MISSING" in out or "failed to read dockerfile" in out:
+                lines = [
+                    ln for ln in out.splitlines()
+                    if ln.strip() and not ln.startswith(("#1", "#2", "#3", "#4", "#5"))
+                ]
+                raise RuntimeError(
+                    "找不到 Dockerfile。可能原因：repo 根目錄沒有 Dockerfile，"
+                    "或未在表單 dockerfile 欄位指定子路徑。詳細資訊：\n"
+                    + "\n".join(lines[-20:])
+                )
             raise RuntimeError(
                 f"buildkitd 建置失敗（pod {pod}、rc={cp.returncode}）：{tail}"
             )

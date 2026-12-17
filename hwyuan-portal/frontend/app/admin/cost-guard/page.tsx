@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtDateTime } from '@/components/AdminStates';
+import { Notice, PageHead, Section, Stats, Status } from '@/components/ui';
 import {
   ApiError,
   fetchCostGuard,
@@ -15,16 +16,9 @@ import {
 } from '@/lib/api';
 
 /**
- * 成本保護頁 `/admin/cost-guard`（WORKPKG-BK1，2026-12-17）。
- *
- * 接線（backend/app/routers/costguard.py，全部 require_operator）：
- * - GET  /v1/admin/cost-guard                       目前設定（config）＋各租戶保護狀態（records）。
- * - POST /v1/admin/cost-guard/check                 手動檢查（至少一項指標：used_gb／open_ports／month_cost）。
- * - POST /v1/admin/cost-guard/check-from-usage      以 usage_records 本月累計執行檢查。
- * - POST /v1/admin/cost-guard/{tenant_id}/resume    人工／帳務恢復（解除 PAUSE）。
- *
- * **無 mock fallback**：loading／error／empty／data 四態；空 records 顯示空狀態，
- * 不用示意資料冒充。檢查／恢復的回應如實顯示（含後端 400／404 錯誤 detail）。
+ * 成本保護：設定與各租戶狀態 GET /v1/admin/cost-guard；手動試算 POST …/check；
+ * 依本月用量檢查 POST …/check-from-usage；恢復 POST …/{tenant_id}/resume。
+ * 狀態保存在後端程序記憶體中，重啟後清空。
  */
 
 type GuardState =
@@ -61,7 +55,7 @@ export default function AdminCostGuardPage() {
       const data = await fetchCostGuard();
       setState({ kind: 'ok', data });
     } catch (e) {
-      setState({ kind: 'error', message: e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤' });
+      setState({ kind: 'error', message: e instanceof ApiError ? e.message : '發生錯誤。' });
     }
   }, []);
 
@@ -91,7 +85,7 @@ export default function AdminCostGuardPage() {
       setCheckResult(result);
       setReloadTick((t) => t + 1); // 檢查可能改 paused 狀態，重載 records
     } catch (e) {
-      setCheckError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setCheckError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setCheckBusy(false);
     }
@@ -106,7 +100,7 @@ export default function AdminCostGuardPage() {
       setUsageResult(result);
       setReloadTick((t) => t + 1);
     } catch (e) {
-      setUsageError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setUsageError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setUsageBusy(false);
     }
@@ -119,178 +113,160 @@ export default function AdminCostGuardPage() {
       await resumeCostGuard(tenantId);
       setReloadTick((t) => t + 1);
     } catch (e) {
-      setResumeError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setResumeError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setResumeBusyId(null);
     }
   }
 
+  const records = state.kind === 'ok' ? state.data.records : [];
+  const pausedCount = records.filter((r) => r.paused).length;
+
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>成本保護</h1>
-        <button onClick={() => setReloadTick((t) => t + 1)} disabled={state.kind === 'loading'} title="重新載入">
-          重新載入
-        </button>
-      </div>
+      <PageHead
+        title="成本保護"
+        lead="租戶用量超過上限時自動暫停，避免帳單失控。確認後可以手動恢復。"
+        actions={
+          <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)} disabled={state.kind === 'loading'}>
+            重新整理
+          </button>
+        }
+      />
 
-      {state.kind === 'loading' && <LoadingBox text="載入成本保護狀態（GET /v1/admin/cost-guard）…" />}
-      {state.kind === 'error' && (
-        <ErrorBox message={state.message} onRetry={() => setReloadTick((t) => t + 1)} testId="cost-guard-error" />
-      )}
+      {state.kind === 'loading' && <LoadingBox />}
+      {state.kind === 'error' && <ErrorBox message={state.message} onRetry={() => setReloadTick((t) => t + 1)} testId="cost-guard-error" />}
       {state.kind === 'ok' && (
         <>
-          <h2 style={{ marginTop: 16 }}>目前設定</h2>
-          <table style={{ borderCollapse: 'collapse' }} data-testid="cost-guard-config">
-            <tbody>
-              <tr>
-                <td style={{ padding: 4, color: 'var(--muted)' }}>總開關</td>
-                <td style={{ padding: 4 }}>{state.data.config.enabled ? 'enabled' : 'disabled'}</td>
-              </tr>
-              <tr>
-                <td style={{ padding: 4, color: 'var(--muted)' }}>每月出網流量上限</td>
-                <td style={{ padding: 4 }}>{state.data.config.monthly_egress_limit_gb} GB</td>
-              </tr>
-              <tr>
-                <td style={{ padding: 4, color: 'var(--muted)' }}>開啟連接埠上限</td>
-                <td style={{ padding: 4 }}>{state.data.config.max_open_ports}</td>
-              </tr>
-              <tr>
-                <td style={{ padding: 4, color: 'var(--muted)' }}>單月費用上限</td>
-                <td style={{ padding: 4 }}>
-                  {state.data.config.monthly_cost_threshold} {state.data.config.currency}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          <h2 style={{ marginTop: 16 }}>租戶保護狀態</h2>
-          {state.data.records.length === 0 ? (
-            <EmptyBox
-              text="尚無租戶保護狀態（GET /v1/admin/cost-guard 回傳空 records）。"
-              note="狀態為 process-local：後端重啟或从未檢查過的租戶不會出現在清單；可用下方「手動檢查」建立。"
-              testId="cost-guard-empty"
+          <div data-testid="cost-guard-config">
+            <Stats
+              items={[
+                { label: '自動保護', value: state.data.config.enabled ? '開啟' : '關閉' },
+                { label: '每月對外流量上限', value: `${state.data.config.monthly_egress_limit_gb} GB` },
+                { label: '對外連接埠上限', value: state.data.config.max_open_ports },
+                { label: '每月費用上限', value: `${state.data.config.monthly_cost_threshold} ${state.data.config.currency}` },
+              ]}
             />
-          ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                  <th style={{ padding: 6 }}>租戶</th>
-                  <th style={{ padding: 6 }}>狀態</th>
-                  <th style={{ padding: 6 }}>暫停原因</th>
-                  <th style={{ padding: 6 }}>最近決策</th>
-                  <th style={{ padding: 6 }}>更新時間</th>
-                  <th style={{ padding: 6 }}>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.data.records.map((r) => (
-                  <tr key={r.tenant_id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="cost-guard-row">
-                    <td style={{ padding: 6, fontSize: 12 }}>{r.tenant_id.slice(0, 8)}…</td>
-                    <td style={{ padding: 6 }}>{r.paused ? '已暫停（PAUSE）' : '正常'}</td>
-                    <td style={{ padding: 6, fontSize: 12 }}>{r.pause_reasons.length ? r.pause_reasons.join('；') : '—'}</td>
-                    <td style={{ padding: 6, fontSize: 12 }}>{r.last_decision ?? '—'}</td>
-                    <td style={{ padding: 6, whiteSpace: 'nowrap', fontSize: 12 }}>{fmtDateTime(r.updated_at)}</td>
-                    <td style={{ padding: 6 }}>
-                      {r.paused && (
-                        <button
-                          type="button"
-                          onClick={() => resume(r.tenant_id)}
-                          disabled={resumeBusyId === r.tenant_id}
-                          title="人工／帳務恢復：解除 PAUSE（寫 audit log）"
-                        >
-                          {resumeBusyId === r.tenant_id ? '恢復中…' : '恢復'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {resumeError && (
-            <p style={{ color: 'var(--muted)', fontSize: 13 }} data-testid="cost-guard-resume-error">
-              恢復失敗：{resumeError}
-            </p>
-          )}
+          </div>
+
+          <Section title="租戶狀態" hint={records.length > 0 ? `${records.length} 個租戶已檢查過，其中 ${pausedCount} 個被暫停。` : undefined}>
+            {resumeError && <Notice tone="err" testId="cost-guard-resume-error">{resumeError}</Notice>}
+            {records.length === 0 ? (
+              <EmptyBox text="還沒有檢查紀錄" note="後端重啟後紀錄會清空。可以用下方的檢查建立紀錄。" testId="cost-guard-empty" />
+            ) : (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>租戶</th>
+                      <th>狀態</th>
+                      <th>原因</th>
+                      <th>最近判定</th>
+                      <th>更新時間</th>
+                      <th className="actions">
+                        <span className="sr-only">操作</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {records.map((r) => (
+                      <tr key={r.tenant_id} data-testid="cost-guard-row">
+                        <td className="mono" title={r.tenant_id}>
+                          {r.tenant_id.slice(0, 8)}
+                        </td>
+                        <td>{r.paused ? <Status tone="down">已暫停</Status> : <Status tone="on">正常</Status>}</td>
+                        <td>{r.pause_reasons.length ? r.pause_reasons.join('；') : '—'}</td>
+                        <td className="mono">{r.last_decision ?? '—'}</td>
+                        <td className="nowrap tnum">{fmtDateTime(r.updated_at)}</td>
+                        <td className="actions">
+                          {r.paused && (
+                            <button type="button" className="linkbtn" onClick={() => resume(r.tenant_id)} disabled={resumeBusyId === r.tenant_id}>
+                              {resumeBusyId === r.tenant_id ? '恢復中…' : '恢復'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
         </>
       )}
 
-      <h2 style={{ marginTop: 24 }}>手動檢查（POST /v1/admin/cost-guard/check）</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        至少提供一項指標；任一項超過上限 → 該租戶 PAUSE 並寫入稽核日誌。租戶不存在回 404。
-      </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          租戶 ID＊
-          <input value={checkTenantId} onChange={(e) => setCheckTenantId(e.target.value)} style={{ display: 'block', padding: 4 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          本月出網流量（GB）
-          <input value={checkUsedGb} onChange={(e) => setCheckUsedGb(e.target.value)} inputMode="decimal" style={{ display: 'block', padding: 4, width: 120 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          開啟連接埠數
-          <input value={checkOpenPorts} onChange={(e) => setCheckOpenPorts(e.target.value)} inputMode="numeric" style={{ display: 'block', padding: 4, width: 100 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          本月累計費用
-          <input value={checkMonthCost} onChange={(e) => setCheckMonthCost(e.target.value)} inputMode="decimal" style={{ display: 'block', padding: 4, width: 120 }} />
-        </label>
-        <button type="button" onClick={submitCheck} disabled={checkBusy || !checkTenantId.trim()} data-testid="cost-guard-check-btn">
-          {checkBusy ? '檢查中…' : '執行檢查'}
-        </button>
-      </div>
-      {checkError && (
-        <ErrorBox message={`POST /v1/admin/cost-guard/check 失敗：${checkError}`} testId="cost-guard-check-error" />
-      )}
-      {checkResult && (
-        <div style={{ border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12, margin: '12px 0' }} data-testid="cost-guard-check-result">
-          <p style={{ margin: 0, fontSize: 13 }}>
-            <strong>結果：</strong>
-            {checkResult.paused ? '已暫停（PAUSE）' : '通過（ALLOW）'}
-            {checkResult.reasons.length > 0 && <>　原因：{checkResult.reasons.join('；')}</>}
-          </p>
-          <ul style={{ fontSize: 12, margin: '6px 0 0', paddingLeft: 18 }}>
-            {checkResult.decisions.map((d, i) => (
-              <li key={i}>
-                {d.check} → {d.action}
-                {d.reasons.length > 0 && <>（{d.reasons.join('；')}）</>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <div className="grid-2">
+        <Section title="依本月用量檢查" hint="用計費系統記錄的本月流量與費用檢查一個租戶。">
+          <div className="row row--top">
+            <div className="field grow">
+              <label htmlFor="cg-usage-tenant">租戶 ID</label>
+              <input id="cg-usage-tenant" className="mono" value={usageTenantId} onChange={(e) => setUsageTenantId(e.target.value)} />
+            </div>
+            <div className="field">
+              <span className="field__label" aria-hidden="true">&nbsp;</span>
+              <button type="button" className="btn btn--ghost" onClick={submitUsageCheck} disabled={usageBusy || !usageTenantId.trim()} data-testid="cost-guard-usage-btn">
+                {usageBusy ? '檢查中…' : '檢查'}
+              </button>
+            </div>
+          </div>
+          <div className="mt">
+            {usageError && <ErrorBox message={usageError} testId="cost-guard-usage-error" />}
+            {usageResult && (
+              <Notice tone={usageResult.paused ? 'err' : 'ok'} testId="cost-guard-usage-result">
+                <p>
+                  {usageResult.paused ? '超過上限，已暫停。' : '在上限內。'}本月流量 {usageResult.used_gb} GB，費用 {usageResult.month_cost} {usageResult.currency}（自 {usageResult.period_start.slice(0, 10)} 起）。
+                </p>
+                {usageResult.reasons.length > 0 && <p>{usageResult.reasons.join('；')}</p>}
+              </Notice>
+            )}
+          </div>
+        </Section>
 
-      <h2 style={{ marginTop: 24 }}>用量檢查（POST /v1/admin/cost-guard/check-from-usage）</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        以計量管線（usage_records）本月累計的出網流量＋費用執行檢查，无需自帶指標。
-      </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          租戶 ID＊
-          <input value={usageTenantId} onChange={(e) => setUsageTenantId(e.target.value)} style={{ display: 'block', padding: 4 }} />
-        </label>
-        <button type="button" onClick={submitUsageCheck} disabled={usageBusy || !usageTenantId.trim()} data-testid="cost-guard-usage-btn">
-          {usageBusy ? '檢查中…' : '以用量檢查'}
-        </button>
+        <Section title="手動試算" hint="自己填數值檢查。至少填一項；超過任何一項上限，該租戶就會被暫停。">
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="cg-tenant">租戶 ID</label>
+              <input id="cg-tenant" className="mono" value={checkTenantId} onChange={(e) => setCheckTenantId(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="cg-gb">本月對外流量（GB）</label>
+              <input id="cg-gb" value={checkUsedGb} onChange={(e) => setCheckUsedGb(e.target.value)} inputMode="decimal" />
+            </div>
+            <div className="field">
+              <label htmlFor="cg-ports">對外連接埠數</label>
+              <input id="cg-ports" value={checkOpenPorts} onChange={(e) => setCheckOpenPorts(e.target.value)} inputMode="numeric" />
+            </div>
+            <div className="field">
+              <label htmlFor="cg-cost">本月費用</label>
+              <input id="cg-cost" value={checkMonthCost} onChange={(e) => setCheckMonthCost(e.target.value)} inputMode="decimal" />
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn btn--danger" onClick={submitCheck} disabled={checkBusy || !checkTenantId.trim()} data-testid="cost-guard-check-btn">
+              {checkBusy ? '檢查中…' : '檢查'}
+            </button>
+          </div>
+          <div className="mt">
+            {checkError && <ErrorBox message={checkError} testId="cost-guard-check-error" />}
+            {checkResult && (
+              <Notice tone={checkResult.paused ? 'err' : 'ok'} testId="cost-guard-check-result">
+                <p>
+                  {checkResult.paused ? '超過上限，已暫停。' : '在上限內。'}
+                  {checkResult.reasons.length > 0 && ` ${checkResult.reasons.join('；')}`}
+                </p>
+                <ul className="caption">
+                  {checkResult.decisions.map((d, i) => (
+                    <li key={i}>
+                      <span className="mono">{d.check}</span>：{d.action}
+                      {d.reasons.length > 0 && `（${d.reasons.join('；')}）`}
+                    </li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+          </div>
+        </Section>
       </div>
-      {usageError && (
-        <ErrorBox message={`POST /v1/admin/cost-guard/check-from-usage 失敗：${usageError}`} testId="cost-guard-usage-error" />
-      )}
-      {usageResult && (
-        <div style={{ border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12, margin: '12px 0' }} data-testid="cost-guard-usage-result">
-          <p style={{ margin: 0, fontSize: 13 }}>
-            <strong>結果：</strong>
-            {usageResult.paused ? '已暫停（PAUSE）' : '通過（ALLOW）'}
-            　本月出網 {usageResult.used_gb} GB　累計費用 {usageResult.month_cost} {usageResult.currency}
-            　窗口起點 {usageResult.period_start.slice(0, 10)}
-          </p>
-          {usageResult.reasons.length > 0 && (
-            <p style={{ fontSize: 12, margin: '6px 0 0' }}>原因：{usageResult.reasons.join('；')}</p>
-          )}
-        </div>
-      )}
     </AdminShell>
   );
 }

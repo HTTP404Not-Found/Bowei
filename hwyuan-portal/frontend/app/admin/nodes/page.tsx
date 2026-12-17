@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox } from '@/components/AdminStates';
+import { Notice, PageHead, Section, Status } from '@/components/ui';
 import {
   fetchAdminNodes,
   fetchNodePods,
@@ -20,24 +21,39 @@ import {
 } from '@/lib/api';
 
 /**
- * 節點總覽頁 `/admin/nodes`（任務 1.43c 畫面 3 的節點區；WORKPKG-UA10 第二期拆路由）。
- *
- * - 三可用區欄＋節點卡：GET /v1/admin/nodes（NodeOut 真實數字；用量列、
- *   要求用量列（WORKPKG-W3／UA10-B1：cpu_requested_millicores／
- *   memory_requested_mb，cluster 同步聚合各 pod requests）、容器方塊
- *   （WORKPKG-W3／UA10-B2：點擊載入 GET /v1/admin/nodes/{id}/pods 明細，
- *   依 tenant_id 分色）、封鎖／解除封鎖／排空按鈕
- *   → POST /v1/admin/nodes/{id}:cordon|:uncordon|:drain）。
- * - ASG 表：WORKPKG-W3／UA10-B4 已補 list 端點
- *   GET /v1/admin/autoscaling/groups（進頁即載入全部 ASG）；另保留逐名
- *   查詢＋PATCH 同路徑（調整 min/max/desired，成功後 upsert 列）。
- *   node_ids 與節點清單交叉對照顯示節點名稱＋可用區。
- *
- * **已移除 mock fallback**（UB 審計）：loading／error／empty／data 四態，
- * 不顯示示意資料；錯誤如實顯示＋重試。
+ * 節點：GET /v1/admin/nodes（依可用區分組；用量、requests、容器數）；
+ * 容器明細 GET /v1/admin/nodes/{id}/pods；封鎖／解除／排空 POST …:cordon|:uncordon|:drain；
+ * 手動同步 POST /v1/admin/nodes:sync；Auto Scaling 群組 GET／PATCH /v1/admin/autoscaling/groups。
  */
 
 type Source = 'loading' | 'api' | 'error';
+
+const OP_LABEL = { cordon: '封鎖', uncordon: '解除封鎖', drain: '排空' } as const;
+
+const NODE_STATUS: Record<string, { label: string; tone: 'on' | 'warn' | 'busy' | 'down' | 'off' }> = {
+  active: { label: '可用', tone: 'on' },
+  cordoned: { label: '已封鎖', tone: 'warn' },
+  draining: { label: '排空中', tone: 'busy' },
+  drained: { label: '已排空', tone: 'off' },
+  notready: { label: '未就緒', tone: 'down' },
+};
+
+function Meter({ label, pct, detail }: { label: string; pct: number; detail: string }) {
+  const tone = pct >= 90 ? 'meter__fill--down' : pct >= 75 ? 'meter__fill--warn' : '';
+  return (
+    <div className="meter">
+      <div className="meter__head">
+        <span>{label}</span>
+        <span className="num">
+          {pct}% <span className="muted">· {detail}</span>
+        </span>
+      </div>
+      <div className="meter__track" role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+        <span className={`meter__fill ${tone}`} style={{ width: `${Math.min(100, pct)}%` }} />
+      </div>
+    </div>
+  );
+}
 
 /** WORKPKG-W3（UA10-B2）：per-node pod 明細的載入狀態（按節點 id）。 */
 type PodsState =
@@ -95,7 +111,7 @@ export default function AdminNodesPage() {
         setApiError(null);
       } catch (e) {
         if (cancelled) return;
-        setApiError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setApiError(e instanceof ApiError ? e.message : '發生錯誤。');
         setSource('error');
       }
     })();
@@ -115,7 +131,7 @@ export default function AdminNodesPage() {
         setAsgListError(null);
       } catch (e) {
         if (cancelled) return;
-        setAsgListError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setAsgListError(e instanceof ApiError ? e.message : '發生錯誤。');
       }
     })();
     return () => {
@@ -144,7 +160,7 @@ export default function AdminNodesPage() {
         ...prev,
         [node.id]: {
           status: 'error',
-          error: e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤',
+          error: e instanceof ApiError ? e.message : '發生錯誤。',
         },
       }));
     }
@@ -186,7 +202,7 @@ export default function AdminNodesPage() {
       setDesiredSize(g.desired_size);
     } catch (e) {
       setAsg(null);
-      setAsgError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setAsgError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setAsgBusy(false);
     }
@@ -204,7 +220,7 @@ export default function AdminNodesPage() {
       setAsg(g);
       upsertAsgRow(g);
     } catch (e) {
-      setAsgError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setAsgError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setAsgBusy(false);
     }
@@ -216,15 +232,15 @@ export default function AdminNodesPage() {
     setSyncMsg(null);
     try {
       const s = await syncAdminNodes();
-      const parts = [`同步完成：新增 ${s.created}、更新 ${s.updated}、移除 ${s.removed}、在冊 ${s.node_count}`];
-      if (!s.usage_available) parts.push('用量不可得（metrics.k8s.io？保留舊值）');
-      if (!s.pod_counts_available) parts.push('pod_count 不可得（保留舊值）');
-      if (s.requests_available === false) parts.push('requests 加總不可得（pods？保留舊值）');
+      const parts = [`同步完成：共 ${s.node_count} 台（新增 ${s.created}、更新 ${s.updated}、移除 ${s.removed}）。`];
+      if (!s.usage_available) parts.push('讀不到即時用量，沿用上次數值。');
+      if (!s.pod_counts_available) parts.push('讀不到容器數，沿用上次數值。');
+      if (s.requests_available === false) parts.push('讀不到資源要求量，沿用上次數值。');
       if (s.errors.length > 0) parts.push(`錯誤：${s.errors.join('；')}`);
-      setSyncMsg(parts.join('；'));
+      setSyncMsg(parts.join(' '));
       setReloadTick((t) => t + 1);
     } catch (e) {
-      setSyncMsg(`同步失败：${e instanceof ApiError ? `（${e.status}）${e.message}` : '未知错误'}`);
+      setSyncMsg(`同步失敗：${e instanceof Error ? e.message : '請稍後再試'}`);
     } finally {
       setSyncBusy(false);
     }
@@ -232,7 +248,7 @@ export default function AdminNodesPage() {
 
   // ---------- 節點操作（cordon／uncordon／drain，1.54 端點） ----------
   async function runNodeOp(node: ApiNode, op: 'cordon' | 'uncordon' | 'drain') {
-    if (op === 'drain' && !window.confirm(`確定要排空節點 ${node.name}？Pod 將被驅逐。`)) return;
+    if (op === 'drain' && !window.confirm(`確定要排空 ${node.name}？上面的容器會被移到其他節點。`)) return;
     setNodeBusyId(node.id);
     setNodeOpError(null);
     try {
@@ -241,7 +257,7 @@ export default function AdminNodesPage() {
       // 就地更新節點狀態，不重載整頁
       setNodes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)));
     } catch (e) {
-      setNodeOpError(`${node.name} ${op} 失敗：${e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤'}`);
+      setNodeOpError(`${node.name} ${op} 失敗：${e instanceof ApiError ? e.message : '發生錯誤。'}`);
     } finally {
       setNodeBusyId(null);
     }
@@ -249,169 +265,141 @@ export default function AdminNodesPage() {
 
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>節點總覽：可用區、節點卡與 ASG</h1>
-        <span>
-          {source === 'api' ? `資料來源：GET /v1/admin/nodes（${nodes.length} 台）` : source === 'error' ? '資料來源：API 錯誤' : '載入中…'}　
-          <button onClick={runSync} disabled={syncBusy} title="立即执行一輪 cluster→DB 节点同步（POST /v1/admin/nodes:sync；背景排程器每 60 秒亦自動同步）" data-testid="nodes-sync-button">
-            {syncBusy ? '同步中…' : '同步集群'}
-          </button>{' '}
-          <button onClick={() => setReloadTick((t) => t + 1)} disabled={source === 'loading'} title="重新載入節點清單">
-            重新載入
-          </button>
-        </span>
-      </div>
+      <PageHead
+        title="節點"
+        lead="依可用區列出工作節點。點容器方塊可以看每個容器屬於哪個租戶。"
+        actions={
+          <>
+            <button type="button" className="btn btn--ghost" onClick={runSync} disabled={syncBusy} data-testid="nodes-sync-button">
+              {syncBusy ? '同步中…' : '同步叢集'}
+            </button>
+            <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)} disabled={source === 'loading'}>
+              重新整理
+            </button>
+          </>
+        }
+      />
 
-      {syncMsg && (
-        <p style={{ fontSize: 13, border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 10 }} data-testid="nodes-sync-msg">
-          {syncMsg}
-        </p>
-      )}
-
-      {source === 'loading' && <LoadingBox text="載入節點清單（GET /v1/admin/nodes）…" />}
-      {source === 'error' && (
-        <ErrorBox message={apiError ?? '未知錯誤'} onRetry={() => setReloadTick((t) => t + 1)} testId="nodes-error" />
-      )}
-      {nodeOpError && (
-        <p style={{ color: 'var(--ink)', fontSize: 13, border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 10 }} data-testid="node-op-error">
-          節點操作失敗：{nodeOpError}
-        </p>
-      )}
+      {syncMsg && <Notice testId="nodes-sync-msg">{syncMsg}</Notice>}
+      {nodeOpError && <Notice tone="err" testId="node-op-error">{nodeOpError}</Notice>}
+      {source === 'loading' && <LoadingBox />}
+      {source === 'error' && <ErrorBox message={apiError ?? '發生錯誤。'} onRetry={() => setReloadTick((t) => t + 1)} testId="nodes-error" />}
       {source === 'api' && nodes.length === 0 && (
         <EmptyBox
-          text="後端 nodes 表為空：GET /v1/admin/nodes 回傳空清單。"
-          note="WORKPKG-V3 已補 cluster→DB 同步（背景排程器 NODE_SYNC_ENABLED 每 60 秒一輪；或按右上「同步集群」立即触发 POST /v1/admin/nodes:sync）。若仍為空，請确认 backend pod 的 kubectl 可讀集群（get nodes／top nodes）與 metrics.k8s.io RBAC。本頁如實顯示 API 數字、不以示意值冒充。"
+          text="還沒有節點資料"
+          note="節點每 60 秒自動同步一次，也可以按「同步叢集」立即同步。仍為空時，請確認後端能讀取叢集與 metrics。"
           testId="nodes-empty-banner"
         />
       )}
 
       {source === 'api' && nodes.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(zones.length, 1)}, 1fr)`, gap: 16, marginTop: 16 }}>
+        <div className="zones">
           {zones.map((az) => (
-            <section key={az} style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16 }}>
-              <h2 style={{ marginTop: 0 }}>可用區 {az}</h2>
+            <section key={az} className="zone">
+              <h2 className="zone__title">
+                {az} <span className="muted caption">{(byZone.get(az) ?? []).length} 台</span>
+              </h2>
               {(byZone.get(az) ?? []).map((n) => {
                 const cpuPctN = n.cpu_capacity_millicores > 0 ? Math.round(((n.cpu_used_millicores ?? 0) / n.cpu_capacity_millicores) * 100) : 0;
                 const memPctN = n.memory_capacity_mb > 0 ? Math.round(((n.memory_used_mb ?? 0) / n.memory_capacity_mb) * 100) : 0;
                 const busy = nodeBusyId === n.id;
-                // WORKPKG-W3（UA10-B2）：本節點 pod 明細狀態（本地變量利 TS narrowing）
                 const podState = podsByNode[n.id];
+                const st = NODE_STATUS[n.status] ?? { label: n.status, tone: 'off' as const };
+                const reqCpu = n.cpu_requested_millicores ?? 0;
+                const reqMem = n.memory_requested_mb ?? 0;
                 return (
-                  <div key={n.id} style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12, marginBottom: 8 }} data-testid="node-card">
-                    <div style={{ fontSize: 13 }}>
-                      {n.name}（{n.instance_type}）
-                      {n.status !== 'active' && <span style={{ color: 'var(--ink)' }}>　狀態：{n.status}</span>}
+                  <article key={n.id} className="node" data-testid="node-card">
+                    <div className="row row--between">
+                      <div className="row row--tight">
+                        <span className="mono strong">{n.name}</span>
+                        <span className="tag">{n.instance_type}</span>
+                      </div>
+                      <Status tone={st.tone}>{st.label}</Status>
                     </div>
-                    <div style={{ color: 'var(--muted)', fontSize: 12 }}>
-                      CPU {cpuPctN}%（{(n.cpu_used_millicores ?? 0) / 1000 >= 1 ? `${((n.cpu_used_millicores ?? 0) / 1000).toFixed(1)} / ${(n.cpu_capacity_millicores / 1000).toFixed(0)} vCPU` : `${n.cpu_used_millicores ?? 0} / ${n.cpu_capacity_millicores} millicores`}）
-                      　記憶體 {memPctN}%（{((n.memory_used_mb ?? 0) / 1024).toFixed(1)} / {(n.memory_capacity_mb / 1024).toFixed(0)} GiB）
-                      （以上為實際用量／容量）
-                    </div>
-                    {/* WORKPKG-W3（UA10-B1）：DoD「要求與實際用量並列」的要求側——
-                        NodeOut.cpu_requested_millicores／memory_requested_mb
-                        （cluster 同步聚合各 pod requests；0＝未声明或尚未同步）。 */}
-                    <div
-                      style={{ color: 'var(--muted)', fontSize: 12 }}
-                      title="pod requests 加總（node_sync 聚合各 pod resources.requests；0＝容器未声明 requests 或尚未同步）"
-                      data-testid="node-requests"
-                    >
-                      要求 CPU{' '}
-                      {(n.cpu_requested_millicores ?? 0) > 0
-                        ? `${(n.cpu_requested_millicores ?? 0) / 1000 >= 1 ? `${((n.cpu_requested_millicores ?? 0) / 1000).toFixed(1)} vCPU` : `${n.cpu_requested_millicores} millicores`}`
-                        : '—'}
-                      　記憶體{' '}
-                      {(n.memory_requested_mb ?? 0) > 0
-                        ? `${((n.memory_requested_mb ?? 0) / 1024).toFixed(1)} GiB`
-                        : '—'}
-                      {(n.cpu_requested_millicores ?? 0) === 0 && (n.memory_requested_mb ?? 0) === 0 && '（無 requests 資料）'}
-                    </div>
-                    {/* 容器方塊（DoD 畫面 3；WORKPKG-W3／UA10-B2）：點擊載入
-                        GET /v1/admin/nodes/{id}/pods 明細（依 tenant_id 分色；
-                        null＝平台／系統 pod 如實不著色）。 */}
-                    <div
-                      style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center', cursor: 'pointer' }}
-                      onClick={() => loadPods(n)}
-                      title="點擊載入此節點 pod 明細（GET /v1/admin/nodes/{id}/pods；再點收合）。方塊顏色：有 tenant_id 的 pod 依租戶分色，灰色＝平台／系統 pod"
-                      data-testid="node-pods-toggle"
-                    >
-                      <span style={{ fontSize: 12, color: 'var(--muted)', marginRight: 4 }}>容器 {n.pod_count ?? 0}：</span>
-                      {podState?.status === 'api'
-                        ? podState.pods.map((p) => (
-                            <span
-                              key={`${p.namespace}/${p.name}`}
-                              style={{
-                                width: 10, height: 10,
-                                background: tenantColor(p.tenant_id),
-                                border: '1px solid var(--ink)', borderRadius: 2, display: 'inline-block',
-                              }}
-                              title={`${p.namespace}/${p.name}（${p.phase}）CPU ${p.cpu_millicores}m／Mem ${p.memory_mb}MB${p.tenant_id ? `　租戶 ${p.tenant_id}` : '　平台／無租戶'}`}
-                            />
-                          ))
-                        : Array.from({ length: Math.min(n.pod_count ?? 0, 30) }).map((_, i) => (
-                            <span key={i} style={{ width: 10, height: 10, background: 'var(--rule)', border: '1px solid var(--ink)', borderRadius: 2, display: 'inline-block' }} />
-                          ))}
-                      {podState?.status === 'api' && podState.pods.length > 30 && (
-                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>＋{podState.pods.length - 30}</span>
-                      )}
-                      {podState?.status !== 'api' && (n.pod_count ?? 0) === 0 && (
-                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>無容器（或 cluster 尚未同步）</span>
-                      )}
-                    </div>
-                    {/* WORKPKG-W3（UA10-B2）：pod 明細（點擊容器方塊載入） */}
+                    <Meter
+                      label="CPU"
+                      pct={cpuPctN}
+                      detail={`${((n.cpu_used_millicores ?? 0) / 1000).toFixed(1)}／${(n.cpu_capacity_millicores / 1000).toFixed(0)} vCPU`}
+                    />
+                    <Meter
+                      label="記憶體"
+                      pct={memPctN}
+                      detail={`${((n.memory_used_mb ?? 0) / 1024).toFixed(1)}／${(n.memory_capacity_mb / 1024).toFixed(0)} GiB`}
+                    />
+                    <p className="caption muted" data-testid="node-requests">
+                      已要求 {reqCpu > 0 ? `${(reqCpu / 1000).toFixed(1)} vCPU` : '—'} · {reqMem > 0 ? `${(reqMem / 1024).toFixed(1)} GiB` : '—'}
+                    </p>
+
+                    <button type="button" className="pods" onClick={() => loadPods(n)} aria-expanded={!!podState} data-testid="node-pods-toggle">
+                      <span className="pods__label">容器 {n.pod_count ?? 0}</span>
+                      <span className="pods__grid" aria-hidden="true">
+                        {podState?.status === 'api'
+                          ? podState.pods.slice(0, 40).map((p) => (
+                              <span key={`${p.namespace}/${p.name}`} className="pods__cell" style={{ background: tenantColor(p.tenant_id) }} />
+                            ))
+                          : Array.from({ length: Math.min(n.pod_count ?? 0, 40) }).map((_, i) => <span key={i} className="pods__cell" />)}
+                      </span>
+                      <span className="pods__hint">{podState ? '收起' : '看明細'}</span>
+                    </button>
+
                     {podState && (
-                      <div style={{ marginTop: 4, fontSize: 12 }} data-testid="node-pods-detail">
-                        {podState.status === 'loading' && <span style={{ color: 'var(--muted)' }}>載入 pod 明細…</span>}
-                        {podState.status === 'error' && (
-                          <span>載入失敗：{podState.status === 'error' ? podState.error : ''}</span>
-                        )}
-                        {podState.status === 'api' && (
-                          podState.pods.length === 0 ? (
-                            <span style={{ color: 'var(--muted)' }}>此節點無 pod（GET /v1/admin/nodes/{'{id}'}/pods 回空清單）</span>
+                      <div className="caption" data-testid="node-pods-detail">
+                        {podState.status === 'loading' && <span className="muted">載入中…</span>}
+                        {podState.status === 'error' && <span className="text-down">{podState.error}</span>}
+                        {podState.status === 'api' &&
+                          (podState.pods.length === 0 ? (
+                            <span className="muted">這個節點上沒有容器。</span>
                           ) : (
-                            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 2 }}>
-                              <thead>
-                                <tr style={{ textAlign: 'left', color: 'var(--muted)' }}>
-                                  <th style={{ padding: '2px 6px' }}>Pod</th>
-                                  <th style={{ padding: '2px 6px' }}>Namespace</th>
-                                  <th style={{ padding: '2px 6px' }}>Phase</th>
-                                  <th style={{ padding: '2px 6px' }}>CPU</th>
-                                  <th style={{ padding: '2px 6px' }}>Mem</th>
-                                  <th style={{ padding: '2px 6px' }}>租戶</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {podState.pods.map((p) => (
-                                  <tr key={`${p.namespace}/${p.name}`} style={{ borderTop: '1px solid var(--rule)' }}>
-                                    <td style={{ padding: '2px 6px', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.name}>{p.name}</td>
-                                    <td style={{ padding: '2px 6px' }}>{p.namespace}</td>
-                                    <td style={{ padding: '2px 6px' }}>{p.phase}</td>
-                                    <td style={{ padding: '2px 6px' }}>{p.cpu_millicores > 0 ? `${p.cpu_millicores}m` : '—'}</td>
-                                    <td style={{ padding: '2px 6px' }}>{p.memory_mb > 0 ? `${p.memory_mb}MB` : '—'}</td>
-                                    <td style={{ padding: '2px 6px' }}>
-                                      <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: tenantColor(p.tenant_id), marginRight: 4, border: '1px solid var(--ink)' }} />
-                                      {p.tenant_id ?? p.app_id ?? '—'}
-                                    </td>
+                            <div className="table-scroll">
+                              <table className="table">
+                                <thead>
+                                  <tr>
+                                    <th>Pod</th>
+                                    <th>Namespace</th>
+                                    <th>狀態</th>
+                                    <th className="num">CPU</th>
+                                    <th className="num">記憶體</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          )
-                        )}
+                                </thead>
+                                <tbody>
+                                  {podState.pods.map((p) => (
+                                    <tr key={`${p.namespace}/${p.name}`}>
+                                      <td className="mono" title={p.tenant_id ? `租戶 ${p.tenant_id}` : '平台元件'}>
+                                        <span className="pods__cell pods__cell--inline" style={{ background: tenantColor(p.tenant_id) }} />
+                                        {p.name}
+                                      </td>
+                                      <td className="mono">{p.namespace}</td>
+                                      <td>{p.phase}</td>
+                                      <td className="num">{p.cpu_millicores > 0 ? `${p.cpu_millicores}m` : '—'}</td>
+                                      <td className="num">{p.memory_mb > 0 ? `${p.memory_mb} MB` : '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ))}
                       </div>
                     )}
-                    <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+
+                    <div className="row row--tight caption">
                       {n.status === 'active' && (
-                        <button onClick={() => runNodeOp(n, 'cordon')} disabled={busy} style={{ fontSize: 12 }}>封鎖（cordon）</button>
+                        <button type="button" className="linkbtn" onClick={() => runNodeOp(n, 'cordon')} disabled={busy}>
+                          封鎖
+                        </button>
                       )}
                       {n.status === 'cordoned' && (
-                        <button onClick={() => runNodeOp(n, 'uncordon')} disabled={busy} style={{ fontSize: 12 }}>解除封鎖（uncordon）</button>
+                        <button type="button" className="linkbtn" onClick={() => runNodeOp(n, 'uncordon')} disabled={busy}>
+                          解除封鎖
+                        </button>
                       )}
                       {(n.status === 'active' || n.status === 'cordoned') && (
-                        <button onClick={() => runNodeOp(n, 'drain')} disabled={busy} style={{ fontSize: 12 }}>排空（drain）</button>
+                        <button type="button" className="linkbtn linkbtn--danger" onClick={() => runNodeOp(n, 'drain')} disabled={busy}>
+                          排空
+                        </button>
                       )}
-                      {busy && <span style={{ color: 'var(--muted)', fontSize: 12 }}>處理中…</span>}
+                      {busy && <span className="muted">處理中…</span>}
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </section>
@@ -419,78 +407,105 @@ export default function AdminNodesPage() {
         </div>
       )}
 
-      <section style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16, marginTop: 16 }}>
-        <h2 style={{ marginTop: 0 }}>ASG 表</h2>
-        <p style={{ fontSize: 13 }}>
-          ASG 名稱：<input value={asgName} onChange={(e) => setAsgName(e.target.value)} placeholder="例：shared-workers" style={{ width: 160, padding: 4 }} />{' '}
-          <button onClick={loadAsg} disabled={asgBusy || !asgName.trim()}>{asgBusy ? '處理中…' : '查詢'}</button>
-          {' '}（WORKPKG-W3／UA10-B4：list 端點 GET /v1/admin/autoscaling/groups 已補，進頁即自動載入全部 ASG；查詢／PATCH 保留給精確調整用）
-        </p>
-        {asgListError && <p style={{ color: 'var(--ink)', fontSize: 13 }} data-testid="asg-list-error">ASG 清單載入失敗：{asgListError}</p>}
-        {asgError && <p style={{ color: 'var(--ink)', fontSize: 13 }} data-testid="asg-error">{asgError}</p>}
-        {asg && (
-          <div style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12, marginBottom: 12 }}>
-            <p style={{ fontSize: 13 }}>
-              <strong>{asg.asg_name}</strong>（{asg.instance_type}）　min {asg.min_size} / max {asg.max_size} / desired {asg.desired_size}
-              {asg.node_ids.length > 0 && <>　節點：{asg.node_ids.join('、')}</>}
-            </p>
-            <p style={{ fontSize: 13 }}>
-              調整：最少 <input type="number" min={0} value={minSize} onChange={(e) => setMinSize(Number(e.target.value) || 0)} style={{ width: 50 }} />{' '}
-              最多 <input type="number" min={1} value={maxSize} onChange={(e) => setMaxSize(Number(e.target.value) || 1)} style={{ width: 50 }} />{' '}
-              期望 <input type="number" min={0} value={desiredSize} onChange={(e) => setDesiredSize(Number(e.target.value) || 0)} style={{ width: 50 }} />{' '}
-              <button onClick={applyAsg} disabled={asgBusy}>套用（PATCH）</button>
-            </p>
-            <p style={{ color: 'var(--muted)', fontSize: 12 }}>來源：GET / PATCH /v1/admin/autoscaling/groups/{asg.asg_name}</p>
-          </div>
-        )}
-        {/* ASG 表體：WORKPKG-W3／UA10-B4 list 端點（GET /v1/admin/autoscaling/
-            groups）全清單驅動；查詢／PATCH 成功後 upsert 列。node_ids 與節點
-            清單交叉對照顯示節點名稱（含可用區 tooltip）。 */}
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-              <th style={{ padding: 6 }}>ASG</th><th style={{ padding: 6 }}>最少</th><th style={{ padding: 6 }}>最多</th><th style={{ padding: 6 }}>期望</th><th style={{ padding: 6 }}>節點／可用區</th>
-            </tr>
-          </thead>
-          <tbody>
-            {asgRows.map((g) => {
-              const memberNodes = g.node_ids
-                .map((id) => nodes.find((n) => n.id === id))
-                .filter((n): n is ApiNode => Boolean(n));
-              const zoneNames = Array.from(new Set(memberNodes.map((n) => n.zone).filter((z): z is string => Boolean(z))));
-              const names = memberNodes.map((n) => n.name);
-              return (
-                <tr key={g.id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="asg-row">
-                  <td style={{ padding: 6 }}>{g.asg_name}</td>
-                  <td style={{ padding: 6 }}>{g.min_size}</td>
-                  <td style={{ padding: 6 }}>{g.max_size}</td>
-                  <td style={{ padding: 6 }}>{g.desired_size}</td>
-                  <td
-                    style={{ padding: 6, fontSize: 12 }}
-                    title={zoneNames.length > 0 ? `可用區：${zoneNames.join('、')}` : 'node_ids 無法對照節點清單（節點可能未同步至 nodes 表）'}
-                  >
-                    {names.length > 0
-                      ? names.join('、')
-                      : g.node_ids.length > 0
-                        ? `節點 id：${g.node_ids.join('、')}`
-                        : '—'}
+      <Section title="Auto Scaling 群組" hint="調整每個群組的最少、最多與期望節點數。">
+        {asgListError && <Notice tone="err" testId="asg-list-error">{asgListError}</Notice>}
+        <div className="table-scroll">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>群組</th>
+                <th className="num">最少</th>
+                <th className="num">最多</th>
+                <th className="num">期望</th>
+                <th>節點</th>
+                <th className="actions">
+                  <span className="sr-only">操作</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {asgRows.map((g) => {
+                const memberNodes = g.node_ids.map((id) => nodes.find((n) => n.id === id)).filter((n): n is ApiNode => Boolean(n));
+                const names = memberNodes.map((n) => n.name);
+                return (
+                  <tr key={g.id} data-testid="asg-row">
+                    <td className="mono strong">{g.asg_name}</td>
+                    <td className="num">{g.min_size}</td>
+                    <td className="num">{g.max_size}</td>
+                    <td className="num">{g.desired_size}</td>
+                    <td className="mono caption">{names.length > 0 ? names.join('、') : g.node_ids.length > 0 ? `${g.node_ids.length} 台（未同步）` : '—'}</td>
+                    <td className="actions">
+                      <button
+                        type="button"
+                        className="linkbtn"
+                        onClick={() => {
+                          setAsg(g);
+                          setAsgName(g.asg_name);
+                          setMinSize(g.min_size);
+                          setMaxSize(g.max_size);
+                          setDesiredSize(g.desired_size);
+                        }}
+                      >
+                        調整
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {asgRows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="muted" data-testid="asg-empty-hint">
+                    還沒有群組資料。可以在下方輸入名稱查詢。
                   </td>
                 </tr>
-              );
-            })}
-            {asgRows.length === 0 && (
-              <tr>
-                <td colSpan={5} style={{ padding: 6, color: 'var(--muted)', fontSize: 13 }} data-testid="asg-empty-hint">
-                  （autoscaling_groups 表無資料——list 端點已補（WORKPKG-W3／UA10-B4），production 目前 0 筆＝誠實空清單，不以示意值冒充；亦可於上方輸入名稱查詢）
-                </td>
-              </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="panel mt">
+          <div className="row row--top">
+            <div className="field">
+              <label htmlFor="asg-name">群組名稱</label>
+              <input id="asg-name" value={asgName} onChange={(e) => setAsgName(e.target.value)} placeholder="shared-workers" spellCheck={false} />
+            </div>
+            <div className="field">
+              <span className="field__label" aria-hidden="true">&nbsp;</span>
+              <button type="button" className="btn btn--quiet" onClick={loadAsg} disabled={asgBusy || !asgName.trim()}>
+                查詢
+              </button>
+            </div>
+            {asg && (
+              <>
+                <div className="field">
+                  <label htmlFor="asg-min">最少</label>
+                  <input id="asg-min" type="number" min={0} value={minSize} onChange={(e) => setMinSize(Number(e.target.value) || 0)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="asg-max">最多</label>
+                  <input id="asg-max" type="number" min={1} value={maxSize} onChange={(e) => setMaxSize(Number(e.target.value) || 1)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="asg-desired">期望</label>
+                  <input id="asg-desired" type="number" min={0} value={desiredSize} onChange={(e) => setDesiredSize(Number(e.target.value) || 0)} />
+                </div>
+                <div className="field">
+                  <span className="field__label" aria-hidden="true">&nbsp;</span>
+                  <button type="button" className="btn" onClick={applyAsg} disabled={asgBusy}>
+                    {asgBusy ? '套用中…' : '套用'}
+                  </button>
+                </div>
+              </>
             )}
-          </tbody>
-        </table>
-        <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-          （上表來自 GET /v1/admin/autoscaling/groups（list，WORKPKG-W3 已補）與逐名查詢／PATCH 的真實資料）
-        </p>
-      </section>
+          </div>
+          {asg && <p className="caption muted mt">{asg.asg_name} · {asg.instance_type}</p>}
+          {asgError && (
+            <div className="mt">
+              <Notice tone="err" testId="asg-error">{asgError}</Notice>
+            </div>
+          )}
+        </div>
+      </Section>
     </AdminShell>
   );
 }

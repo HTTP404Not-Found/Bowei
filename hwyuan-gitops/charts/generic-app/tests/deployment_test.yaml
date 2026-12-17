@@ -1,0 +1,105 @@
+suite: "deployment.yaml（1.21 DoD：helm template 快照測試）"
+templates:
+  - templates/deployment.yaml
+release:
+  name: test-app
+  namespace: default
+tests:
+  - it: "mode: service 且無 persistent 卷時渲染 Deployment"
+    set:
+      image:
+        repository: registry.example.com/app
+        digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+      replicas: 3
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - matchSnapshot: {}
+
+  - it: "mode: job 時不渲染 Deployment"
+    set:
+      mode: job
+      image:
+        repository: registry.example.com/app
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "有 persistent 卷時不渲染 Deployment（改由 StatefulSet 承接）"
+    set:
+      image:
+        repository: registry.example.com/app
+      volumes:
+        - path: /data
+          type: persistent
+          size: 5Gi
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "mode: interactive 強制 replicas: 1"
+    set:
+      mode: interactive
+      image:
+        repository: registry.example.com/app
+      replicas: 5
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+
+  - it: "rolling update 預設 maxSurge/maxUnavailable 25%"
+    set:
+      image:
+        repository: registry.example.com/app
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: "25%"
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: "25%"
+
+  - it: "rolling update maxUnavailable: 0 不被 falsy default 吞掉（BK 回規：整數 0 在 Go template 為空值）"
+    set:
+      image:
+        repository: registry.example.com/app
+      updateStrategy:
+        maxSurge: 1
+        maxUnavailable: 0
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 1
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 0
+
+  - it: "rolling update maxSurge: 0 同样如实渲染"
+    set:
+      image:
+        repository: registry.example.com/app
+      updateStrategy:
+        maxSurge: 0
+        maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+
+  - it: "hostname（IngressRoute Host 規則，可含點）不渲染進 spec.hostname（回規：集群 install 曾因含點被拒）"
+    set:
+      image:
+        repository: registry.example.com/app
+      hostname: nginx-alice.apps.hwyuan.uk
+    asserts:
+      - matchSnapshot: {}

@@ -362,3 +362,126 @@ def test_image_inspector_parity():
         a = backend_mod.inspect(manifest, config, **kwargs).to_dict()
         b = upstream.inspect(manifest, config, **kwargs).to_dict()
         assert a == b
+
+
+# ---------- 7. 工作包 CU1：ECR 私有映像（Basic auth，免匿名 handshake） ----------
+
+
+ECR_HOST = "175827184138.dkr.ecr.us-west-2.amazonaws.com"
+ECR_REPO = "tenants/t-hf-test/app"
+ECR_REF = f"{ECR_HOST}/{ECR_REPO}@{DIGEST_AMD64}"
+
+
+class FakeECRClient:
+    """ECR 流程 fake：無 auth.docker.io token；manifest/blob 帶 Basic auth。"""
+
+    def __init__(self, *, manifest=IMAGE_MANIFEST, config=CONFIG, manifest_status=200):
+        self.manifest = manifest
+        self.config = config
+        self.manifest_status = manifest_status
+        self.requests: list[tuple[str, dict]] = []
+
+    def get(self, url, headers=None, timeout=None, params=None):
+        self.requests.append((url, dict(headers or {})))
+        if "/manifests/" in url:
+            if self.manifest_status != 200:
+                return FakeResponse(status_code=self.manifest_status)
+            return FakeResponse(self.manifest, status_code=200,
+                                headers={"Docker-Content-Digest": DIGEST_AMD64})
+        if "/blobs/" in url:
+            return FakeResponse(self.config, status_code=200)
+        return FakeResponse(status_code=404)
+
+
+def test_ecr_host_detection():
+    from app.services.image_registry import is_ecr_host
+
+    assert is_ecr_host(ECR_HOST)
+    assert is_ecr_host(ECR_HOST.upper())
+    assert not is_ecr_host("registry-1.docker.io")
+    assert not is_ecr_host("ghcr.io")
+    assert not is_ecr_host("127.0.0.1:5000")
+
+
+def test_ecr_ref_parses_to_ecr_host():
+    from app.services.image_registry import parse_image_ref
+
+    host, repo, tag, dig = parse_image_ref(ECR_REF)
+    assert host == ECR_HOST
+    assert repo == ECR_REPO
+    assert tag is None
+    assert dig == DIGEST_AMD64
+
+
+def test_ecr_inspect_uses_basic_auth(monkeypatch):
+    """ECR host：跳過匿名 Bearer handshake，用注入的 token_provider 走 Basic auth。"""
+    from app.services import image_registry
+
+    image_registry._ECR_BASIC_CACHE.clear()
+    fake = FakeECRClient()
+    calls = {"token": 0}
+
+    def fake_provider():
+        calls["token"] += 1
+        return "AWS:***"
+
+    out = image_registry.inspect_image(ECR_REF, client=fake,
+                                       ecr_token_provider=fake_provider)
+    image_registry._ECR_BASIC_CACHE.clear()
+    assert out["digest"] == DIGEST_AMD64
+    assert out["registry"] == ECR_HOST
+    assert out["repository"] == ECR_REPO
+    assert calls["token"] == 1
+    # 不打 auth.docker.io token（ECR 略過匿名 handshake）
+    assert not any("auth.docker.io" in u for u, _ in fake.requests)
+    # manifest / blob 请求都带 Basic auth 标头
+    auth_headers = [h.get("Authorization") for url, h in fake.requests
+                    if "/manifests/" in url or "/blobs/" in url]
+    assert auth_headers and all(a.startswith("Basic ") for a in auth_headers)
+
+
+def test_ecr_basic_auth_header_format(monkeypatch):
+    """_ecr_basic_auth：token_provider 回原始 token → Basic base64 标头，且快取。"""
+    from app.services import image_registry
+
+    image_registry._ECR_BASIC_CACHE.clear()
+    calls = {"n": 0}
+
+    def provider():
+        calls["n"] += 1
+        return "AWS:***"
+
+    clock = {"t": 0.0}
+    hdr = image_registry._ecr_basic_auth(ECR_HOST, token_provider=provider,
+                                         now=lambda: clock["t"])
+    import base64
+    assert hdr.startswith("Basic ")
+    assert base64.b64decode(hdr.split(" ", 1)[1]).decode() == "AWS:***"
+    # 第二次呼叫命中快取，不再打 provider
+    image_registry._ecr_basic_auth(ECR_HOST, token_provider=provider,
+                                   now=lambda: clock["t"] + 1)
+    assert calls["n"] == 1
+    # TTL 过期后重新取
+    image_registry._ecr_basic_auth(ECR_HOST, token_provider=provider,
+                                   now=lambda: clock["t"] + image_registry._ECR_BASIC_TTL_S + 1)
+    assert calls["n"] == 2
+    image_registry._ECR_BASIC_CACHE.clear()
+
+
+def test_ecr_manifest_404_maps_404(client):
+    """路由层：ECR digest 不存在（上游 404）→ HTTP 404「找不到映像」。"""
+    from app.services import image_registry
+    from app.routers import images as images_router
+
+    def boom(ref, **kw):
+        raise image_registry.RegistryUpstreamError(404, "manifest unknown")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(images_router.image_registry, "inspect_image", boom)
+    try:
+        resp = client.post("/v1/images/inspect", json={"image": ECR_REF},
+                           headers=HDRS)
+        assert resp.status_code == 404
+        assert "找不到映像" in resp.json()["detail"]
+    finally:
+        monkeypatch.undo()

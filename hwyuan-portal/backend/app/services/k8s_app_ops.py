@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol
 
 from app.models import App
+from app.services.k8s_exec import INSTANCE_LABEL, instance_label_value
 
 # ---------------------------------------------------------------------------
 # 常數與例外
@@ -216,7 +217,9 @@ def parse_pods(payload: dict) -> list[dict]:
 def filter_app_pods(pods: list[dict], app: App) -> list[dict]:
     """從 namespace 內全部 pod 筛出應用的 pod（與 ``select_pod`` 同規則）。
 
-    先 label ``hwyuan.uk/app-id == app.id``，再 fallback ``name == app.name``；
+    先 label ``hwyuan.uk/app-id == app.id``，再 fallback ``name == app.name``，
+    最後工作包 BR1 fallback ArgoCD／Helm instance label
+    （``app.kubernetes.io/instance == <tenant.username>--<app.name>``）；
     restart 語意下**不限 phase**（Pending／CrashLoop 的 pod 也要能重啟）。
     """
     by_label = [
@@ -226,7 +229,61 @@ def filter_app_pods(pods: list[dict], app: App) -> list[dict]:
     ]
     if by_label:
         return by_label
-    return [pod for pod in pods if pod.get("metadata", {}).get("name") == app.name]
+    by_name = [pod for pod in pods if pod.get("metadata", {}).get("name") == app.name]
+    if by_name:
+        return by_name
+    # 工作包 BR1：ArgoCD／Helm 部署 fallback——instance label。
+    instance = instance_label_value(app)
+    if instance:
+        return [
+            pod
+            for pod in pods
+            if (pod.get("metadata", {}).get("labels") or {}).get(INSTANCE_LABEL)
+            == instance
+        ]
+    return []
+
+
+def pod_diagnostics(pods: list[dict], app: App) -> list[dict]:
+    """WORKPKG-CW1：應用的 pod → 可讀診斷摘要（``app.deploy_stalled`` audit 用）。
+
+    每 pod 抽：phase、node、restarts、容器 waiting reason／message（如
+    CrashLoopBackOff、ContainerCreating）、最近 terminated 的 exitCode／reason
+    （如 exit 0——常駐映像無 TTY 立刻結束的典型訊號）、PodScheduled=False 的
+    排程訊息（如 FailedScheduling "0/6 nodes are available: …"）。best-effort：
+    欄位缺失就跳过，不擲例外。
+    """
+    out: list[dict] = []
+    for pod in filter_app_pods(pods, app):
+        status = pod.get("status") or {}
+        entry: dict = {
+            "name": (pod.get("metadata") or {}).get("name", ""),
+            "phase": status.get("phase", ""),
+            "node": (pod.get("spec") or {}).get("nodeName") or None,
+        }
+        for cond in status.get("conditions") or []:
+            if cond.get("type") == "PodScheduled" and cond.get("status") != "True":
+                entry["schedulable"] = False
+                entry["schedule_reason"] = cond.get("reason") or ""
+                entry["schedule_message"] = (cond.get("message") or "")[:300]
+        for cs in status.get("containerStatuses") or []:
+            state = cs.get("state") or {}
+            waiting = state.get("waiting") or {}
+            # 当前 terminated（容器已結束）优先；否则取 lastState.terminated
+            # （CrashLoop 场景：exit 0 等结束码记在 lastState）。
+            terminated = state.get("terminated") or {}
+            if not terminated:
+                terminated = (cs.get("lastState") or {}).get("terminated") or {}
+            if waiting.get("reason"):
+                entry.setdefault("waiting_reason", waiting["reason"])
+                entry.setdefault("waiting_message", (waiting.get("message") or "")[:200])
+            if terminated:
+                entry.setdefault("last_exit_code", terminated.get("exitCode"))
+                entry.setdefault("last_exit_reason", terminated.get("reason") or "")
+            if cs.get("restartCount"):
+                entry.setdefault("restarts", cs["restartCount"])
+        out.append(entry)
+    return out
 
 
 def pod_refs(pods: list[dict]) -> list[PodRef]:
@@ -249,7 +306,9 @@ def find_deployment(payload: dict, app: App) -> Optional[dict]:
     """從 ``kubectl get deployments -o json`` 找應用的 Deployment。
 
     規則同 pod 選取：label ``hwyuan.uk/app-id == app.id`` 優先，再
-    ``metadata.name == app.name``；取第一筆（確定性：依出現順序）。
+    ``metadata.name == app.name``，最後工作包 BR1 fallback ArgoCD／Helm
+    instance label（``app.kubernetes.io/instance ==
+    <tenant.username>--<app.name>``）；取第一筆（確定性：依出現順序）。
     """
     items = list(payload.get("items") or [])
     for dep in items:
@@ -259,6 +318,13 @@ def find_deployment(payload: dict, app: App) -> Optional[dict]:
     for dep in items:
         if (dep.get("metadata", {}) or {}).get("name") == app.name:
             return dep
+    # 工作包 BR1：ArgoCD／Helm 部署 fallback——instance label。
+    instance = instance_label_value(app)
+    if instance:
+        for dep in items:
+            labels = (dep.get("metadata", {}) or {}).get("labels") or {}
+            if labels.get(INSTANCE_LABEL) == instance:
+                return dep
     return None
 
 
@@ -358,6 +424,13 @@ class AppOps(Protocol):
     implements_real_ops: bool
 
     def restart(self, app: App, namespace: str, timeout_s: int = ..., sleep: Callable = ...) -> dict: ...
+    def trigger_restart(self, app: App, namespace: str) -> dict: ...
+
+    def await_restart(self, app: App, namespace: str, trigger: dict, timeout_s: int = ..., sleep: Callable = ...) -> dict: ...
+
+    def deployment_ready(self, app: App, namespace: str) -> Optional[int]: ...
+
+    def app_pod_diagnostics(self, app: App, namespace: str) -> list[dict]: ...
 
     def create_job(self, app: App, namespace: str, job_name: str, image: str, command: Optional[list[str]] = None) -> dict: ...
 
@@ -386,6 +459,11 @@ class MockAppOps:
     def get_job(self, namespace: str, job_name: str) -> Optional[dict]:
         self.calls.append(("get_job", namespace, job_name))
         return None
+
+    def app_pod_diagnostics(self, app: App, namespace: str) -> list[dict]:
+        """mock：無集群可查，回空列表（deploy_stalled audit 仍帶 ArgoCD 狀態）。"""
+        self.calls.append(("app_pod_diagnostics", app.id, namespace))
+        return []
 
 
 class KubectlAppOps:
@@ -429,50 +507,41 @@ class KubectlAppOps:
 
     # -- restart -----------------------------------------------------------
 
-    def restart(
-        self,
-        app: App,
-        namespace: str,
-        timeout_s: int = DEFAULT_RESTART_TIMEOUT_S,
-        sleep: Optional[Callable[[float], None]] = None,
-    ) -> dict:
-        """真重啟應用的 workload，並験証 pod UID 換新。
+    def trigger_restart(self, app: App, namespace: str) -> dict:
+        """CH1：只「觸發」重啟、不同步等 completion（秒級返回）。
 
-        回傳 ``{"method", "deployment", "pods_before", "pods_after"}``；
-        UID 没換／找不到 workload／等待逾時 → ``AppOpsError``。
+        舊版 restart() 同步等 rollout status（最長 90s）＋sync，超過前端 15s
+        request timeout → 使用者永遠看到「請求逾時」但後端其實已觸發重啟。
+        端點改為：trigger_restart 同步觸發 → 202 快速返回 → 背景 worker 跑
+        await_restart 等 completion＋驗證 UID，結果寫 audit＋SSE 事件。
+
+        回傳 evidence（含 pending=True）；找不到 workload／裸 pod → AppOpsError
+        （端點 502、**不动資料庫**）。
         """
-        sleeper = sleep or self._sleep
-        dep = find_deployment(self._get_json(build_get_deployments_command(namespace, self._kubectl_bin)), app)
-
+        dep = find_deployment(
+            self._get_json(build_get_deployments_command(namespace, self._kubectl_bin)), app
+        )
         if dep is not None:
             name = deployment_name(dep)
-            pods_before = pod_refs(filter_app_pods(parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))), app))
-            self._run(build_rollout_restart_command(name, namespace, self._kubectl_bin))
-            self._run(
-                build_rollout_status_command(name, namespace, timeout_s, self._kubectl_bin),
-                timeout_s=timeout_s + 30,
+            pods_before = pod_refs(
+                filter_app_pods(
+                    parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))),
+                    app,
+                )
             )
-            pods_after_list = filter_app_pods(parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))), app)
-            refs_after = pod_refs(pods_after_list)
-            running_after = [ref for ref in refs_after if ref.phase == "Running"]
-            if not running_after:
-                raise AppOpsError(f"rollout restart 後沒有 Running pod（deployment {name}）")
-            before_uids = {ref.uid for ref in pods_before}
-            if {ref.uid for ref in running_after} <= before_uids and before_uids:
-                raise AppOpsError(f"rollout restart 後 pod UID 没換（deployment {name}），未真重建")
-            # pods_after 排除舊 UID 的 pod：rollout status 只保证新 RS 就緒，
-            # 舊 pod 可能還在終止寬限期（terminationGracePeriod）仍列 Running；
-            # 排除後回應只顯示重建後的新 pod（UID 換新的乾淨証拠）。
-            fresh = [ref for ref in refs_after if ref.uid not in before_uids]
+            self._run(build_rollout_restart_command(name, namespace, self._kubectl_bin))
             return {
                 "method": "rollout-restart",
                 "deployment": name,
                 "pods_before": [ref.as_dict() for ref in pods_before],
-                "pods_after": [ref.as_dict() for ref in (fresh or refs_after)],
+                "pods_after": [],
+                "pending": True,
             }
 
-        # 無 Deployment：退化為刪除 controller 管理的 pod，等控制器重建。
-        pods = filter_app_pods(parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))), app)
+        # 無 Deployment：退化為刪除受 controller 管理的 pod（自動重建）。
+        pods = filter_app_pods(
+            parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))), app
+        )
         refs = pod_refs(pods)
         if not refs:
             raise AppOpsError("namespace 內找不到此應用的 Deployment 或 pod，無法重啟")
@@ -481,23 +550,133 @@ class KubectlAppOps:
             raise AppOpsError("應用的 pod 没有 controller（裸 pod），拒绝刪除以免不會重建")
         for ref in owned:
             self._run(build_delete_pod_command(ref.name, namespace, self._kubectl_bin))
-        before_uids = {ref.uid for ref in refs}
+        return {
+            "method": "delete-pod",
+            "deployment": None,
+            "pods_before": [ref.as_dict() for ref in refs],
+            "pods_after": [],
+            "pending": True,
+        }
+
+    def await_restart(
+        self,
+        app: App,
+        namespace: str,
+        trigger: dict,
+        timeout_s: int = DEFAULT_RESTART_TIMEOUT_S,
+        sleep: Optional[Callable[[float], None]] = None,
+    ) -> dict:
+        """等待 trigger_restart 觸發的重啟完成，並驗證 pod 真的重建（UID 換新）。
+
+        逾時／UID 没換 → AppOpsError（背景 worker 記 app.restart_failed）。
+        供 restart()（同步相容路徑）與 CH1 背景 worker 共用。
+        """
+        sleeper = sleep or self._sleep
+        method = trigger.get("method")
+        pods_before = trigger.get("pods_before") or []
+        before_uids = {ref.get("uid") for ref in pods_before if ref.get("uid")}
+
+        if method == "rollout-restart":
+            name = trigger["deployment"]
+            self._run(
+                build_rollout_status_command(name, namespace, timeout_s, self._kubectl_bin),
+                timeout_s=timeout_s + 30,
+            )
+            refs_after = pod_refs(
+                filter_app_pods(
+                    parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))),
+                    app,
+                )
+            )
+            running_after = [ref for ref in refs_after if ref.phase == "Running"]
+            if not running_after:
+                raise AppOpsError(f"rollout restart 後沒有 Running pod（deployment {name}）")
+            after_uids = {ref.uid for ref in running_after}
+            if before_uids and after_uids <= before_uids:
+                raise AppOpsError(
+                    f"rollout restart 後 pod UID 没換（deployment {name}），未真重建"
+                )
+            # rollout status 成功後舊 pod 可能仍在 terminationGracePeriod 列 Running；
+            # 排除舊 UID，只顯示新 pod 當證據。
+            fresh = [ref for ref in refs_after if ref.uid not in before_uids]
+            return {
+                "method": "rollout-restart",
+                "deployment": name,
+                "pods_before": pods_before,
+                "pods_after": [ref.as_dict() for ref in (fresh or refs_after)],
+            }
+
+        # delete-pod 路径：輪詢等新 UID 的 Running pod。
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            pods_after_list = filter_app_pods(parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))), app)
-            pods_after = pod_refs(pods_after_list)
-            fresh = [ref for ref in pods_after if ref.phase == "Running" and ref.uid not in before_uids]
+        while True:
+            refs_after = pod_refs(
+                filter_app_pods(
+                    parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))),
+                    app,
+                )
+            )
+            fresh = [
+                ref for ref in refs_after
+                if ref.phase == "Running" and ref.uid not in before_uids
+            ]
             if fresh:
                 return {
                     "method": "delete-pod",
                     "deployment": None,
-                    "pods_before": [ref.as_dict() for ref in refs],
-                    "pods_after": [ref.as_dict() for ref in pods_after],
+                    "pods_before": pods_before,
+                    "pods_after": [ref.as_dict() for ref in refs_after],
                 }
+            if time.monotonic() >= deadline:
+                break
             sleeper(self._poll_interval_s)
         raise AppOpsError(f"等待 pod 重建逾時（{timeout_s}s），UID 未換新")
 
-    # -- run-job -----------------------------------------------------------
+    def restart(
+        self,
+        app: App,
+        namespace: str,
+        timeout_s: int = DEFAULT_RESTART_TIMEOUT_S,
+        sleep: Optional[Callable[[float], None]] = None,
+    ) -> dict:
+        """同步重啟（trigger＋await 合体；保留給 ops 層測試／向後相容）。
+
+        CH1 端點路徑改走 trigger_restart（202）＋背景 await_restart。
+        """
+        trigger = self.trigger_restart(app, namespace)
+        return self.await_restart(app, namespace, trigger, timeout_s=timeout_s, sleep=sleep)
+
+    def deployment_ready(self, app: App, namespace: str) -> Optional[int]:
+        """CH1：live 查詢此應用 Deployment 的 readyReplicas。
+
+        None＝不存在／查詢失敗（呼叫端退回原有判定）；≥1＝集群實際有 ready 副本。
+        用途：ArgoCD health 可能因 ProgressDeadlineExceeded 標 Degraded，但舊 RS
+        仍在服務——不能據此把 app 標成 ERROR（狀態不正確根因之一）。
+        """
+        try:
+            dep = find_deployment(
+                self._get_json(build_get_deployments_command(namespace, self._kubectl_bin)), app
+            )
+        except AppOpsError:
+            return None
+        if dep is None:
+            return None
+        status = dep.get("status") or {}
+        try:
+            return int(status.get("readyReplicas") or 0)
+        except (TypeError, ValueError):
+            return None
+
+    def app_pod_diagnostics(self, app: App, namespace: str) -> list[dict]:
+        """WORKPKG-CW1：此應用 pod 的診斷摘要（deploy_stalled audit 帶實際狀態）。
+
+        best-effort：kubectl 失敗／無 pod 回空列表，不擲例外（呼叫端為 audit
+        增強，不能因診斷失敗中斷狀態回寫）。
+        """
+        try:
+            payload = self._get_json(build_get_pods_command(namespace, self._kubectl_bin))
+        except AppOpsError:
+            return []
+        return pod_diagnostics(parse_pods(payload), app)
 
     def create_job(
         self,

@@ -60,13 +60,24 @@ class EventBus:
         self._subs: dict[str, list[tuple[asyncio.Queue, asyncio.AbstractEventLoop]]] = {}
         self.history: list[Event] = []
 
-    def subscribe(self, channel: str) -> asyncio.Queue:
+    def subscribe(self, channel: str, replay: bool = False, replay_limit: int = 50) -> asyncio.Queue:
+        """訂閱 channel。``replay=True`` 時先把既有 history（該 channel 最新
+        ``replay_limit`` 筆）塞進佇列——CH1：前端一開事件區就看得見近期動作，
+        不再永遠空白。回放同樣经过 event_stream 的 sanitize（租戶流不洩漏
+        node 欄位）。"""
         queue: asyncio.Queue = asyncio.Queue()
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # pragma: no cover - defensive
             loop = None
         self._subs.setdefault(channel, []).append((queue, loop))
+        if replay:
+            past = [
+                e for e in self.history
+                if channel == "*" or e.tenant_id == channel
+            ][-replay_limit:]
+            for e in past:
+                queue.put_nowait(e)
         return queue
 
     def unsubscribe(self, channel: str, queue: asyncio.Queue) -> None:

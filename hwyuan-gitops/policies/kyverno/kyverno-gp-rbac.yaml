@@ -1,0 +1,48 @@
+# 工作包 BZ5：GeneratingPolicy 下游生成所需之 kyverno RBAC 補授。
+#
+# 根因（live 實測）：`kyverno:background-controller:core`（helm 自帶）對
+#   rbac.authorization.k8s.io roles/rolebindings 仅有
+#   create/update/patch/delete，**缺 get/list/watch**。GP（portal-tenant-rbac）
+#   生成／synchronize 流程需先 GET 下游 Role 是否存在 →
+#   `cannot get resource "roles" ... in the namespace "t-*"` → 生成全數失败
+#   （kyverno-background-controller log，2026-12-17）。同類缺口見
+#   kyverno#7353（legacy generate controller 亦需額外 rbac get/list 授予）。
+#
+# 修法：加授一个**附加** ClusterRole＋Binding 给同一 SA（不改動 helm 擁有
+#   的 kyverno:background-controller:core，避免 helm/ArgoCD drift 衝突）。
+#   verbs 给齊 get/list/watch/create/update/patch/delete（生成＋synchronize
+#   ＋orphan 清理所需）＋**escalate/bind**：K8s RBAC 防提权检查要求创建者
+#   自身持有被授予的权限，否则需 escalate（roles）／bind（rolebindings）
+#   ——GP 模板授出的 pods delete/exec/attach、deployments CRUD 等均超出
+#   kyverno SA 自身权限（live 实測 12:35 forbidden "attempting to grant
+#   RBAC permissions not currently held"）。
+#
+# 范围：仅 roles/rolebindings（GP 下游物件型別）；不扩及 clusterroles/
+#   clusterrolebindings（本政策不生成集群級物件；escalate/bind 亦仅及于
+#   namespaced Role/RoleBinding，无法借此提权至集群级）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno-gp-rbac-grant
+  labels:
+    hwyuan.uk/workpkg: BZ5
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete",
+            "escalate", "bind"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno-gp-rbac-grant
+  labels:
+    hwyuan.uk/workpkg: BZ5
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno-gp-rbac-grant
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: kyverno

@@ -348,12 +348,41 @@ class Stack(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     name: Mapped[str] = mapped_column(String(63))
     definition: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(32), default="active")
+    # WORKPKG-BZ7：狀態機 pending → running／error（舊預設 "active" 從未部署；
+    # 現在 POST /v1/stacks 先寫 pending，背景部署 worker 推進到 running／error）。
+    status: Mapped[str] = mapped_column(String(32), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )
     deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class StackDeployment(Base):
+    """Stack 部署任務（WORKPKG-BZ7）：``POST /v1/stacks`` 202 後面的非同步實體。
+
+    status：``pending`` → ``deploying`` → ``succeeded`` | ``failed``；
+    ``phase`` 記錄當前階段（mirror:<svc>／apply:<svc>／waiting-health）；
+    ``services`` 為每個服務的結果摘要（name／image／application／ports／status）。
+    前端輪詢 ``GET /v1/stacks/{id}/deployments`` 或 stack 本身 status。
+    """
+
+    __tablename__ = "stack_deployments"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    stack_id: Mapped[str] = mapped_column(ForeignKey("stacks.id"), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    phase: Mapped[str] = mapped_column(String(128), default="")
+    error: Mapped[str] = mapped_column(String(512), default="")
+    services: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

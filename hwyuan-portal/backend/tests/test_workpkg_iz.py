@@ -203,6 +203,9 @@ def test_apply_alert_backend_boto3_without_topic_falls_back(monkeypatch):
 def test_apply_alert_backend_boto3_with_topic_injects(monkeypatch):
     monkeypatch.setenv("ABUSE_ALERT_BACKEND", "boto3")
     monkeypatch.setenv("ABUSE_ALERT_SNS_TOPIC_ARN", TOPIC)
+    # WORKPKG-BZ8：boto3 default chain 建 client 需要 region；測試環境不一定
+    # 有 AWS_DEFAULT_REGION／~/.aws/config → monkeypatch 固定，避免 NoRegionError。
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
     used = sns_boto.apply_alert_backend(topic_arn=TOPIC)
     # 未注入 fake client 時会走 boto3 default chain；此環境有 AWS 憑據，
     # 建立 client 不打 API，仅构造对象 → 应回 boto3。

@@ -52,6 +52,12 @@ APPLY_COOLDOWN_SECONDS = 30.0  # 「不健康但無漂移」的 apply 冷卻（�
 # app.id → 上次 apply 的 monotonic 時間（程序內；重啟即清空，無副作用）
 _last_apply: dict[str, float] = {}
 
+# CS1：app.id → 上次「卡住」（stalled）audit 的 monotonic 時間。Progressing／
+# Unknown 且 live 無 ready 副本時，每只留一條 audit（預設 10 分鐘一次），
+# 避免 image_mirrored 之後時間線完全無事件、也避免每輪洗 audit。
+_stall_notified: dict[str, float] = {}
+STALL_NOTIFY_INTERVAL_SECONDS = 600.0
+
 
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
@@ -107,6 +113,76 @@ def _mark_error(db: Session, app: App, action: str, detail: str, summary: dict) 
     summary["errored"] += 1
 
 
+def _live_ready(app: App) -> bool:
+    """CH1：集群 live 是否仍有 ready 副本（mock backend／查询失败 → False）。
+
+    ArgoCD 可能因 ProgressDeadlineExceeded 标 Degraded，但 Deployment 实际
+    readyReplicas ≥ 1（旧 RS 仍在服务）——此时不应误标 ERROR。
+    """
+    try:
+        from app.services import k8s_app_ops
+        from app.services.k8s_exec_real import resolve_namespace
+
+        ops = k8s_app_ops.get_app_ops()
+        if not getattr(ops, "implements_real_ops", False):
+            return False
+        return bool(ops.deployment_ready(app, resolve_namespace(app)))
+    except Exception:  # noqa: BLE001 — 状态核对 best-effort，失败退回原判定
+        return False
+
+
+def _pod_diagnostics(app: App) -> list[dict]:
+    """WORKPKG-CW1：deploy_stalled audit 的 pod 實際狀態（best-effort）。
+
+    mock backend／查詢失敗回空列表——audit 增強不能中斷狀態回寫。回傳每個
+    pod 的 phase／waiting reason／exit code／排程訊息（見 pod_diagnostics）。
+    """
+    try:
+        from app.services import k8s_app_ops
+        from app.services.k8s_exec_real import resolve_namespace
+
+        ops = k8s_app_ops.get_app_ops()
+        if not getattr(ops, "implements_real_ops", False):
+            return []
+        return ops.app_pod_diagnostics(app, resolve_namespace(app))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _note_stalled(db: Session, app: App, actual: ActualApplication, summary: dict) -> None:
+    """CS1：不健康（Progressing／Unknown）、無 ready 副本、又無 error condition 的
+    app——state machine 兩條既有路徑（Healthy→RUNNING／Degraded→ERROR 或 live-ready）
+    都不命中，app 會無聲卡在原狀態（實測：卡 CREATING，時間線停在 image_mirrored）。
+    每只 app 每 STALL_NOTIFY_INTERVAL_SECONDS 留一條 ``app.deploy_stalled`` audit，
+    讓使用者看得到「部署卡住＋原因摘要」。
+
+    WORKPKG-CW1：detail 帶 pod 實際狀態（phase、CrashLoopBackOff、exit 0、
+    restarts、FailedScheduling 訊息等），不再只有 ArgoCD 的 sync/health 字樣——
+    使用者（或管理員）可直接從 audit 看出卡在哪一層。
+    """
+    now = time.monotonic()
+    if now - _stall_notified.get(app.id, 0.0) < STALL_NOTIFY_INTERVAL_SECONDS:
+        return
+    _stall_notified[app.id] = now
+    db.add(
+        AuditLog(
+            tenant_id=app.tenant_id,
+            actor=SCHEDULER_OPERATOR,
+            action="app.deploy_stalled",
+            target=app.id,
+            detail={
+                "sync": actual.sync_status,
+                "health": actual.health_status,
+                "status": app.status.value if hasattr(app.status, "value") else str(app.status),
+                "reason": "rollout not ready and no error condition",
+                "pods": _pod_diagnostics(app),
+            },
+        )
+    )
+    db.commit()
+    summary["stalled"] += 1
+
+
 def _writeback(db: Session, app: App, actual: ActualApplication, summary: dict) -> bool:
     """ArgoCD 狀態 → app.status。只從 CREATING／ERROR／RUNNING 轉，不碰 STOPPED。"""
     healthy = not actual.error and actual.health_status == "Healthy"
@@ -126,10 +202,54 @@ def _writeback(db: Session, app: App, actual: ActualApplication, summary: dict) 
         summary["running"] += 1
         return True
     if bad and app.status in (AppStatus.CREATING, AppStatus.RUNNING, AppStatus.ERROR):
+        # CH1：ArgoCD health 不是唯一真相——live 集群仍有 ready 副本（舊 RS 还在
+        # 服務、新 RS 卡 progress deadline）时，维持／标回 RUNNING，不誤標 ERROR。
+        if _live_ready(app):
+            if app.status != AppStatus.RUNNING:
+                app.status = AppStatus.RUNNING
+                db.add(
+                    AuditLog(
+                        tenant_id=app.tenant_id,
+                        actor=SCHEDULER_OPERATOR,
+                        action="app.status_running",
+                        target=app.id,
+                        detail={
+                            "sync": actual.sync_status,
+                            "health": actual.health_status,
+                            "note": "argo degraded but live ready",
+                        },
+                    )
+                )
+                db.commit()
+                summary["running"] += 1
+            return True
         _mark_error(
             db, app, "app.status_error", actual.error or actual.health_status, summary
         )
         return True
+    # CS1：Progressing／Unknown（不 healthy 也不 bad）——既有路徑全部不命中，
+    # app 無聲卡住。live 仍有 ready 副本（rollout 卡住但舊 RS 在服務）→ RUNNING；
+    # live 無 ready 副本 → 留 app.deploy_stalled audit（節流），不再零事件。
+    if app.status in (AppStatus.CREATING, AppStatus.ERROR) and not healthy and not bad:
+        if _live_ready(app):
+            app.status = AppStatus.RUNNING
+            db.add(
+                AuditLog(
+                    tenant_id=app.tenant_id,
+                    actor=SCHEDULER_OPERATOR,
+                    action="app.status_running",
+                    target=app.id,
+                    detail={
+                        "sync": actual.sync_status,
+                        "health": actual.health_status,
+                        "note": "progressing but live ready",
+                    },
+                )
+            )
+            db.commit()
+            summary["running"] += 1
+            return True
+        _note_stalled(db, app, actual, summary)
     return False
 
 
@@ -141,7 +261,7 @@ def run_once(db: Session | None = None, runner=None) -> dict:
     try:
         summary: dict = {
             "checked": 0, "mirrored": 0, "applied": 0,
-            "running": 0, "errored": 0, "errors": [],
+            "running": 0, "errored": 0, "stalled": 0, "errors": [],
         }
         apps = db.query(App).filter(App.deleted_at.is_(None)).all()
         try:
@@ -215,9 +335,10 @@ def run_once(db: Session | None = None, runner=None) -> dict:
         db.commit()
         logger.info(
             "app deploy sync run_once: checked=%s mirrored=%s applied=%s "
-            "running=%s errored=%s errors=%s",
+            "running=%s errored=%s stalled=%s errors=%s",
             summary["checked"], summary["mirrored"], summary["applied"],
-            summary["running"], summary["errored"], summary["errors"][-5:],
+            summary["running"], summary["errored"], summary["stalled"],
+            summary["errors"][-5:],
         )
         return summary
     finally:

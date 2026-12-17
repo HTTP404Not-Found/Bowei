@@ -38,7 +38,7 @@ def _tenant_for(principal, db: Session) -> Tenant:
 
 
 def _stream_response(channel: str, sanitize: bool) -> StreamingResponse:
-    queue = bus.subscribe(channel)
+    queue = bus.subscribe(channel, replay=True)  # CH1：補播近期 history，事件區不再空白
 
     async def generator():
         try:

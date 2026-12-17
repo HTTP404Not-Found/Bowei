@@ -1,0 +1,20 @@
+{{/* mode: cronjob → CronJob（1.22a）；schedule 必填 */}}
+{{- if eq .Values.mode "cronjob" }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  schedule: {{ required "mode: cronjob 需要 values.schedule" .Values.schedule | quote }}
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            {{- include "generic-app.podLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: {{ include "generic-app.jobRestartPolicy" . }}
+          {{- include "generic-app.podSpec" . | nindent 10 }}
+{{- end }}

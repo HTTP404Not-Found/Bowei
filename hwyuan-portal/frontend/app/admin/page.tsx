@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtTime } from '@/components/AdminStates';
+import { Notice, PageHead, Section, Stats, Status } from '@/components/ui';
 import {
   fetchAdminNodes,
   fetchAuditLogs,
@@ -19,22 +20,10 @@ import {
 import { openSseStream } from '@/lib/sse';
 
 /**
- * 營運總覽頁 `/admin`（任務 1.43c；WORKPKG-UA10 第二期拆路由，2026-12-17）。
- *
- * 分頁拆分後本頁只留「營運」：KPI（GET /v1/admin/nodes 加總）、控制節點狀態列
- * （WORKPKG-W3／UA10-B5：GET /v1/admin/control-plane 即時真資料，取代先前
- * 靜態示意）、重新平衡面板（POST /v1/admin/rebalance）、事件時間軸
- * （GET /v1/admin/audit-logs＋SSE /v1/admin/events/stream）、邀請使用者
- * （POST /v1/admin/invites）。節點卡／AZ 欄／ASG 表移至 `/admin/nodes`。
- *
- * **已移除 mock fallback**（UB 審計）：只有 loading／error／empty／data 四態，
- * 任何狀態都不顯示示意數字；API 錯誤如實顯示（ErrorBox＋重試）。
- * 認證：所有呼叫經 lib/api.ts request() 自動帶 Authorization（sessionStorage
- * token）；ALB 路徑由 backend v10 驗 x-amzn-oidc-accesstoken 中繼（WORKPKG-TB）。
- *
- * 重新平衡面板：action＝plan／execute／pause／resume＋threshold_percent；
- * 顯示 paused 狀態；execute 的實際搬移結果（moves／moved_nodes，WORKPKG-MF）
- * 逐節點呈現，execute 成功後靜默刷新節點清單。
+ * 營運總覽：節點加總 GET /v1/admin/nodes；控制節點 GET /v1/admin/control-plane；
+ * 重新平衡 POST /v1/admin/rebalance（plan／execute／pause／resume＋門檻）；
+ * 事件 GET /v1/admin/audit-logs＋SSE /v1/admin/events/stream；邀請 POST /v1/admin/invites。
+ * 只有 loading／error／empty／data 四態，不顯示示意數字。
  */
 
 type Source = 'loading' | 'api' | 'error';
@@ -101,7 +90,7 @@ export default function AdminPage() {
         setApiError(null);
       } catch (e) {
         if (cancelled) return;
-        setApiError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setApiError(e instanceof ApiError ? e.message : '發生錯誤。');
         setSource('error');
         return;
       }
@@ -136,7 +125,7 @@ export default function AdminPage() {
         setCpError(null);
       } catch (e) {
         if (cancelled) return;
-        setCpError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setCpError(e instanceof ApiError ? e.message : '發生錯誤。');
         setCpSource('error');
       }
     })();
@@ -178,29 +167,6 @@ export default function AdminPage() {
   const cpuPct = totalCpu > 0 ? Math.round((usedCpu / totalCpu) * 100) : 0;
   const memPct = totalMem > 0 ? Math.round((usedMem / totalMem) * 100) : 0;
 
-  /** KPI 卡：一律來自 GET /v1/admin/nodes 真實加總（無示意值）。
-   *  error 態顯示「—」；api 態空 list 顯示誠實 0（cluster→DB 同步缺口 UA10-B3）。 */
-  const KPIS =
-    source === 'api'
-      ? nodes.length === 0
-        ? [
-            { label: '工作節點 0 台', sub: 'GET /v1/admin/nodes 回傳空清單（後端 nodes 表無資料）' },
-            { label: '容器（Pod）0 個', sub: 'pod_count 加總為 0（無節點資料）' },
-            { label: 'CPU 用量 —', sub: '無節點資料，無法計算' },
-            { label: '記憶體用量 —', sub: '無節點資料，無法計算' },
-          ]
-        : [
-            { label: `工作節點 ${nodes.length} 台`, sub: `${activeCount} 台 active　容量 ${(totalCpu / 1000).toFixed(0)} vCPU / ${(totalMem / 1024).toFixed(0)} GiB` },
-            { label: `容器（Pod）${totalPods} 個`, sub: `分佈於 ${zoneCount} 個可用區（GET /v1/admin/nodes 加總）` },
-            { label: `CPU 用量 ${cpuPct}%`, sub: `已用 ${(usedCpu / 1000).toFixed(1)} / ${(totalCpu / 1000).toFixed(0)} vCPU（實際用量；NodeOut 無要求欄位）` },
-            { label: `記憶體用量 ${memPct}%`, sub: `已用 ${(usedMem / 1024).toFixed(1)} / ${(totalMem / 1024).toFixed(0)} GiB（實際用量；NodeOut 無要求欄位）` },
-          ]
-      : [
-          { label: '工作節點 —', sub: source === 'error' ? 'API 錯誤（見下方）' : '載入中…' },
-          { label: '容器（Pod）—', sub: source === 'error' ? 'API 錯誤（見下方）' : '載入中…' },
-          { label: 'CPU 用量 —', sub: source === 'error' ? 'API 錯誤（見下方）' : '載入中…' },
-          { label: '記憶體用量 —', sub: source === 'error' ? 'API 錯誤（見下方）' : '載入中…' },
-        ];
 
   // ---------- 重新平衡（plan／execute／pause／resume＋門檻） ----------
   async function runRebalance(action?: 'plan' | 'execute' | 'pause' | 'resume') {
@@ -229,7 +195,7 @@ export default function AdminPage() {
           });
       }
     } catch (e) {
-      setRebalanceError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setRebalanceError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setRebalanceBusy(false);
     }
@@ -244,7 +210,7 @@ export default function AdminPage() {
   async function submitInvite() {
     const email = inviteEmail.trim();
     if (!email) {
-      setInviteError('請輸入 email');
+      setInviteError('請輸入 Email。');
       return;
     }
     setInviteBusy(true);
@@ -255,251 +221,249 @@ export default function AdminPage() {
       setInviteResult(result);
       setInviteEmail('');
     } catch (e) {
-      setInviteError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setInviteError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setInviteBusy(false);
     }
   }
 
+  const notReady = cp ? cp.platform_pods.filter((p) => !p.ready) : [];
+
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>營運總覽</h1>
-        <span>
-          {source === 'api' ? '資料來源：GET /v1/admin/nodes＋GET /v1/admin/audit-logs' : source === 'error' ? '資料來源：API 錯誤' : '載入中…'}　
-          <button
-            onClick={toggleRebalancePause}
-            disabled={rebalanceBusy || source !== 'api'}
-            title={source !== 'api' ? '需後端 API 連線' : 'POST /v1/admin/rebalance（pause／resume）'}
-          >
-            {rebalancePaused ? '自動搬移已暫停（點擊恢復）' : '暫停自動搬移'}
-          </button>
-        </span>
-      </div>
+      <PageHead
+        title="營運總覽"
+        lead="叢集容量、控制節點狀態與最近的操作。"
+        actions={
+          <>
+            <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)}>
+              重新整理
+            </button>
+            <button type="button" className="btn btn--quiet" onClick={toggleRebalancePause} disabled={rebalanceBusy || source !== 'api'}>
+              {rebalancePaused ? '恢復自動搬移' : '暫停自動搬移'}
+            </button>
+          </>
+        }
+      />
 
-      {source === 'loading' && <LoadingBox text="載入營運資料（GET /v1/admin/nodes）…" />}
-      {source === 'error' && (
-        <ErrorBox message={apiError ?? '未知錯誤'} onRetry={() => setReloadTick((t) => t + 1)} testId="ops-error" />
-      )}
+      {source === 'loading' && <LoadingBox />}
+      {source === 'error' && <ErrorBox message={apiError ?? '發生錯誤。'} onRetry={() => setReloadTick((t) => t + 1)} testId="ops-error" />}
       {source === 'api' && nodes.length === 0 && (
         <EmptyBox
-          text="後端 nodes 表為空：GET /v1/admin/nodes 回傳空清單。"
-          note="WORKPKG-V3 已補 cluster→DB 同步（背景排程器 NODE_SYNC_ENABLED 每 60 秒一輪；「節點總覽」分頁亦有「同步集群」按鈕可立即触发）。若仍為 0，請确认 backend pod 的 kubectl 可讀集群與 metrics.k8s.io RBAC。本頁如實顯示 API 數字、不以示意值冒充。"
+          text="還沒有節點資料"
+          note="節點同步每 60 秒執行一次，也可以到「節點」頁手動同步。仍為 0 時，請確認後端能讀取叢集與 metrics。"
           testId="nodes-empty-banner"
         />
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, margin: '16px 0' }}>
-        {KPIS.map((k) => (
-          <div key={k.label} style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16 }}>
-            <div style={{ fontWeight: 700 }}>{k.label}</div>
-            <div style={{ color: 'var(--muted)', fontSize: 13 }}>{k.sub}</div>
-          </div>
-        ))}
-      </div>
+      {source === 'api' && nodes.length > 0 && (
+        <Stats
+          items={[
+            { label: '工作節點', value: nodes.length, note: `${activeCount} 台可用 · ${zoneCount} 個可用區` },
+            { label: '容器', value: totalPods, note: 'Pod 總數' },
+            { label: 'CPU 使用率', value: `${cpuPct}%`, note: `${(usedCpu / 1000).toFixed(1)}／${(totalCpu / 1000).toFixed(0)} vCPU` },
+            { label: '記憶體使用率', value: `${memPct}%`, note: `${(usedMem / 1024).toFixed(1)}／${(totalMem / 1024).toFixed(0)} GiB` },
+          ]}
+        />
+      )}
 
-      {/* WORKPKG-W3（UA10-B5）：控制節點即時狀態（GET /v1/admin/control-plane）。
-          取代先前「靜態示意·無後端端點」佔位；如實顯示（null＝無法判定、
-          errors＝各步失敗原因），不以示意值冒充。 */}
-      <section style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-        <h2 style={{ marginTop: 0 }}>
-          控制節點：RKE2 server＋平台元件（不跑租戶容器）
-          <span style={{ marginLeft: 10, fontSize: 12, fontWeight: 400, color: 'var(--muted)' }}>
-            （GET /v1/admin/control-plane 即時資料）{' '}
-            <button onClick={() => setReloadTick((t) => t + 1)} disabled={cpSource === 'loading'} style={{ fontSize: 11 }} data-testid="cp-refresh-button">
-              {cpSource === 'loading' ? '載入中…' : '重新整理'}
-            </button>
-          </span>
-        </h2>
-        {cpSource === 'loading' && <LoadingBox text="載入控制節點狀態（GET /v1/admin/control-plane）…" />}
-        {cpSource === 'error' && (
-          <ErrorBox message={cpError ?? '未知錯誤'} onRetry={() => setReloadTick((t) => t + 1)} testId="cp-error" />
-        )}
+      <Section title="控制節點" hint="執行 RKE2 server 與平台元件，不跑租戶容器，不可封鎖或排空。">
+        {cpSource === 'loading' && <LoadingBox />}
+        {cpSource === 'error' && <ErrorBox message={cpError ?? '發生錯誤。'} onRetry={() => setReloadTick((t) => t + 1)} testId="cp-error" />}
         {cpSource === 'api' && cp && (
-          <>
+          <div className="stack">
             {cp.nodes.length === 0 ? (
-              <p style={{ color: 'var(--muted)', fontSize: 13 }} data-testid="cp-empty">
-                （集群無 control-plane 角色節點——kubectl get nodes 如實回報，不以示意值冒充）
-              </p>
+              <p className="caption muted" data-testid="cp-empty">叢集回報沒有 control-plane 節點。</p>
             ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }} data-testid="cp-node-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                    <th style={{ padding: 6 }}>節點</th><th style={{ padding: 6 }}>可用區</th>
-                    <th style={{ padding: 6 }}>Ready</th><th style={{ padding: 6 }}>API</th>
-                    <th style={{ padding: 6 }}>etcd</th><th style={{ padding: 6 }}>資料卷</th>
-                    <th style={{ padding: 6 }}>上次 S3 快照</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cp.nodes.map((n) => (
-                    <tr key={n.name} style={{ borderBottom: '1px solid var(--rule)' }}>
-                      <td style={{ padding: 6 }}>{n.name}（不可封鎖或排空）</td>
-                      <td style={{ padding: 6 }}>{n.zone ?? '—'}</td>
-                      <td style={{ padding: 6 }}>{n.ready ? '✓' : '✗'}</td>
-                      <td style={{ padding: 6 }} title="kube-apiserver static pod Running；null＝無法判定">{n.api_ok === null ? '—' : n.api_ok ? '✓' : '✗'}</td>
-                      <td style={{ padding: 6 }} title="etcd static pod Running；null＝無法判定">{n.etcd_ok === null ? '—' : n.etcd_ok ? '✓' : '✗'}</td>
-                      <td style={{ padding: 6 }} title="stats/summary node.fs.capacityBytes（GB）">{n.volume_gb !== null ? `${n.volume_gb} GiB` : '—'}</td>
-                      <td style={{ padding: 6 }} title="K8s API 無此資訊（AWS 侧 EBS snapshot），一律 —">—</td>
+              <div className="table-scroll">
+                <table className="table" data-testid="cp-node-table">
+                  <thead>
+                    <tr>
+                      <th>節點</th>
+                      <th>可用區</th>
+                      <th>Ready</th>
+                      <th>API server</th>
+                      <th>etcd</th>
+                      <th className="num">磁碟</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {cp.nodes.map((n) => (
+                      <tr key={n.name}>
+                        <td className="mono">{n.name}</td>
+                        <td>{n.zone ?? '—'}</td>
+                        <td>{n.ready ? <Status tone="on">正常</Status> : <Status tone="down">異常</Status>}</td>
+                        <td>{n.api_ok === null ? '—' : n.api_ok ? <Status tone="on">正常</Status> : <Status tone="down">異常</Status>}</td>
+                        <td>{n.etcd_ok === null ? '—' : n.etcd_ok ? <Status tone="on">正常</Status> : <Status tone="down">異常</Status>}</td>
+                        <td className="num">{n.volume_gb !== null ? `${n.volume_gb} GiB` : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             {cp.platform_pods.length > 0 && (
-              <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 8 }} data-testid="cp-platform-pods">
-                平台元件（kube-system）：{cp.platform_pods.length} 個 pod；
-                未 ready {cp.platform_pods.filter((p) => !p.ready).length} 個；
-                重啟合計 {cp.platform_pods.reduce((s, p) => s + p.restarts, 0)} 次。
-                {cp.platform_pods.filter((p) => !p.ready).length > 0 && (
-                  <>未 ready：{cp.platform_pods.filter((p) => !p.ready).slice(0, 10).map((p) => p.name).join('、')}{cp.platform_pods.filter((p) => !p.ready).length > 10 ? '…' : ''}</>
-                )}
+              <p className="caption" data-testid="cp-platform-pods">
+                平台元件 {cp.platform_pods.length} 個 Pod
+                <span className="sep" />
+                {notReady.length === 0 ? <Status tone="on">全部就緒</Status> : <Status tone="down">{notReady.length} 個未就緒</Status>}
+                <span className="sep" />
+                重啟合計 {cp.platform_pods.reduce((s, p) => s + p.restarts, 0)} 次
+              </p>
+            )}
+            {notReady.length > 0 && (
+              <p className="caption mono text-down">
+                {notReady.slice(0, 10).map((p) => p.name).join('、')}
+                {notReady.length > 10 ? '…' : ''}
               </p>
             )}
             {cp.errors.length > 0 && (
-              <p style={{ fontSize: 12, color: 'var(--ink)', marginTop: 8 }} data-testid="cp-errors">
-                部分查詢失敗（如實回報，对应欄位顯示 —）：{cp.errors.join('；')}
-              </p>
+              <Notice tone="warn" testId="cp-errors">
+                部分資訊讀不到：{cp.errors.join('；')}
+              </Notice>
             )}
-            <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 8 }}>
-              來源：GET /v1/admin/control-plane（WORKPKG-W3／UA10-B5；即時查集群：control-plane 角色節點
-              ＋kube-apiserver／etcd static pod 狀態＋stats/summary 磁碟容量；不落 DB）。
-              API／etcd 判定為 static pod 健康代理（非 etcdctl .member list，backend 無 etcd 憑證）。
-            </p>
-          </>
-        )}
-      </section>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-        <section style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2 style={{ marginTop: 0 }}>重新平衡面板</h2>
-          <p style={{ fontSize: 13 }}>
-            ASG（留空＝全部）：<input value={rebalanceAsg} onChange={(e) => setRebalanceAsg(e.target.value)} placeholder="（全部）" style={{ width: 140, padding: 4 }} />{' '}
-            原因：<input value={rebalanceReason} onChange={(e) => setRebalanceReason(e.target.value)} placeholder="例：可用區 c 容量不足" style={{ width: 200, padding: 4 }} />{' '}
-            動作：
-            <select value={rebalanceAction} onChange={(e) => setRebalanceAction(e.target.value as 'plan' | 'execute' | 'pause' | 'resume')} style={{ padding: 4 }}>
-              <option value="plan">plan（僅建議）</option>
-              <option value="execute">execute（實際執行 cordon→drain 搬移）</option>
-              <option value="pause">pause（暫停自動搬移）</option>
-              <option value="resume">resume（恢復自動搬移）</option>
-            </select>{' '}
-            門檻（%）：<input type="number" min={1} max={100} value={rebalanceThreshold} onChange={(e) => setRebalanceThreshold(e.target.value)} placeholder="預設" style={{ width: 60, padding: 4 }} />{' '}
-            <button onClick={() => runRebalance()} disabled={rebalanceBusy}>{rebalanceBusy ? '處理中…' : '送出'}</button>
-          </p>
-          {rebalancePaused !== null && (
-            <p style={{ fontSize: 13, color: rebalancePaused ? 'var(--ink)' : 'var(--ok)' }}>
-              自動搬移狀態：{rebalancePaused ? '已暫停' : '進行中'}（來源：POST /v1/admin/rebalance 回報）
-            </p>
-          )}
-          {rebalanceError && <p style={{ color: 'var(--ink)', fontSize: 13 }} data-testid="rebalance-error">{rebalanceError}</p>}
-          {rebalanceResult && (
-            <div style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12 }}>
-              <p style={{ fontSize: 13 }}>
-                action：{rebalanceResult.action}　candidate 數：{rebalanceResult.candidates.length}　稽核日誌：{rebalanceResult.audit_log_id}
-                {typeof rebalanceResult.threshold_percent === 'number' && <>　門檻：{rebalanceResult.threshold_percent}%</>}
-                {typeof rebalanceResult.paused === 'boolean' && <>　paused：{rebalanceResult.paused ? '是' : '否'}</>}
-              </p>
-              {rebalanceResult.candidates.length > 0 && (
-                <pre style={{ color: 'var(--rule)', fontSize: 12, overflowX: 'auto' }}>
-                  {JSON.stringify(rebalanceResult.candidates, null, 2)}
-                </pre>
-              )}
-              {((rebalanceResult.moves?.length ?? 0) > 0 || (rebalanceResult.moved_nodes?.length ?? 0) > 0) && (
-                <div style={{ marginTop: 8 }}>
-                  <p style={{ fontSize: 13, margin: '0 0 4px' }}>
-                    實際搬移（WORKPKG-MF）：{rebalanceResult.moved_nodes?.length ?? rebalanceResult.moves?.length ?? 0} 個節點
-                    {rebalanceResult.moved_nodes && rebalanceResult.moved_nodes.length > 0 && (
-                      <>：{rebalanceResult.moved_nodes.join('、')}</>
-                    )}
-                  </p>
-                  {(rebalanceResult.moves ?? []).map((m, i) => (
-                    <div
-                      key={i}
-                      style={{ fontSize: 12, color: m.status === 'failed' ? 'var(--ink)' : 'var(--rule)', padding: '2px 0' }}
-                    >
-                      {m.node_name}：利用率 {m.utilization_percent}%
-                      {m.cordoned ? ' · 已封鎖' : ''}
-                      {m.drained ? ' · 已排空' : ''}
-                      {m.status ? ` · ${m.status}` : ''}
-                      {m.error ? ` · 錯誤：${m.error}` : ''}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <p style={{ color: 'var(--muted)', fontSize: 12 }}>來源：POST /v1/admin/rebalance（plan 僅建議；execute 經集群執行器實際 cordon→drain，結果含 moves／moved_nodes，WORKPKG-MF）</p>
-            </div>
-          )}
-
-          <h3 style={{ marginTop: 16 }}>邀請／預建使用者（補充管道）</h3>
-          <p style={{ color: 'var(--rule)', fontSize: 13 }}>
-            自助註冊已限定 @asia.edu.tw／@live.asia.edu.tw 信箱（Cognito PreSignUp Lambda 域名白名單）。
-            此表單為營運者補充管道：POST /v1/admin/invites → Cognito AdminCreateUser，結果記 audit log。
-          </p>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="email"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submitInvite(); }}
-              placeholder="new-user@example.com"
-              aria-label="邀請 email"
-              style={{ flex: '1 1 260px', padding: '8px 10px', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', fontSize: 14 }}
-            />
-            <button
-              onClick={submitInvite}
-              disabled={inviteBusy}
-              title="POST /v1/admin/invites"
-              style={{ padding: '8px 16px', background: 'var(--ink)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', cursor: inviteBusy ? 'wait' : 'pointer', fontSize: 14 }}
-            >
-              {inviteBusy ? '邀請中…' : '發送邀請'}
-            </button>
           </div>
-          {inviteResult && (
-            <p style={{ marginTop: 10, fontSize: 13, color: 'var(--ok, #1a7f37)' }} data-testid="invite-result">
-              ✓ 已建立帳號：<strong>{inviteResult.email}</strong>（status：{inviteResult.status}；backend：{inviteResult.backend}；sub：{inviteResult.sub.slice(0, 8)}…；audit：{inviteResult.audit_log_id ?? '—'}）。
-              首次登入需更改 Cognito 交付的臨時密碼。
-            </p>
-          )}
-          {inviteError && (
-            <p style={{ marginTop: 10, fontSize: 13, color: 'var(--ink)' }} data-testid="invite-error">
-              邀請失敗：{inviteError}
-            </p>
-          )}
-        </section>
+        )}
+      </Section>
 
-        <section style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2 style={{ marginTop: 0 }}>
-            事件時間軸
-            <button
-              onClick={() => setSseOn((v) => !v)}
-              style={{ marginLeft: 12, fontSize: 12, padding: '2px 10px', background: sseOn ? 'var(--ok)' : 'var(--ink)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', cursor: 'pointer' }}
-            >
-              {sseOn ? '停止即時串流' : '啟用即時串流（SSE）'}
-            </button>
-            {sseOn && (
-              <span style={{ marginLeft: 8, fontSize: 12, color: sseState === 'open' ? 'var(--ok)' : sseState === 'error' ? 'var(--ink)' : 'var(--muted)' }}>
-                {sseState === 'open' ? '● 已連線' : sseState === 'connecting' ? '○ 連線中…' : sseState === 'error' ? '● 連線錯誤（自動重連中）' : ''}
-              </span>
-            )}
-          </h2>
-          {events.length === 0 && source !== 'loading' && (
-            <EmptyBox
-              text="尚無事件。"
-              note={source === 'error' ? 'API 錯誤（見上方）；無法載入稽核事件。' : '來源：GET /v1/admin/audit-logs（最新 20 筆）；完整清單見「稽核」分頁。'}
-              testId="events-empty"
-            />
-          )}
-          {events.map((e, i) => (
-            <div key={i} style={{ display: 'flex', gap: 12, padding: '6px 0', borderBottom: '1px solid var(--ink)', fontSize: 14 }}>
-              <span style={{ color: 'var(--muted)' }}>{e.time}</span>
-              <span style={{ color: 'var(--rule)' }}>{e.text}</span>
+      <div className="split">
+        <div>
+          <Section title="重新平衡" hint="先用「只看建議」確認，再執行實際搬移（封鎖後排空）。">
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="rb-asg">Auto Scaling 群組</label>
+                <input id="rb-asg" value={rebalanceAsg} onChange={(e) => setRebalanceAsg(e.target.value)} placeholder="留空＝全部" />
+              </div>
+              <div className="field">
+                <label htmlFor="rb-reason">原因</label>
+                <input id="rb-reason" value={rebalanceReason} onChange={(e) => setRebalanceReason(e.target.value)} placeholder="可用區 c 容量不足" />
+              </div>
+              <div className="field">
+                <label htmlFor="rb-action">動作</label>
+                <select id="rb-action" value={rebalanceAction} onChange={(e) => setRebalanceAction(e.target.value as 'plan' | 'execute' | 'pause' | 'resume')}>
+                  <option value="plan">只看建議</option>
+                  <option value="execute">實際搬移</option>
+                  <option value="pause">暫停自動搬移</option>
+                  <option value="resume">恢復自動搬移</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="rb-th">利用率門檻（%）</label>
+                <input id="rb-th" type="number" min={1} max={100} value={rebalanceThreshold} onChange={(e) => setRebalanceThreshold(e.target.value)} placeholder="預設" />
+              </div>
             </div>
-          ))}
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （來源：GET /v1/admin/audit-logs
-            {sseOn ? '；即時事件來自 GET /v1/admin/events/stream（SSE）' : ''}）
-          </p>
-        </section>
+            <div className="form-actions">
+              <button type="button" className={rebalanceAction === 'execute' ? 'btn btn--danger' : 'btn'} onClick={() => runRebalance()} disabled={rebalanceBusy}>
+                {rebalanceBusy ? '處理中…' : '送出'}
+              </button>
+              {rebalancePaused !== null && (
+                <Status tone={rebalancePaused ? 'warn' : 'on'}>{rebalancePaused ? '自動搬移已暫停' : '自動搬移運作中'}</Status>
+              )}
+            </div>
+            <div className="stack mt">
+              {rebalanceError && <Notice tone="err" testId="rebalance-error">{rebalanceError}</Notice>}
+              {rebalanceResult && (
+                <>
+                  <p className="caption">
+                    {rebalanceResult.candidates.length} 個候選節點
+                    {typeof rebalanceResult.threshold_percent === 'number' && <> · 門檻 {rebalanceResult.threshold_percent}%</>}
+                    {typeof rebalanceResult.paused === 'boolean' && <> · {rebalanceResult.paused ? '自動搬移已暫停' : '自動搬移運作中'}</>}
+                  </p>
+                  {(rebalanceResult.moves ?? []).length > 0 && (
+                    <div className="table-scroll">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>節點</th>
+                            <th className="num">利用率</th>
+                            <th>封鎖</th>
+                            <th>排空</th>
+                            <th>結果</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(rebalanceResult.moves ?? []).map((m, i) => (
+                            <tr key={i}>
+                              <td className="mono">{m.node_name}</td>
+                              <td className="num">{m.utilization_percent}%</td>
+                              <td>{m.cordoned ? '是' : '否'}</td>
+                              <td>{m.drained ? '是' : '否'}</td>
+                              <td>{m.error ? <Status tone="down">{m.error}</Status> : m.status ?? '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {rebalanceResult.candidates.length > 0 && (rebalanceResult.moves ?? []).length === 0 && (
+                    <details className="disclosure">
+                      <summary>候選節點明細</summary>
+                      <pre className="codeblock disclosure__body">{JSON.stringify(rebalanceResult.candidates, null, 2)}</pre>
+                    </details>
+                  )}
+                </>
+              )}
+            </div>
+          </Section>
+
+          <Section title="邀請使用者" hint="學校信箱可以自行註冊；其他人可以在這裡直接建立帳號，對方會收到臨時密碼。">
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitInvite();
+              }}
+            >
+              <input
+                type="email"
+                className="grow"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="new-user@example.com"
+                aria-label="受邀者 Email"
+              />
+              <button type="submit" className="btn btn--ghost" disabled={inviteBusy}>
+                {inviteBusy ? '建立中…' : '建立帳號'}
+              </button>
+            </form>
+            <div className="mt">
+              {inviteResult && (
+                <Notice tone="ok" testId="invite-result">
+                  已建立 {inviteResult.email}。對方第一次登入時需要更改臨時密碼。
+                </Notice>
+              )}
+              {inviteError && <Notice tone="err" testId="invite-error">{inviteError}</Notice>}
+            </div>
+          </Section>
+        </div>
+
+        <Section
+          title="最近事件"
+          actions={
+            <>
+              {sseOn && (
+                <Status tone={sseState === 'open' ? 'on' : sseState === 'error' ? 'down' : 'busy'}>
+                  {sseState === 'open' ? '即時' : sseState === 'error' ? '重新連線中' : '連線中'}
+                </Status>
+              )}
+              <button type="button" className="btn btn--quiet btn--small" onClick={() => setSseOn((v) => !v)}>
+                {sseOn ? '停止即時' : '即時更新'}
+              </button>
+            </>
+          }
+        >
+          {events.length === 0 && source !== 'loading' && <EmptyBox text="還沒有事件" testId="events-empty" />}
+          {events.length > 0 && (
+            <ol className="timeline">
+              {events.map((e, i) => (
+                <li key={i}>
+                  <span className="timeline__time num">{e.time}</span>
+                  <span className="timeline__text">{e.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Section>
       </div>
     </AdminShell>
   );

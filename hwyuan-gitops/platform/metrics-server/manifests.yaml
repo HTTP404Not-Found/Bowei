@@ -245,8 +245,11 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-      nodeSelector:
-        node-role.kubernetes.io/control-plane: true
+      # BC1（2026-12-17）：移除 control-plane nodeSelector 釘住（原 W7b 字串 "true"）。
+      # CP 節點 CPU requests 已 1570m/1600m（98%），100m 的 metrics-server 永遠排不進去，
+      # pod 卡 Pending（FailedScheduling: Insufficient cpu）數小時，靠旧無釘 ReplicaSet 撐著。
+      # 依 WORKPKG-DK／WORKPKG-CF 結論：移除釘住即為正解，pod 改排到 worker。
+      # tolerations 保留（無釘住時無害）。
       tolerations:
         - effect: NoSchedule
           key: node-role.kubernetes.io/control-plane

@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import { Empty, Loading, Notice, PageHead, Section, Stats } from '@/components/ui';
 import {
   fetchUsageSummary,
   formatDollars,
@@ -11,21 +13,8 @@ import {
 } from '@/lib/api';
 
 /**
- * 用量儀表板（WORKPKG-AA4，2026-12-17；任務 2.5 前端入口網站顯示部分）。
- *
- * 資料來源：GET /v1/usage/summary
- * - 視窗參數：period_start／period_end（backend UA8 暴露，ISO 8601；
- *   格式錯或起＞訖回 400——錯誤 detail 如實顯示）。
- * - 回傳：period_start／period_end（實際統計窗口）、totals（CPU 時／
- *   記憶體 GiB 時／儲存 GiB 時／流量 GB／費用 cents）、apps[]（依應用聚合）、
- *   plan_code／plan_base_price_cents／estimated_total_cents。
- *
- * 誠實原則（無 mock）：
- * - loading／unauthorized（401 → 登入提示）／error（400 等 → detail 如實顯示＋重試）
- *   ／empty（窗口內無用量記錄）／data 五態。
- * - 不帶數字時顯示「—」，不以示意值填充。
- * - 用量曲線：WORKPKG-BK4 已接 GET /v1/apps/{id}/metrics（計費週期聚合序列，見應用詳情「用量曲線」分頁）；
- *   後端仍無即時叢集指標端點，本頁呈現聚合數字（與 /apps/[id] 註記一致）。
+ * 用量：GET /v1/usage/summary（period_start／period_end，UTC）。依應用聚合 CPU、記憶體、儲存、流量與費用。
+ * 每個應用的逐期趨勢在應用詳情「用量」分頁（GET /v1/apps/{id}/metrics）。
  */
 
 type Source = 'loading' | 'api' | 'unauthorized' | 'error';
@@ -69,7 +58,7 @@ const PRESET_LABELS: Record<Preset, string> = {
   last_month: '上月',
   last_7d: '最近 7 天',
   last_30d: '最近 30 天',
-  custom: '自訂窗口',
+  custom: '自訂',
 };
 
 export default function UsagePage() {
@@ -91,7 +80,6 @@ export default function UsagePage() {
     let cancelled = false;
     // WORKPKG-BE1：未登入（無 token）→ 直接顯示登入提示，不出請求
     if (!getAuthToken()) {
-      setApiError('未偵測到登入 token');
       setSource('unauthorized');
       return;
     }
@@ -109,7 +97,7 @@ export default function UsagePage() {
       } catch (e) {
         if (cancelled) return;
         setUsage(null);
-        setApiError(e instanceof ApiError ? e.message : '未知錯誤');
+        setApiError(e instanceof Error ? e.message : '無法載入用量。');
         setSource(e instanceof ApiError && e.status === 401 ? 'unauthorized' : 'error');
       }
     })();
@@ -122,241 +110,133 @@ export default function UsagePage() {
   const hasData = source === 'api' && usage !== null;
   const isEmpty = hasData && usage!.apps.length === 0 && usage!.totals.cost_cents === 0;
 
+  const maxCost = hasData ? Math.max(1, ...usage!.apps.map((a) => a.cost_cents)) : 1;
+
   return (
     <AppShell>
-      <h1>用量儀表板</h1>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        來源：GET /v1/usage/summary（後端聚合 usage_records）。
-        用量曲線：GET /v1/apps/&#123;id&#125;/metrics 已接於應用詳情「用量曲線」分頁（WORKPKG-BK4，計費週期聚合、非即時）；
-        後端無即時叢集指標端點——即時曲線不在本頁範圍。
-        視窗由 period_start／period_end 指定；不指定時後端以當月曆月為預設。
-      </p>
+      <PageHead
+        title="用量儀表板"
+        lead="選一段期間，看每個應用用了多少資源、花了多少錢。"
+        actions={
+          <Link href="/billing" className="btn btn--quiet">
+            帳單
+          </Link>
+        }
+      />
 
-      {/* ---------- 窗口選擇 ---------- */}
-      <section
-        style={{
-          background: 'var(--paper)',
-          border: '1px solid var(--rule)',
-          borderRadius: 'var(--radius)',
-          padding: 16,
-          marginBottom: 24,
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 12,
-          alignItems: 'center',
-        }}
-      >
-        <strong style={{ fontSize: 13 }}>統計窗口</strong>
-        {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => (
-          <label key={p} style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input
-              type="radio"
-              name="preset"
-              checked={preset === p}
-              onChange={() => setPreset(p)}
-            />
-            {PRESET_LABELS[p]}
-          </label>
-        ))}
-        {preset === 'custom' && (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-            <input
-              type="date"
-              value={customStart}
-              max={customEnd || undefined}
-              onChange={(e) => setCustomStart(e.target.value)}
-              aria-label="窗口起（UTC）"
-            />
-            ～
-            <input
-              type="date"
-              value={customEnd}
-              min={customStart || undefined}
-              onChange={(e) => setCustomEnd(e.target.value)}
-              aria-label="窗口訖（UTC）"
-            />
-          </span>
-        )}
-        {rangeInvalid && (
-          <span style={{ color: 'var(--err, #b00020)', fontSize: 13 }}>
-            窗口起不可晚於訖（後端亦會回 400）
-          </span>
-        )}
-        {preset !== 'custom' && range && (
-          <span style={{ color: 'var(--muted)', fontSize: 12 }}>
-            （{range.start} ～ {range.end}，UTC）
-          </span>
-        )}
-      </section>
-
-      {/* ---------- 狀態列 ---------- */}
-      {source === 'unauthorized' && (
-        <p className="notice">
-          尚未登入或登入已過期（{apiError}）。<a href="/login">前往登入</a>後即顯示即時用量。
-        </p>
-      )}
-      {source === 'error' && (
-        <p className="notice notice--err">
-          用量查詢失敗：{apiError}（GET /v1/usage/summary）。
-          <button style={{ marginLeft: 8 }} onClick={() => setReloadKey((k) => k + 1)}>重試</button>
-        </p>
-      )}
-
-      {/* ---------- KPI 卡 ---------- */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 16,
-          marginBottom: 24,
-        }}
-      >
-        {[
-          {
-            label: '窗口費用',
-            value: hasData ? formatDollars(usage!.totals.cost_cents) : '—',
-            sub: hasData ? 'totals.cost_cents' : '（需登入：/v1/usage/summary）',
-          },
-          {
-            label: '預估月底',
-            value: hasData && usage!.estimated_total_cents ? formatDollars(usage!.estimated_total_cents) : '—',
-            sub: hasData ? 'estimated_total_cents（方案基礎費＋用量費推估）' : '—',
-          },
-          {
-            label: '方案',
-            value: hasData ? (usage!.plan_code ?? '—') : '—',
-            sub: hasData && usage!.plan_base_price_cents
-              ? `基礎月費 ${formatDollars(usage!.plan_base_price_cents)}`
-              : hasData ? '（無方案或基礎費 0）' : '（需登入）',
-          },
-          {
-            label: '實際統計窗口',
-            value: hasData ? `${usage!.period_start?.slice(0, 10)} ～ ${usage!.period_end?.slice(0, 10)}` : '—',
-            sub: hasData ? '（後端回傳 period_start／period_end）' : '—',
-          },
-        ].map((c) => (
-          <div
-            key={c.label}
-            style={{
-              background: 'var(--paper)',
-              border: '1px solid var(--rule)',
-              borderRadius: 'var(--radius)',
-              padding: 16,
-            }}
-          >
-            <div style={{ color: 'var(--muted)', fontSize: 13 }}>{c.label}</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{c.value}</div>
-            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{c.sub}</div>
+      <div className="row row--between">
+        <div className="chips" role="group" aria-label="期間">
+          {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => (
+            <button key={p} type="button" className="chip" aria-pressed={preset === p} onClick={() => setPreset(p)}>
+              {PRESET_LABELS[p]}
+            </button>
+          ))}
+        </div>
+        {preset === 'custom' ? (
+          <div className="row row--tight">
+            <input type="date" value={customStart} max={customEnd || undefined} onChange={(e) => setCustomStart(e.target.value)} aria-label="開始日期" />
+            <span className="muted">至</span>
+            <input type="date" value={customEnd} min={customStart || undefined} onChange={(e) => setCustomEnd(e.target.value)} aria-label="結束日期" />
           </div>
-        ))}
+        ) : (
+          range && <span className="caption muted num">{range.start} 至 {range.end}（UTC）</span>
+        )}
+      </div>
+      {rangeInvalid && <Notice tone="err">開始日期不能晚於結束日期。</Notice>}
+
+      <div className="mt">
+        {source === 'unauthorized' && (
+          <Empty title="登入後查看用量" action={<Link href="/login" className="btn">登入</Link>} />
+        )}
+        {source === 'error' && (
+          <Notice tone="err" action={<button type="button" className="btn btn--quiet btn--small" onClick={() => setReloadKey((k) => k + 1)}>重試</button>}>
+            {apiError}
+          </Notice>
+        )}
+        {source === 'loading' && <Loading />}
       </div>
 
-      {/* ---------- 資源總量 ---------- */}
-      <section
-        style={{
-          background: 'var(--paper)',
-          border: '1px solid var(--rule)',
-          borderRadius: 'var(--radius)',
-          padding: 16,
-          marginBottom: 24,
-        }}
-      >
-        <h2 style={{ marginTop: 0 }}>資源總量（窗口內）</h2>
-        {source === 'loading' ? (
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>載入中…</p>
-        ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-              gap: 12,
-            }}
-          >
-            {[
-              { label: 'CPU', value: hasData ? `${usage!.totals.cpu_core_hours.toFixed(1)} core-hours` : '—' },
-              { label: '記憶體', value: hasData ? `${usage!.totals.memory_gb_hours.toFixed(1)} GB-hours` : '—' },
-              { label: '儲存', value: hasData ? `${usage!.totals.storage_gb_hours.toFixed(1)} GB-hours` : '—' },
-              { label: '流量', value: hasData ? `${usage!.totals.network_gb.toFixed(1)} GB` : '—' },
-            ].map((c) => (
-              <div key={c.label} style={{ border: '1px solid var(--mist)', borderRadius: 'var(--radius)', padding: 12 }}>
-                <div style={{ color: 'var(--muted)', fontSize: 12 }}>{c.label}</div>
-                <div style={{ fontSize: 18, fontWeight: 600 }}>{c.value}</div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {hasData && (
+        <>
+          <Stats
+            items={[
+              { label: '期間費用', value: formatDollars(usage!.totals.cost_cents) },
+              { label: 'CPU', value: usage!.totals.cpu_core_hours.toFixed(1), note: '核心小時' },
+              { label: '記憶體', value: usage!.totals.memory_gb_hours.toFixed(1), note: 'GB 小時' },
+              { label: '儲存', value: usage!.totals.storage_gb_hours.toFixed(1), note: 'GB 小時' },
+              { label: '流量', value: usage!.totals.network_gb.toFixed(1), note: 'GB' },
+            ]}
+          />
+          {(usage!.estimated_total_cents || usage!.plan_code) && (
+            <p className="caption muted mt">
+              {usage!.plan_code && <>方案 {usage!.plan_code}</>}
+              {usage!.plan_base_price_cents ? `（月費 ${formatDollars(usage!.plan_base_price_cents)}）` : ''}
+              {usage!.estimated_total_cents ? (
+                <>
+                  {usage!.plan_code && <span className="sep" />}
+                  預估本月總額 {formatDollars(usage!.estimated_total_cents)}
+                </>
+              ) : null}
+            </p>
+          )}
 
-      {/* ---------- 依應用費用表 ---------- */}
-      <section
-        style={{
-          background: 'var(--paper)',
-          border: '1px solid var(--rule)',
-          borderRadius: 'var(--radius)',
-          padding: 16,
-          marginBottom: 24,
-        }}
-      >
-        <h2 style={{ marginTop: 0 }}>依應用用量</h2>
-        {source === 'loading' && <p style={{ color: 'var(--muted)', fontSize: 13 }}>載入中…</p>}
-        {(source === 'unauthorized' || source === 'error') && (
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>（查詢失敗或未登入——無資料可顯示）</p>
-        )}
-        {isEmpty && (
-          <p
-            style={{
-              color: 'var(--muted)',
-              fontSize: 13,
-              background: 'var(--mist)',
-              border: '1px solid var(--rule)',
-              borderRadius: 'var(--radius)',
-              padding: 10,
-            }}
-          >
-            此窗口內尚無用量記錄（apps[] 為空、totals 全 0）。後端合約：無記錄時仍回 summary（零值），
-            本頁如實呈現，不以示意數字填充。
-          </p>
-        )}
-        {hasData && !isEmpty && (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>應用</th>
-                <th style={{ padding: 6 }}>CPU 時</th>
-                <th style={{ padding: 6 }}>記憶體 GiB 時</th>
-                <th style={{ padding: 6 }}>儲存 GiB 時</th>
-                <th style={{ padding: 6 }}>流量 GB</th>
-                <th style={{ padding: 6 }}>費用</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage!.apps.map((a) => (
-                <tr key={a.app_id} style={{ borderBottom: '1px solid var(--mist)' }}>
-                  <td style={{ padding: 6 }}>
-                    <a href={`/apps/${a.app_id}`}>{a.app_name || a.app_id}</a>
-                  </td>
-                  <td style={{ padding: 6 }}>{a.cpu_core_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.memory_gb_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.storage_gb_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.network_gb.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{formatDollars(a.cost_cents)}</td>
-                </tr>
-              ))}
-              <tr style={{ borderTop: '2px solid var(--rule)', fontWeight: 600 }}>
-                <td style={{ padding: 6 }}>總計</td>
-                <td style={{ padding: 6 }}>{usage!.totals.cpu_core_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage!.totals.memory_gb_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage!.totals.storage_gb_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage!.totals.network_gb.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{formatDollars(usage!.totals.cost_cents)}</td>
-              </tr>
-            </tbody>
-          </table>
-        )}
-        <p style={{ color: 'var(--muted)', fontSize: 12 }}>
-          （來源：GET /v1/usage/summary；已刪除應用顯示「(已刪除)」——後端聚合時標註）
-        </p>
-      </section>
+          <Section title="各應用用量">
+            {isEmpty ? (
+              <Empty title="這段期間沒有用量">換一段期間，或部署應用後再回來看。</Empty>
+            ) : (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>應用</th>
+                      <th className="num">CPU 核心小時</th>
+                      <th className="num">記憶體 GB 小時</th>
+                      <th className="num">儲存 GB 小時</th>
+                      <th className="num">流量 GB</th>
+                      <th className="num">費用</th>
+                      <th>占比</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usage!.apps.map((a) => (
+                      <tr key={a.app_id}>
+                        <td>
+                          <Link href={`/apps/${a.app_id}`} className="table__main">
+                            {a.app_name || a.app_id}
+                          </Link>
+                        </td>
+                        <td className="num">{a.cpu_core_hours.toFixed(1)}</td>
+                        <td className="num">{a.memory_gb_hours.toFixed(1)}</td>
+                        <td className="num">{a.storage_gb_hours.toFixed(1)}</td>
+                        <td className="num">{a.network_gb.toFixed(1)}</td>
+                        <td className="num">{formatDollars(a.cost_cents)}</td>
+                        <td className="bar-cell">
+                          <span className="bar" style={{ width: `${Math.round((a.cost_cents / maxCost) * 100)}%` }} />
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="strong">
+                      <td>合計</td>
+                      <td className="num">{usage!.totals.cpu_core_hours.toFixed(1)}</td>
+                      <td className="num">{usage!.totals.memory_gb_hours.toFixed(1)}</td>
+                      <td className="num">{usage!.totals.storage_gb_hours.toFixed(1)}</td>
+                      <td className="num">{usage!.totals.network_gb.toFixed(1)}</td>
+                      <td className="num">{formatDollars(usage!.totals.cost_cents)}</td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {!isEmpty && usage!.apps.length === 0 && (
+              <p className="caption muted mt">
+                這段期間的 {formatDollars(usage!.totals.cost_cents)} 不屬於目前的任何應用，可能來自已刪除的應用或方案月費。
+              </p>
+            )}
+            <p className="caption muted mt">每個應用的逐期趨勢，請到應用詳情的「用量」分頁查看。</p>
+          </Section>
+        </>
+      )}
     </AppShell>
   );
 }

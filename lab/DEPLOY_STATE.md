@@ -30,7 +30,7 @@
 
 ## 本機檔案
 - kubeconfig：/home/ubuntu/hwyuan/lab/kubeconfig.yaml（待建立）
-- SG ingress：same-SG all traffic、0.0.0.0/0 tcp 80/443/30080、本機 IP 140.245.120.154/32 tcp 6443/9345
+- SG ingress（BZ4 2026-12-17 收緊後）：same-SG all traffic、0.0.0.0/0 tcp 80/443、VPC 172.31.0.0/16 tcp 6443/9345（僅內部 NLB 健康檢查）、LB SG only tcp 30091/30879/8443；已移除 0.0.0.0/0 tcp 30080/30081/30082/30090 及 140.245.120.154/32 tcp 9345（詳見 docs/WORKPKG-BZ4.md）
 
 ## 進度
 - [x] SG + rules

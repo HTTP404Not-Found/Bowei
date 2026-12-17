@@ -43,6 +43,10 @@ APP_ID_LABEL = "hwyuan.uk/app-id"
 APP_NAME_LABEL = "hwyuan.uk/app-name"
 SPEC_ANNOTATION = "hwyuan.uk/app-spec"
 DEFAULT_TLS_CERT = "apps-hwyuan-uk-tls"
+# BZ3（2026-12-17）：租戶 namespace 的 tier（共享池）。platform.hwyuan.uk/tier 是
+# VAP tenant-runtimeclass-and-nodes 與 Kyverno shared-pool-* 政策的比對鍵——
+# 沒有 tier 標籤的 ns 不會觸發任何共享池准入（隔離靜默失效），建 ns 時必須一併寫入。
+DEFAULT_TIER = "shared"
 DEFAULT_READY_TIMEOUT_S = 90.0
 DEFAULT_SUBPROCESS_TIMEOUT_S = 300.0
 
@@ -135,6 +139,10 @@ def build_manifests(spec: AppSpec, tls_cert: str = DEFAULT_TLS_CERT) -> list[dic
                 "metadata": {"labels": dict(pod_labels)},
                 "spec": {
                     "automountServiceAccountToken": False,
+                    # BZ3（2026-12-17）：共享池租戶 Pod 必須跑 kata（VM 隔離）——
+                    # VAP tenant-runtimeclass-and-nodes 要求 tier=shared 必須
+                    # runtimeClassName=kata（未指定 → 拒）；chart generic-app 同寫。
+                    "runtimeClassName": "kata",
                     "imagePullSecrets": [{"name": "ecr-pull"}],
                     "containers": [container],
                 },
@@ -321,7 +329,7 @@ class DirectDeployClient:
             raise DeployError(f"kubectl 子程序逾時：{' '.join(argv[:5])}…")
 
     def _ensure_namespace(self, namespace: str, spec_name: str) -> None:
-        """租戶 namespace 不存在時建立（帶 tenant 標籤，供 VAP policy 變數）。"""
+        """租戶 namespace 不存在時建立（帶 tenant＋tier 標籤，供 VAP／Kyverno 政策比對；BZ3）。"""
         rc, _out, _err = self._run([self._kubectl, "get", "namespace", namespace])
         if rc == 0:
             return
@@ -333,6 +341,8 @@ class DirectDeployClient:
                 "namespace",
                 namespace,
                 f"--label=platform.hwyuan.uk/tenant={username}",
+                # BZ3：tier 標籤一併寫入——缺它 VAP／Kyverno 共享池政策不比對本 ns
+                f"--label=platform.hwyuan.uk/tier={DEFAULT_TIER}",
             ]
         )
         if rc2 != 0:

@@ -6,34 +6,30 @@ import { usePathname } from 'next/navigation';
 import { clearAuthToken, decodeJwtPayload, displayNameFromClaims, getStoredToken, isLoggedIn, isOperator } from '@/lib/auth';
 import { fetchBalance, formatDollars } from '@/lib/api';
 
-const NAV = [
+/** 主要導覽：最常用的四項；其餘收進「更多」。帳單與帳號放右上角。 */
+const PRIMARY = [
   { href: '/', label: '商店' },
   { href: '/apps', label: '我的應用' },
   { href: '/deploy', label: '部署' },
   { href: '/compose', label: 'Compose' },
-  // WORKPKG-BK2（2026-12-17）：自訂網域（任務 2.4，/v1/apps/{id}/domains）。
+];
+const MORE = [
   { href: '/domains', label: '自訂網域' },
-  // WORKPKG-BK3（2026-12-17）：映像建置（任務 2.7，/v1/builds）。
   { href: '/builds', label: '映像建置' },
-  // WORKPKG-BK4（2026-12-17）：私有 registry 憑證管理（/v1/registries＋credentials）。
   { href: '/registries', label: '私有 Registry' },
-  // WORKPKG-BK4（2026-12-17）：帳號與資料（/v1/export＋/v1/tenants/me/audit-logs）。
-  { href: '/account', label: '帳號與資料' },
-  { href: '/billing', label: '用量與帳單' },
   { href: '/usage', label: '用量儀表板' },
+  { href: '/billing', label: '帳單' },
+  { href: '/account', label: '帳號與資料' },
   { href: '/report', label: '檢舉濫用' },
 ];
 
-/**
- * 共用版面（WORKPKG-RB2 重設計）：hwyuan-site 設計語言——
- * 白底、細分隔線導覽、68rem 版面、無陰影。
- *
- * - 帳號：從 localStorage token 的 JWT payload 解出顯示名稱（驗簽由後端做）。
- * - 餘額：GET /v1/billing/balance 即時值；未登入或失敗時顯示「—」（不用示意值）。
- * - 營運者 additionally 顯示「管理」入口（/admin）。
- */
+function isActive(pathname: string, href: string): boolean {
+  if (href === '/') return pathname === '/';
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '/';
   const [userLabel, setUserLabel] = useState<string | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
   const [operator, setOperator] = useState(false);
@@ -48,7 +44,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         setUserLabel(displayNameFromClaims(claims));
         setOperator(isOperator(claims));
       } catch {
-        /* 忽略：顯示退回未登入狀態 */
+        /* 解不出來就只顯示登出 */
       }
       fetchBalance()
         .then((b) => setBalanceText(formatDollars(b.balance_cents)))
@@ -64,27 +60,54 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     setBalanceText(null);
   }
 
-  const navItems = operator ? [...NAV, { href: '/admin', label: '管理' }] : NAV;
+  const moreActive = MORE.some((m) => isActive(pathname, m.href));
 
   return (
     <>
+      <a href="#main" className="skip">
+        跳到主要內容
+      </a>
       <header className="top">
         <div className="wrap top__inner">
           <Link href="/" className="brand">
-            hwyuan<span style={{ color: 'var(--muted)', fontWeight: 400 }}>console</span>
+            hwyuan<span className="brand__sub">console</span>
           </Link>
-          <nav className="top__nav" aria-label="主選單">
-            {navItems.map((n) => (
-              <Link key={n.href} href={n.href} aria-current={pathname === n.href ? 'page' : undefined}>
+          <nav className="nav" aria-label="主選單">
+            {PRIMARY.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                className="nav__link"
+                aria-current={isActive(pathname, n.href) ? 'page' : undefined}
+              >
                 {n.label}
               </Link>
             ))}
+            <details key={pathname} className={moreActive ? 'menu menu--active' : 'menu'}>
+              <summary>更多</summary>
+              <div className="menu__panel">
+                {MORE.map((n) => (
+                  <Link key={n.href} href={n.href} aria-current={isActive(pathname, n.href) ? 'page' : undefined}>
+                    {n.label}
+                  </Link>
+                ))}
+              </div>
+            </details>
           </nav>
           <div className="top__actions">
             {loggedIn ? (
               <>
-                <span>餘額 {balanceText ?? '—'}</span>
-                <span style={{ color: 'var(--ink)' }}>{userLabel}</span>
+                <Link href="/billing" className="top__balance" title="帳單與儲值狀態">
+                  餘額 <strong>{balanceText ?? '—'}</strong>
+                </Link>
+                {operator && (
+                  <Link href="/admin" className="top__user">
+                    營運後台
+                  </Link>
+                )}
+                <Link href="/account" className="top__user" title="帳號與資料">
+                  {userLabel ?? '我的帳號'}
+                </Link>
                 <button type="button" className="btn btn--small btn--quiet" onClick={handleLogout}>
                   登出
                 </button>
@@ -97,7 +120,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
-      <main className="main">
+      <main className="main" id="main">
         <div className="wrap rise">{children}</div>
       </main>
       <footer className="foot">

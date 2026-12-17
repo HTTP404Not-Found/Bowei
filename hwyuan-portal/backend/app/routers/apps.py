@@ -9,7 +9,10 @@ checks for a candidate change without applying it; over-quota changes are
 rejected (403) and manual replica changes are rejected (400) while HPA is
 enabled on the app.
 """
-from fastapi import APIRouter, Depends, HTTPException
+import json
+import threading
+
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentPrincipal
@@ -19,6 +22,7 @@ from app.models import App, AuditLog, JobRun, JobRunStatus, Tenant, TrustLevel, 
 from app.schemas import (
     DEFAULT_TARGET_UTILIZATION,
     AppCreate,
+    AppEventOut,
     AppMetricsOut,
     AppOut,
     AppRestartOut,
@@ -318,40 +322,132 @@ def preview_app(
     )
 
 
+def _spawn_background(fn, *args) -> None:
+    """CH1：启动背景 worker thread（测试可 monkeypatch 捕获／同步执行）。"""
+    threading.Thread(target=fn, args=args, daemon=True, name="ch1-restart-worker").start()
+
+
+def _restart_worker(
+    app_id: str,
+    tenant_id: str,
+    namespace: str,
+    trigger: dict,
+    timeout_s: int,
+    session_factory=None,
+) -> None:
+    """CH1：背景等待重啟完成＋驗證 UID；寫 audit、發 SSE 事件、best-effort sync。
+
+    用独立 SessionLocal（request 的 Session 已关闭）；任何失败只记
+    app.restart_failed audit＋事件，不影响已返回的 202。session_factory 供测试注入。
+    """
+    from datetime import datetime, timezone
+
+    from app.db import SessionLocal
+
+    factory = session_factory or SessionLocal
+    db = factory()
+    try:
+        app = db.query(App).filter(App.id == app_id).one_or_none()
+        if app is None:
+            return
+        ops = k8s_app_ops.get_app_ops()
+        try:
+            result = ops.await_restart(app, namespace, trigger, timeout_s=timeout_s)
+            run_options = dict(app.run_options or {})
+            run_options["last_restart_result"] = {
+                "ok": True,
+                "cluster": result,
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            app.run_options = run_options
+            db.add(
+                AuditLog(
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="app.restart_verified",
+                    target=app.id,
+                    detail={"cluster": result},
+                )
+            )
+            db.commit()
+            bus.publish(
+                Event(
+                    type="app.restarted",
+                    tenant_id=tenant_id,
+                    payload={
+                        "app_id": app.id,
+                        "name": app.name,
+                        "restart_count": run_options.get("restart_count"),
+                        "cluster": result,
+                    },
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — 背景任何失败都要记录，不能 crash thread
+            db.add(
+                AuditLog(
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="app.restart_failed",
+                    target=app.id,
+                    detail={"error": str(exc)[:500]},
+                )
+            )
+            db.commit()
+            bus.publish(
+                Event(
+                    type="app.restart_failed",
+                    tenant_id=tenant_id,
+                    payload={"app_id": app.id, "error": str(exc)[:300]},
+                )
+            )
+        try:
+            app_reconciler.sync_app(db, app, "update")
+        except Exception:  # noqa: BLE001 — best-effort，失败不影响已验证的重启结果
+            pass
+    finally:
+        db.close()
+
+
 @router.post("/{app_id}:restart", response_model=AppRestartOut)
 def restart_app(
     app_id: str,
     principal: CurrentPrincipal,
+    response: Response,
     db: Session = Depends(get_db),
 ):
-    """1.43／工作包 MJ＋V4：重啟应用。
+    """重啟應用（工作包 MJ＋V4＋CH1：真集群重啟改**非同步 202**）。
 
-    語意（V4 起為真操作）：``K8S_APP_OPS_BACKEND=kubectl`` 時先對真集群
-    重啟 workload（Deployment → ``kubectl rollout restart``＋``rollout status``
-    等待；無 Deployment 時退化為刪除 controller 管理的 pod 等重建），並
-    **験証 pod UID 換新**（没換即 502、不計數）；集群成功后才累計
-    ``run_options`` 重啟計數、寫 audit（``app.restart``）＋事件
-    （``app.restarted``）、best-effort 向 Argo CD 重新 apply。mock backend
-    （本機預設）保持骨架行為：只計數＋事件＋best-effort apply，
-    ``cluster=None``。集群操作失敗（找不到 workload、UID 未換、kubectl
-    錯誤）回 502 且**不改 DB**（不計數、不寫 audit）。
+    CH1 根因：舊版同步等 ``rollout status``（最長 90s）＋sync，超過前端 15s
+    request timeout → 使用者永遠看到「請求逾時（超過 15 秒）」，但後端其實
+    已觸發重啟（假性失敗、事件區也看不到結果）。
+
+    新語意：
+    - 真集群（``implements_real_ops``）：同步只 *trigger*（``rollout restart``／
+      刪 pod，秒級）→ 回 **202**（``pending=True``）；等待 completion＋UID 驗證
+      交給背景 worker（``_restart_worker``），結果寫 audit
+      （``app.restart_verified``／``app.restart_failed``）＋SSE 事件
+      （``app.restarted``／``app.restart_failed``），詳情頁事件區即時可見。
+    - trigger 失败（找不到 workload、裸 pod、kubectl 錯誤）→ 502 且**不改 DB**。
+    - mock backend（本機預設）保持原同步行為（200、``cluster=None``）。
     """
     tenant = _get_tenant_for(principal, db)
     app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
     if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=404, detail="應用不存在")
 
-    # --- V4：真集群重啟（mock backend 跳过；失敗 502、不动 DB） ---
     ops = k8s_app_ops.get_app_ops()
     cluster_result: dict | None = None
+    pending = False
+    namespace: str | None = None
     if getattr(ops, "implements_real_ops", False):
         from app.services.k8s_exec_real import resolve_namespace
 
         namespace = resolve_namespace(app)
         try:
-            cluster_result = ops.restart(app, namespace, timeout_s=k8s_app_ops.restart_timeout_s())
+            cluster_result = ops.trigger_restart(app, namespace)
         except k8s_app_ops.AppOpsError as exc:
             raise HTTPException(status_code=502, detail=f"集群重啟失敗：{exc}") from exc
+        pending = True
 
     from datetime import datetime, timezone
 
@@ -373,11 +469,40 @@ def restart_app(
                 "restart_count": restart_count,
                 "name": app.name,
                 "cluster": cluster_result,
+                "pending": pending,
             },
         )
     )
     db.commit()
     db.refresh(app)
+
+    if pending:
+        bus.publish(
+            Event(
+                type="app.restart_started",
+                tenant_id=tenant.id,
+                payload={"app_id": app.id, "name": app.name, "restart_count": restart_count},
+            )
+        )
+        _spawn_background(
+            _restart_worker,
+            app.id,
+            tenant.id,
+            namespace,
+            dict(cluster_result or {}),
+            k8s_app_ops.restart_timeout_s(),
+        )
+        response.status_code = 202
+        return AppRestartOut(
+            app_id=app.id,
+            status=app.status,
+            restart_count=restart_count,
+            restarted_at=now,
+            synced=False,
+            cluster={**(cluster_result or {}), "pending": True},
+            pending=True,
+        )
+
     bus.publish(
         Event(
             type="app.restarted",
@@ -385,7 +510,7 @@ def restart_app(
             payload={"app_id": app.id, "name": app.name, "restart_count": restart_count},
         )
     )
-    # 1.38 同款 best-effort 同步鉤子（重啟＝重新 apply spec）
+    # 1.38 同款 best-effort 同步鉤子（重啟＝重新 apply spec；mock 路徑保留同步）
     sync = app_reconciler.sync_app(db, app, "update")
     return AppRestartOut(
         app_id=app.id,
@@ -395,6 +520,42 @@ def restart_app(
         synced=bool(sync.get("synced")),
         cluster=cluster_result,
     )
+
+
+@router.get("/{app_id}/events", response_model=list[AppEventOut])
+def list_app_events(
+    app_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+    limit: int = 50,
+):
+    """CH1：應用事件 history（真來源＝AuditLog）。
+
+    前端事件區原本只靠 SSE push（無 history、bus history 只在記憶體），重新
+    整理後永遠空白。此端點回該應用最近的 audit 事件（部署／擴縮／重啟／狀態
+    轉換等动作都写 audit_logs），前端用此 seeding＋SSE 补即时事件。租戸隔离：
+    只能看自己租户的 app（404 同款語意）。
+    """
+    tenant = _get_tenant_for(principal, db)
+    app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
+    if app is None or app.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="應用不存在")
+    rows = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == tenant.id, AuditLog.target == app.id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(min(max(limit, 1), 200))
+        .all()
+    )
+    return [
+        AppEventOut(
+            id=row.id,
+            time=row.created_at.isoformat(),
+            type=row.action,
+            detail=json.dumps(row.detail, ensure_ascii=False, default=str),
+        )
+        for row in reversed(rows)
+    ]
 
 
 @router.post("/{app_id}:run-job", response_model=JobRunOut, status_code=201)

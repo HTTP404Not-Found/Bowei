@@ -112,9 +112,10 @@ def get_principal(
 ) -> Principal:
     """Extract the authenticated principal from a Cognito JWT.
 
-    When Cognito is not configured (local development / tests), requests
-    must carry an explicit test header `X-Test-Sub` — this is guarded by
-    APP_ENV != "production".
+    WORKPKG-BZ2（P1）：``X-Test-Sub`` dev/test fallback 為**預設拒絕**——
+    僅當 ``ALLOW_TEST_SUB=1`` 明確開啟且 ``APP_ENV != "production"`` 時，
+    才接受 ``X-Test-Sub`` 標頭作為身分；production 永不接受（即使設了
+    ``ALLOW_TEST_SUB``）。未開啟時一律回 401（缺少 bearer token）。
     """
     if credentials is None or not credentials.credentials:
         # WORKPKG-TB：ALB authenticate-cognito 中繼路徑——ALB 認證通過後注入
@@ -144,7 +145,16 @@ def get_principal(
                 principal.groups = [*principal.groups, settings.operator_group]
             return principal
         # Fallback for local dev / tests when Cognito is not configured.
+        # WORKPKG-BZ2（P1）：預設拒絕。原本 APP_ENV != production 即接受
+        # X-Test-Sub（預設 APP_ENV=development → 任何未帶 token 的請求可偽造
+        # 任意租戶身分）。改為雙重開關：①production 永不接受；②非 production
+        # 也需明確 ALLOW_TEST_SUB=1 才開啟（測試/开发環境显式声明）。
         if os.environ.get("APP_ENV", "development") == "production":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="缺少bearer token",
+            )
+        if os.environ.get("ALLOW_TEST_SUB", "") != "1":
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="缺少bearer token",

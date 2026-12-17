@@ -63,7 +63,7 @@ def _create_stack(client, name="blog"):
         "volumes": [{"name": "pgdata", "size_mb": 2048, "persistent": True}],
     }
     resp = client.post("/v1/stacks", json=payload, headers=HDRS)
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 202, resp.text  # WORKPKG-BZ7：非同步部署契約
     return resp.json()
 
 

@@ -38,6 +38,8 @@ spec:
       # WORKPKG-W1（2026-12-17）：SA `traefik` 的 automountServiceAccountToken=false，
       # Pod 層需显式启用，否则 kubernetescrd provider 拿不到 token、
       # 所有 IngressRoute 不会加载（admin.hwyuan.uk 全回 404）。
+      # BZ6：此修正原只存在本機 hwyuan-gitops/ 樹（从未 commit 进 git-source），
+      # 合并时补入；live pod spec 已为 true（显式化＝与 live 对齐，无 drift）。
       automountServiceAccountToken: true
       affinity:
         nodeAffinity:

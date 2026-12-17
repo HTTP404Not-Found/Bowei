@@ -310,6 +310,83 @@ def test_kubectl_log_streamer_parses_timestamps():
     assert frames[2].line == "no-timestamp-line"
 
 
+def test_build_kubectl_logs_command_pod_name_targeting():
+    """BR1：pod_name 給定時 → 以 pod 名稱直接定位（不用 label selector）。"""
+    cmd = k8s_exec.build_kubectl_logs_command(
+        _fake_app(),
+        k8s_exec.LogStreamRequest(tail=20, follow=True),
+        pod_name="demo--nextcloud-abc",
+    )
+    assert cmd[0] == "kubectl"
+    assert cmd[1] == "logs"
+    assert cmd[2] == "demo--nextcloud-abc"
+    assert "-l" not in cmd
+    assert "-n" in cmd and "tenant-tenant-y" in cmd
+    assert "--tail=20" in cmd
+    assert "--timestamps" in cmd
+    assert "-f" in cmd
+
+
+def test_instance_label_value():
+    """BR1：instance label 值 = <tenant.username>--<app.name>；缺 tenant/name 時 None。"""
+    from app.models import Tenant
+
+    app = App(id="app-x", tenant_id="tenant-y", name="nextcloud", image="nginx")
+    assert k8s_exec.instance_label_value(app) is None  # 無 tenant
+    app.tenant = Tenant(id="t-demo", username="demo", namespace="t-demo")
+    assert k8s_exec.instance_label_value(app) == "demo--nextcloud"
+
+
+def test_kubectl_log_streamer_pod_resolver():
+    """BR1：resolver 命中 → 以 pod 名稱定位；回傳 None／拋例外 → 退化 label selector。"""
+    import asyncio
+
+    seen_cmds: list[list[str]] = []
+
+    async def fake_runner(argv):
+        seen_cmds.append(list(argv))
+        yield b"2026-01-01T00:00:00.000000Z ok\n"
+
+    async def resolver_hit(app):
+        return "demo--nextcloud-abc"
+
+    async def resolver_none(app):
+        return None
+
+    async def resolver_boom(app):
+        raise RuntimeError("k8s api down")
+
+    async def collect(streamer):
+        return [
+            f
+            async for f in streamer.stream(_fake_app(), k8s_exec.LogStreamRequest())
+        ]
+
+    frames = asyncio.run(
+        collect(
+            k8s_exec.KubectlLogStreamer(runner=fake_runner, pod_resolver=resolver_hit)
+        )
+    )
+    assert len(frames) == 1
+    assert seen_cmds[-1][2] == "demo--nextcloud-abc"
+    assert "-l" not in seen_cmds[-1]
+
+    asyncio.run(
+        collect(
+            k8s_exec.KubectlLogStreamer(runner=fake_runner, pod_resolver=resolver_none)
+        )
+    )
+    assert "-l" in seen_cmds[-1]
+    assert "hwyuan.uk/app-id=app-x" in seen_cmds[-1]
+
+    asyncio.run(
+        collect(
+            k8s_exec.KubectlLogStreamer(runner=fake_runner, pod_resolver=resolver_boom)
+        )
+    )
+    assert "-l" in seen_cmds[-1]
+
+
 def test_get_log_streamer_factory_switch(monkeypatch):
     monkeypatch.delenv("K8S_LOG_BACKEND", raising=False)
     assert isinstance(k8s_exec.get_log_streamer(), k8s_exec.MockLogStreamer)

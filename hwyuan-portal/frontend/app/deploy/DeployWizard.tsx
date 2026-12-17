@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import CostPreview from '@/components/CostPreview';
+import { AppUrl, KV, Loading, Notice, PageHead, Status } from '@/components/ui';
 import { parseDockerRun, type DockerRunParseResult } from '@/lib/docker-run';
 import {
   createApp,
@@ -18,10 +20,8 @@ import {
   fetchHighRiskImages,
   parseDockerRunCommand,
   inspectImage,
-  // WORKPKG-BK5：dead 函式接回 UI（子網域可用性＋配額檢查）
   checkSubdomain,
   checkQuota,
-  // WORKPKG-BK4：所選方案詳情（GET /v1/plans/{plan_id}）
   fetchPlanDetail,
   ApiError,
   type ApiPlan,
@@ -34,57 +34,70 @@ import {
   type AppUpdatePayload,
   type DispatchDecision,
 } from '@/lib/api';
-// WORKPKG-BQ1: 通用主埠規則（HTTP 候選優先、不取 SSH；mirror 後端 template_ports.py）
 import { exposedPortNumbers, selectPrimaryPort } from '@/lib/port-policy';
 
 /**
- * 部署精靈（任務 1.42）：
- * - 步驟 4「解析」：前端解析 docker run 指令（lib/docker-run.ts）並送
- *   POST /v1/docker-run/parse（工作包 JE／任務 1.37a）取得後端權威派送決策
- *   （host 層級參數自動改派專屬節點）；後端不可用（未登入／離線）時退回
- *   前端 hostLevel 提示。解析結果映射到連接埠／環境變數／卷／命令／執行模式，
- *   並同步到步驟 1／2 的欄位。
- * - 步驟 5「部署」：POST /v1/apps 建立應用（帶 docker_run_command 讓後端
- *   權威改派）；成功後導向 /apps/{id}。
- * - 餘額：GET /v1/billing/balance（未登入或失敗時顯示「—」，不用示意值）。
- * - 步驟 3（WORKPKG-MV／任務 1.42 DoD「每副本資源滑桿」）：CPU／記憶體／暫存
- *   提供滑桿＋數字輸入雙控制；自動擴縮最少／最多／目標／指標改控制式輸入，
- *   並反映到步驟 5 確認頁與 CostPreview 上限。POST /v1/apps 不收擴縮欄位，
- *   建立成功後立即 PATCH /v1/apps/{id}（AppUpdate 收 autoscaling／rebalance，
- *   任務 1.53）使步驟 3 設定實際生效。
- * - 方案與價格（工作包 UC，2026-12-17；WORKPKG-UB 审計修正）：步驟 3 方案按鈕、
- *   資源上限與費用全部改接真 API——GET /v1/plans（權威來源 data/plans.yaml，
- *   公开端點）；POST /v1/apps 带所選方案 id（後端驗証存在／資格／資源上限，
- *   存入 run_options["plan"]）。價格 price_cents 現况全部 null（任務 3.10 待定案）
- *   → 顯示空狀態，**不**硬編碼任何數字（原 0.017/hr 已移除）。
- * - 映像解析（工作包 BH1，2026-12-17）：步驟 1 改接真 API——
- *   POST /v1/images/inspect（後端向 registry 抓取 manifest／config，以
- *   image-inspector 鏡像解析），顯示真 digest／OS-arch／壓縮大小／ExposedPorts／
- *   HEALTHCHECK／USER；移除原「骨架示意」假資料。解析結果同時提供步驟 4
- *   docker-run parse 的 image_info（避免 linux/amd64 假設誤判派送）。
+ * 部署精靈（五步）：
+ * 1 映像：POST /v1/images/inspect 讀 digest、平台、大小、連接埠；POST /v1/abuse/check-image 安全檢查；
+ *   POST /v1/quotas/check（image）
+ * 2 設定：名稱與網址（GET /v1/subdomains/check/{label}）、執行模式
+ * 3 資源：方案 GET /v1/plans、/v1/plans/{id}；資源上限依方案；POST /v1/quotas/check（volume）
+ * 4 進階：docker run 指令本地解析＋POST /v1/docker-run/parse 取派送決策；私有 registry
+ * 5 確認：POST /v1/apps；自動擴縮／自動搬移於建立後 PATCH /v1/apps/{id}
+ * 方案價格 price_cents 為 null 時只說明未公布，不自造數字。
  */
 
-const STEPS = ['1 映像', '2 設定', '3 資源與擴縮', '4 進階', '5 確認'];
+const STEPS = ['映像', '設定', '資源', '進階', '確認'];
 
-/** 工作包 JE／1.37a：派送節點池代號 → 中文標籤（dispatch-engine POOL_*）。 */
 const POOL_LABELS: Record<string, string> = {
-  shared: '共享節點池（Kata microVM）',
+  shared: '共享節點（每個應用獨立隔離）',
   'dedicated-x86': '專屬 x86 節點',
   'dedicated-gpu': '專屬 GPU 節點',
-  'dedicated-arm64': '專屬 Graviton（arm64）節點',
-  'dedicated-windows-2022': '專屬 Windows 2022 節點',
-  reject: '拒絕部署',
+  'dedicated-arm64': '專屬 arm64 節點',
+  'dedicated-windows-2022': '專屬 Windows Server 2022 節點',
+  reject: '無法部署',
 };
 
 function poolLabel(pool: string): string {
   return POOL_LABELS[pool] ?? pool;
 }
 
+// WORKPKG-CW1：「常駐服務」與「互動式」合併——只剩「常駐」＋「保持終端」開關
+// （等同 docker run -it；見 keepTerminal state）。job 仍為獨立模式。
+const MODES: { value: 'service' | 'job'; title: string; desc: string }[] = [
+  { value: 'service', title: '常駐', desc: '一直執行的程式（網站、API、資料庫、終端工具）' },
+  { value: 'job', title: '一次性工作', desc: '跑完就結束，例如批次處理' },
+];
+
+/** WORKPKG-CW1：映像是否為純 shell 工具映像（entrypoint/cmd 只是 bash/sh 等）。
+ *  此類映像以常駐模式部署會立刻 exit（無 TTY）→ CrashLoopBackOff；部署精靈
+ *  偵測到時自動打開「保持終端」開關並提示使用者。 */
+const SHELL_BINARIES = new Set(['sh', 'bash', 'dash', 'zsh', 'ash', 'busybox', 'powershell', 'pwsh', 'cmd']);
+function looksLikeShellImage(info: ApiImageInspect | null): boolean {
+  if (!info) return false;
+  const first = (info.entrypoint && info.entrypoint[0]) || (info.cmd && info.cmd[0]) || '';
+  const base = first.split('/').pop() ?? '';
+  return SHELL_BINARIES.has(base);
+}
+
+/** 平台清單去掉 attestation manifest（os／architecture 為 unknown）。 */
+function realPlatforms(info: ApiImageInspect | null) {
+  return (info?.platforms ?? []).filter(
+    (p) => p.os && p.architecture && p.os !== 'unknown' && p.architecture !== 'unknown',
+  );
+}
+
+function platformText(p: { os?: string | null; architecture?: string | null; variant?: string | null }) {
+  return `${p.os ?? '?'}/${p.architecture ?? '?'}${p.variant ? `/${p.variant}` : ''}`;
+}
+
 export default function DeployWizard() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  // 初始映像：?image= 查詢參數（商店搜尋結果／範本卡片導來）
-  const initialImage = searchParams.get('image') ?? 'nginx';
+  // 初始映像：?image= 查詢參數（商店搜尋結果／範本卡片導來）。
+  // 工作包 CV1：不預設任何映像（原本 ?? 'nginx' 已被移除）——URL 沒帶 ?image
+  // 時欄位為空，由使用者自行輸入；空映像時不自動呼叫 /v1/images/inspect。
+  const initialImage = searchParams.get('image') ?? '';
 
   const qStep = Number(searchParams.get('step'));
   const [step, setStep] = useState(
@@ -93,6 +106,10 @@ export default function DeployWizard() {
   const [appName, setAppName] = useState(initialImage);
   // 工作包 BH1：步驟 1 映像引用輸入（可改貼其他映像／digest 重新解析）
   const [imageRefInput, setImageRefInput] = useState(initialImage);
+  const currentImage = imageRefInput.trim() || initialImage;
+  // 工作包 CV1：已有映像引用與否——空映像時「下一步」disabled、步驟 1 顯示提示，
+  // 且不自動向 /v1/images/inspect 發空查詢（runImageInspect／runImageCheck 自带空值守衛）。
+  const hasImage = currentImage.trim().length > 0;
   // WORKPKG-BE1：預設不主動建立副本——replicas 預設 1、自動擴縮預設關
   // （後端 AppCreate.replicas 預設即 1；此前前端預設 2＋HPA min 2，
   //  等於每次部署都主動多建副本，違反「預設不主動建立副本」）。
@@ -108,12 +125,19 @@ export default function DeployWizard() {
   const [asMax, setAsMax] = useState(6);
   const [asTarget, setAsTarget] = useState(70);
   const [asMetric, setAsMetric] = useState<'cpu' | 'mem'>('cpu');
-  const [mode, setMode] = useState<'service' | 'job' | 'interactive'>('service');
+  const [mode, setMode] = useState<'service' | 'job'>('service');
+  // WORKPKG-CW1：保持終端開關（等同 docker run -it → stdin＋tty）。常駐模式
+  // 下打開時：副本固定 1、停用自動擴縮、不自動補 80 埠；映像 inspect 若為
+  // 純 shell 映像（bash/sh）會自動打開（見 runImageInspect）。
+  const [keepTerminal, setKeepTerminal] = useState(false);
+  const [keepTerminalAuto, setKeepTerminalAuto] = useState(false); // 是否為自動打開（提示用）
   const [agreed, setAgreed] = useState(false);
 
   // 步驟 4：docker run 解析結果
   const [dockerCmd, setDockerCmd] = useState('');
   const [parsed, setParsed] = useState<DockerRunParseResult | null>(null);
+  // 實際部署的映像：docker run 匯入的映像優先，其次是第一步目前的映像
+  const deployImage = parsed && !parsed.error && parsed.image ? parsed.image : currentImage;
   // 工作包 JE／1.37a：後端權威派送決策（POST /v1/docker-run/parse；
   // null＝後端不可用，退回前端 hostLevel 提示）
   const [dispatch, setDispatch] = useState<DispatchDecision | null>(null);
@@ -189,7 +213,7 @@ export default function DeployWizard() {
       } catch (e) {
         if (!cancelled) {
           setPlans([]);
-          setPlansError(e instanceof ApiError ? e.message : '無法取得方案清單');
+          setPlansError(e instanceof Error ? e.message : '無法取得方案清單。');
         }
       } finally {
         if (!cancelled) setPlansLoading(false);
@@ -237,7 +261,7 @@ export default function DeployWizard() {
       } catch (e) {
         if (cancelled) return;
         setPlanDetail(null);
-        setPlanDetailError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setPlanDetailError(e instanceof Error ? `讀不到方案詳情：${e.message}` : '讀不到方案詳情。');
       }
     })();
     return () => {
@@ -250,6 +274,7 @@ export default function DeployWizard() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdHost, setCreatedHost] = useState<string | null>(null);
   // 建立後 PATCH（自動擴縮／自動搬移）失敗警示；不影響建立成功（WORKPKG-MV）
   const [createdWarning, setCreatedWarning] = useState<string | null>(null);
 
@@ -273,7 +298,7 @@ export default function DeployWizard() {
         }
       } catch (e) {
         if (!cancelled) {
-          setHighRiskError(e instanceof ApiError ? `(${e.status}) ${e.message}` : ' High-risk image list fetch failed');
+          setHighRiskError('暫時讀不到禁止部署清單；送出時仍會檢查。');
         }
       }
     })();
@@ -300,7 +325,7 @@ export default function DeployWizard() {
         setSubdomainError(null);
       } catch (e) {
         setSubdomainCheck(null);
-        setSubdomainError(e instanceof ApiError ? `(${e.status}) ${e.message}` : ' Subdomain check failed');
+        setSubdomainError(e instanceof Error ? `無法檢查網址：${e.message}` : '無法檢查網址。');
       } finally {
         setSubdomainChecking(false);
       }
@@ -329,13 +354,13 @@ export default function DeployWizard() {
         if (cancelled) return;
         setImageQuota(null);
         setImageQuotaError(
-          e instanceof ApiError
-            ? e.status === 401
-              ? '401 Login required for quota check'
-              : e.status === 404
-                ? '404 Tenant not created yet, cannot check quota'
-                : `(${e.status}) ${e.message}`
-            : ' Quota check failed'
+          e instanceof ApiError && e.status === 401
+            ? '登入後才能檢查配額。'
+            : e instanceof ApiError && e.status === 404
+              ? '建立帳號空間後才能檢查配額。'
+              : e instanceof Error
+                ? e.message
+                : '無法檢查配額。',
         );
       }
     })();
@@ -364,11 +389,7 @@ export default function DeployWizard() {
         if (cancelled) return;
         setVolumeQuota(null);
         setVolumeQuotaError(
-          e instanceof ApiError
-            ? e.status === 401
-              ? '401 Login required for quota check'
-              : `(${e.status}) ${e.message}`
-            : ' Quota check failed'
+          e instanceof ApiError && e.status === 401 ? '登入後才能檢查配額。' : e instanceof Error ? e.message : '無法檢查配額。',
         );
       }
     }, 400);
@@ -408,19 +429,26 @@ export default function DeployWizard() {
       setImageInspect(result);
       // WORKPKG-BQ1: 主埠以通用規則預選（HTTP 候選優先、不取 SSH），步驟 1 可改。
       setPrimaryPort(selectPrimaryPort(exposedPortNumbers(result.exposed_ports)));
+      // WORKPKG-CW1: 純 shell 映像（entrypoint/cmd 只是 bash/sh）→ 自動打開
+      // 「保持終端」開關（等同 docker run -it），避免常駐部署立刻 exit 0 導致
+      // CrashLoopBackOff；步骤 1／2 顯示提示，使用者可手動關閉。
+      if (looksLikeShellImage(result)) {
+        setKeepTerminal(true);
+        setKeepTerminalAuto(true);
+      }
     } catch (e) {
       setImageInspect(null);
       setPrimaryPort(null);
       // WORKPKG-BP1：404＝「找不到映像或需登入」（不存在／私有／錯 tag），後端 detail
       // 已是完整說明（含引用與原因），直接显示；401＝平台需登入；其餘＝e.message。
       setImageInspectError(
-        e instanceof ApiError
-          ? e.status === 401
-            ? '映像解析需要登入（POST /v1/images/inspect 回 401），請登入後重試'
-            : e.status === 404
-              ? e.detail
-              : e.message
-          : '映像解析失敗',
+        e instanceof ApiError && e.status === 401
+          ? '登入後才能讀取映像資訊。'
+          : e instanceof ApiError && e.status === 404
+            ? e.detail
+            : e instanceof Error
+              ? e.message
+              : '讀取映像失敗。',
       );
     } finally {
       setImageInspectLoading(false);
@@ -430,8 +458,9 @@ export default function DeployWizard() {
   /** 把解析結果轉成 dispatch-engine 的 image_info（os＋architectures 清單）。 */
   function toImageInfo(info: ApiImageInspect | null): Record<string, unknown> | null {
     if (!info) return null;
-    const architectures = (info.platforms?.length
-      ? info.platforms
+    const real = realPlatforms(info);
+    const architectures = (real.length
+      ? real
       : [{ os: info.os ?? 'linux', architecture: info.architecture ?? 'amd64', variant: null }]
     ).map((p) =>
       [p.os ?? 'linux', p.architecture ?? ''].filter(Boolean).join('/') +
@@ -515,10 +544,9 @@ export default function DeployWizard() {
     setSubmitError(null);
     // 映像來源：步驟 4 解析成功時以解析出的映像優先（任務 1.42：解析結果要真的
     // 反映到部署），否則沿用步驟 1 選擇的映像。補齊 docker.io/library/…:latest。
-    const rawImage =
-      parsed && !parsed.error && parsed.image ? parsed.image : initialImage;
+    const rawImage = deployImage;
     const image =
-      rawImage.includes('/') || rawImage.includes(':')
+      rawImage.includes('/') || rawImage.includes(':') || rawImage.includes('@')
         ? rawImage
         : `docker.io/library/${rawImage}:latest`;
     // WORKPKG-BQ1: ports 權威為 image config ExposedPorts（步驟 1 inspect）；
@@ -530,7 +558,8 @@ export default function DeployWizard() {
         name: appName || rawImage,
         image,
         mode,
-        replicas,
+        // WORKPKG-CW1: 保持終端 → 副本固定 1（终端 session 绑单一 pod）。
+        replicas: keepTerminal && mode === 'service' ? 1 : replicas,
         cpu_millicores: Math.round(cpuVcpu * 1000),
         memory_mb: memMb,
         persistent: false,
@@ -544,6 +573,10 @@ export default function DeployWizard() {
           env: parsed?.env ?? {},
           volumes: parsed?.volumes ?? [],
           command: parsed && parsed.command.length > 0 ? parsed.command : null,
+          // WORKPKG-CW1: 保持終端開關 → stdin＋tty（後端映射 chart stdin/tty；
+          // 副本固定 1、停用自動擴縮、不自動補 80 埠）。
+          stdin: keepTerminal && mode === 'service',
+          tty: keepTerminal && mode === 'service',
           primary_port:
             primaryPort != null && finalPorts.includes(primaryPort) ? primaryPort : null,
         },
@@ -553,12 +586,14 @@ export default function DeployWizard() {
           parsed && !parsed.error && dockerCmd.trim() ? dockerCmd.trim() : undefined,
       });
       setCreatedId(created.id);
+      setCreatedHost(created.subdomain ?? null);
       // 任務 1.42（WORKPKG-MV）：POST /v1/apps 不收自動擴縮／自動搬移欄位
       // （後端 AppCreate 無此欄），建立成功後立即 PATCH /v1/apps/{id}
       // （AppUpdate 收 autoscaling／rebalance，任務 1.53），使步驟 3 設定生效。
       // PATCH 失敗不回滾建立，僅於成功頁顯示警示。
       const patch: AppUpdatePayload = {};
-      if (autoScale) {
+      // WORKPKG-CW1: 保持終端時不送自動擴縮（HPA minReplicas 會蓋掉固定 1 副本）。
+      if (autoScale && !(keepTerminal && mode === 'service')) {
         patch.autoscaling = {
           enabled: true,
           min_replicas: Math.min(asMin, asMax),
@@ -572,17 +607,17 @@ export default function DeployWizard() {
           await updateApp(created.id, patch);
         } catch (e2) {
           setCreatedWarning(
-            `應用已建立，但自動擴縮／自動搬移設定送出失敗（${e2 instanceof ApiError ? e2.message : '未知錯誤'}），可於應用詳情頁「擴縮與資源」修改。`,
+            `應用已建立，但自動調整設定沒有套用成功（${e2 instanceof Error ? e2.message : '未知原因'}）。可以在應用的「擴縮與資源」重新設定。`,
           );
         }
       }
     } catch (e) {
       setSubmitError(
-        e instanceof ApiError
-          ? e.status === 401
-            ? '未登入或 token 失效（HTTP 401）。請先登入取得 id token 後再送出。'
-            : e.message
-          : '未知錯誤',
+        e instanceof ApiError && e.status === 401
+          ? '登入已失效，請重新登入後再部署。'
+          : e instanceof Error
+            ? e.message
+            : '部署失敗，請稍後再試。',
       );
     } finally {
       setSubmitting(false);
@@ -608,604 +643,606 @@ export default function DeployWizard() {
     setMemMb((v) => Math.min(v, selectedPlan.max_memory_mb));
   }, [selectedPlan]);
 
+  const platforms = realPlatforms(imageInspect);
+  const exposed = imageInspect
+    ? Object.keys(imageInspect.exposed_ports ?? {})
+        .map((key) => ({ key, port: Number.parseInt(key.split('/')[0], 10) }))
+        .filter((x) => Number.isFinite(x.port))
+    : [];
+  const hostPreview = `${(appName || 'app').toLowerCase()}-${tenantUsername ?? 'username'}.apps.hwyuan.uk`;
+  const registry = registries.find((x) => x.id === selectedRegistry) ?? null;
+  const envCount = parsed ? Object.keys(parsed.env).length : 0;
+  const blocked = !!imageCheck?.high_risk || dispatch?.status === 'rejected';
+
   if (createdId) {
     return (
       <AppShell>
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 24 }}>
-          <h2 style={{ color: 'var(--ok)' }}>✓ 部署已送出</h2>
-          <p>
-            應用 <strong>{appName}</strong> 已建立（id：<code>{createdId}</code>），狀態「部署中」。
-          </p>
-          {createdWarning && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-              [!] {createdWarning}
-            </p>
-          )}
-          <button
-            style={{ background: 'var(--link)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '8px 16px', cursor: 'pointer' }}
-            onClick={() => router.push(`/apps/${createdId}`)}
-          >
-            前往應用詳情 →
-          </button>{' '}
-          <button onClick={() => router.push('/apps')}>回我的應用</button>
-        </section>
+        <PageHead title="部署已送出" lead={`「${appName}」正在建立，通常一到兩分鐘就會開始執行。`} />
+        <div className="stack">
+          {createdHost && <AppUrl host={createdHost} appName={appName} />}
+          {createdWarning && <Notice tone="warn">{createdWarning}</Notice>}
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={() => router.push(`/apps/${createdId}`)}>
+              查看應用
+            </button>
+            <Link href="/apps" className="btn btn--quiet">
+              回我的應用
+            </Link>
+          </div>
+        </div>
       </AppShell>
     );
   }
 
   return (
     <AppShell>
-      <h1>部署精靈</h1>
-      <ol style={{ display: 'flex', gap: 16, listStyle: 'none', padding: 0 }}>
+      <PageHead title="部署應用" lead="選好映像、取個名字、決定資源，就會拿到一個 https 網址。" />
+
+      <ol className="steps">
         {STEPS.map((s, i) => (
-          <li
-            key={s}
-            style={{
-              cursor: 'pointer',
-              fontWeight: step === i + 1 ? 700 : 400,
-              color: step === i + 1 ? 'var(--link)' : 'var(--muted)',
-            }}
-            onClick={() => setStep(i + 1)}
-          >
-            {s}
+          <li key={s} aria-current={step === i + 1 ? 'step' : undefined} className={step > i + 1 ? 'is-done' : undefined}>
+            <button
+              type="button"
+              // 工作包 CV1：無映像時只能留在／回首頁步驟，不能往前跳
+              onClick={() => {
+                if (i + 1 <= step || hasImage) setStep(i + 1);
+              }}
+            >
+              {s}
+            </button>
           </li>
         ))}
       </ol>
 
-      {step === 1 && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>步驟 1：映像解析（image-inspector 解析＋registry 真資料）</h2>
-          {/* 工作包 BH1：映像引用可貼 tag 或 digest，送 POST /v1/images/inspect */}
-          <p>
-            映像：
-            <input
-              value={imageRefInput}
-              onChange={(e) => setImageRefInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') runImageInspect(imageRefInput.trim());
-              }}
-              placeholder="nginx 或 ollama/ollama:latest 或 repo@sha256:…"
-              style={{ padding: 6, minWidth: 320 }}
-            />{' '}
-            <button
-              type="button"
-              onClick={() => runImageInspect(imageRefInput.trim())}
-              disabled={imageInspectLoading || !imageRefInput.trim()}
-            >
-              {imageInspectLoading ? '解析中…' : '解析'}
-            </button>
-            {imageInspect && imageInspect.requested_ref !== initialImage && (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                （目前解析：{imageInspect.requested_ref}）
-              </span>
-            )}
-          </p>
-          {imageInspectLoading && (
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-              向 registry 抓取 manifest／config 並解析中（POST /v1/images/inspect）…
-            </p>
-          )}
-          {imageInspectError && !imageInspectLoading && !imageInspect && (
-            <p style={{ color: 'var(--ink)', fontSize: 13 }}>
-              [×] 映像解析失敗：{imageInspectError}
-            </p>
-          )}
-          {imageInspect && !imageInspectLoading && (
-            <dl style={{ display: 'grid', gridTemplateColumns: '120px 1fr', rowGap: 6 }}>
-              <dt>digest</dt>
-              <dd style={{ wordBreak: 'break-all' }}>
-                {imageInspect.digest}
-                <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                  （部署一律使用此 digest，不受 tag 變動影響
-                  {imageInspect.index_digest ? `；index ${imageInspect.index_digest.slice(0, 19)}…` : ''}）
-                </span>
-              </dd>
-              <dt>OS / 架構</dt>
-              <dd>
-                {imageInspect.os ?? '?'} / {imageInspect.architecture ?? '?'}
-                {imageInspect.platforms?.length > 1 && (
-                  <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                    （registry 共 {imageInspect.platforms.length} 個平台：
-                    {imageInspect.platforms
-                      .map((p) => `${p.os ?? '?'}/${p.architecture ?? '?'}${p.variant ? `/${p.variant}` : ''}`)
-                      .join('、')}
-                    ；本頁以 {imageInspect.platform_requested} 解析）
-                  </span>
-                )}
-              </dd>
-              <dt>大小</dt>
-              <dd>
-                {imageInspect.compressed_size != null
-                  ? `壓縮後 ${(imageInspect.compressed_size / 1_000_000).toFixed(1)} MB（方案上限 ${selectedPlan ? `${selectedPlan.image_max_size_mb} MB` : '待定'}）`
-                  : '（registry 未提供壓縮大小）'}
-                {/* WORKPKG-BK5：POST /v1/quotas/check（kind=image）即時配額檢查 */}
-                {imageInspect.compressed_size != null && (
-                  imageQuota ? (
-                    imageQuota.ok ? (
-                      <span style={{ color: 'var(--ok)', fontSize: 13 }}>　✓ 配額檢查通過（{imageQuota.size}{imageQuota.unit}／上限 {imageQuota.limit}{imageQuota.unit}）</span>
-                    ) : (
-                      <span style={{ color: 'var(--ink)', fontSize: 13, fontWeight: 600 }}>　⚠ 超出映像配額（{imageQuota.size}{imageQuota.unit}／上限 {imageQuota.limit}{imageQuota.unit}），部署時可能被拒</span>
-                    )
-                  ) : imageQuotaError ? (
-                    <span style={{ color: 'var(--muted)', fontSize: 13 }}>　配額檢查：{imageQuotaError}</span>
-                  ) : (
-                    <span style={{ color: 'var(--muted)', fontSize: 13 }}>　配額檢查中…</span>
-                  )
-                )}
-              </dd>
-              <dt>連接埠</dt>
-              <dd>
-                {/* WORKPKG-BQ1: ports 權威為 image config ExposedPorts；主埠以
-                    通用規則預選（HTTP 候選優先、不取 SSH），多埠時使用者可改。 */}
-                {Object.keys(imageInspect.exposed_ports ?? {}).length ? (
-                  <>
-                    {Object.keys(imageInspect.exposed_ports)
-                      .map((key) => ({ key, port: Number.parseInt(key.split('/')[0], 10) }))
-                      .filter((x) => Number.isFinite(x.port))
-                      .map(({ key, port }) => (
-                        <label key={key} style={{ marginRight: 14, whiteSpace: 'nowrap' }}>
-                          <input
-                            type="radio"
-                            name="primaryPort"
-                            checked={primaryPort === port}
-                            onChange={() => setPrimaryPort(port)}
-                          />{' '}
-                          {key}
-                          {primaryPort === port ? '（主埠）' : ''}
-                        </label>
-                      ))}
-                    {primaryPort == null && (
-                      <div style={{ color: 'var(--ink)', fontSize: 13, marginTop: 4, fontWeight: 600 }}>
-                        ⚠ 此映像只曝露 SSH 埠，無可選的 HTTP 主埠——service 模式部署將被後端拒絕（請更换映像或指定 ports）
-                      </div>
-                    )}
-                    <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }}>
-                      埠來自映像 config ExposedPorts（權威）；主埠預設依 HTTP 候選優先（80/8080/8000/3000/8081/443/8443），可更改
-                    </div>
-                  </>
-                ) : (
-                  '映像未宣告 ExposedPorts（如需對外請於步驟 4 指定）'
-                )}
-              </dd>
-              <dt>卷</dt>
-              <dd>
-                {Object.keys(imageInspect.volumes ?? {}).length
-                  ? Object.keys(imageInspect.volumes).join('、')
-                  : '無（VOLUME 未宣告）'}
-              </dd>
-              <dt>健康檢查</dt>
-              <dd>
-                {imageInspect.healthcheck
-                  ? `HEALTHCHECK：${JSON.stringify(imageInspect.healthcheck)}`
-                  : '映像沒有 HEALTHCHECK → 不設探針（可在步驟 4 自訂）'}
-              </dd>
-              <dt>執行身分</dt>
-              <dd>{imageInspect.user ?? 'root（映像未指定 USER）'}</dd>
-              <dt>啟動命令</dt>
-              <dd>
-                {imageInspect.entrypoint?.length || imageInspect.cmd?.length
-                  ? `${imageInspect.entrypoint?.length ? `ENTRYPOINT ${imageInspect.entrypoint.join(' ')}` : ''}${imageInspect.entrypoint?.length && imageInspect.cmd?.length ? ' ＋ ' : ''}${imageInspect.cmd?.length ? `CMD ${imageInspect.cmd.join(' ')}` : ''}`
-                  : '（映像未指定）'}
-              </dd>
-              <dt>派送結果</dt>
-              <dd>
-                {dispatch
-                  ? poolLabel(dispatch.pool)
-                  : '共享節點池（Kata microVM）（linux/amd64 假設；步驟 4 解析後以真平台更新）'}
-              </dd>
-            </dl>
-          )}
-          <p style={{ color: 'var(--ink)' }}>[!] 若映像需要 hostNetwork、GPU 或只有 arm64，這裡會改顯示「專屬節點」與月費差異</p>
-          {/* 2.3（工作包 IZ）：高風險映像 pre-check 結果 */}
-          {imageCheckLoading && (
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>高風險映像檢制中…</p>
-          )}
-          {imageCheck?.high_risk && (
-            <div style={{ background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12, marginTop: 8 }}>
-              <strong style={{ color: 'var(--ink)' }}>⛔ 命中高風險映像清單</strong>
-              <p style={{ color: 'var(--ink)', fontSize: 13, margin: '4px 0 0' }}>
-                映像 {imageCheck.image} 符合規則「{imageCheck.matched?.pattern}」：{imageCheck.matched?.reason}。
-                部署時將被拒絕（HTTP 403），請更換映像。
-              </p>
-            </div>
-          )}
-          {imageCheck && !imageCheck.high_risk && !imageCheckLoading && (
-            <p style={{ color: 'var(--ok)', fontSize: 13 }}>✓ 高風險映像檢制：未命中 deny list</p>
-          )}
-          {/* WORKPKG-BK5：GET /v1/abuse/high-risk-images — 完整 deny list（部署前自查） */}
-          {highRiskError && (
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>高風險映像清單：{highRiskError}</p>
-          )}
-          {highRiskImages && highRiskImages.length > 0 && (
-            <details style={{ marginTop: 8 }}>
-              <summary style={{ fontSize: 13, cursor: 'pointer' }}>
-                高風險映像 deny list（{highRiskImages.length} 條規則，部署時命中將被拒絕 HTTP 403）
-              </summary>
-              <ul style={{ margin: '6px 0 0', paddingLeft: 20, fontSize: 13 }}>
-                {highRiskImages.map((h) => (
-                  <li key={h.pattern}>
-                    <code>{h.pattern}</code>：{h.reason}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
-      )}
+      <div className="split">
+        <div>
+          {step === 1 && (
+            <div className="stack">
+              <div className="row row--top">
+                <div className="field grow">
+                  <label htmlFor="image">映像</label>
+                  <input
+                    id="image"
+                    className="mono"
+                    value={imageRefInput}
+                    onChange={(e) => setImageRefInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        runImageInspect(imageRefInput.trim());
+                        runImageCheck(imageRefInput.trim());
+                      }
+                    }}
+                    placeholder="nginx、ollama/ollama:latest 或 repo@sha256:…"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field__label" aria-hidden="true">&nbsp;</span>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => {
+                      runImageInspect(imageRefInput.trim());
+                      runImageCheck(imageRefInput.trim());
+                    }}
+                    disabled={imageInspectLoading || !imageRefInput.trim()}
+                  >
+                    {imageInspectLoading ? '讀取中…' : '讀取映像'}
+                  </button>
+                </div>
+              </div>
 
-      {step === 2 && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>步驟 2：設定</h2>
-          <p>
-            應用名稱：<input value={appName} onChange={(e) => setAppName(e.target.value)} style={{ padding: 6 }} />{' '}
-            <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-              網址格式：{appName || '…'}-{tenantUsername ?? '‹帳號›'}.apps.hwyuan.uk
-            </span>
-          </p>
-          {/* WORKPKG-BK5：GET /v1/subdomains/check/{label} — 命名欄即時可用性檢查（防抖 500ms） */}
-          <p style={{ marginTop: -8 }}>
-            {!appName.trim() ? (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>子網域檢查：請先填應用名稱</span>
-            ) : !tenantUsername ? (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>子網域檢查：登入後以 GET /v1/subdomains/check 確認可用性</span>
-            ) : subdomainChecking ? (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>子網域檢查中…</span>
-            ) : subdomainError ? (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>子網域檢查：{subdomainError}</span>
-            ) : subdomainCheck ? (
-              subdomainCheck.available ? (
-                <span style={{ color: 'var(--ok)', fontSize: 13 }}>
-                  ✓ 子網域 {subdomainCheck.label}.apps.hwyuan.uk 可用
-                </span>
-              ) : (
-                <span style={{ color: 'var(--ink)', fontSize: 13, fontWeight: 600 }}>
-                  ⚠ 子網域 {subdomainCheck.label} 不可用：{subdomainCheck.reason ?? '已被使用或仍在回收期內'}
-                </span>
-              )
-            ) : null}
-          </p>
-          <p>
-            對外方式：
-            <select defaultValue="http">
-              <option value="http">HTTP</option>
-              <option value="tcp">TCP</option>
-              <option value="udp">UDP</option>
-              <option value="none">不對外</option>
-            </select>
-          </p>
-          <p>
-            環境變數：
-            {parsed && Object.keys(parsed.env).length > 0
-              ? Object.entries(parsed.env).map(([k, v]) => `${k}=${v}`).join('、')
-              : '（無；於步驟 4 貼 docker run -e 解析）'}
-          </p>
-          <p>卷：{parsed?.volumes.length ? parsed.volumes.join('、') : '預設臨時，可改持久並選大小'}</p>
-          <p>命令覆寫：{parsed?.command.length ? parsed.command.join(' ') : '（無）'}</p>
-        </section>
-      )}
-
-      {step === 3 && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>步驟 3：方案、資源與擴縮</h2>
-          <p>
-            方案：{' '}
-            {plansLoading && <span style={{ color: 'var(--muted)' }}>方案載入中（GET /v1/plans）…</span>}
-            {plansError && (
-              <span style={{ color: 'var(--ink)' }}>[×] {plansError}——無方案資料不能部署，請稍後重試或連繫營運。</span>
-            )}
-            {!plansLoading && !plansError && plans.length === 0 && (
-              <span style={{ color: 'var(--ink)' }}>[×] 方案清單為空（後端 data/plans.yaml 無方案）。</span>
-            )}
-            {plans.map((p) => {
-              const ok = planSelectable(p);
-              const selected = selectedPlanId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  style={{
-                    marginRight: 8,
-                    fontWeight: selected ? 700 : 400,
-                    border: selected ? '2px solid var(--link)' : '1px solid var(--rule)',
-                  }}
-                  disabled={!ok}
-                  title={
-                    ok
-                      ? `${p.id}：每副本上限 ${p.max_cpu_millicores} mCPU／${p.max_memory_mb} MiB；${p.price_cents != null ? `月費 ${formatDollars(p.price_cents)}` : '價格待定案（任務 3.10）'}`
-                      : '需完成身分／付款驗證才能使用（新帳號僅可使用 shared-mini）'
-                  }
-                  onClick={() => setSelectedPlanId(p.id)}
-                >
-                  {p.name}
-                  {p.price_cents != null ? `（${formatDollars(p.price_cents)}／月）` : ''}
-                  {!ok ? '（需驗證）' : ''}
-                </button>
-              );
-            })}
-            {selectedPlan && (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                已選 {selectedPlan.id}：每副本上限 {selectedPlan.max_cpu_millicores} mCPU／{selectedPlan.max_memory_mb} MiB
-              </span>
-            )}
-          </p>
-          {/* WORKPKG-BK4（2026-12-17）：所選方案詳情（GET /v1/plans/{plan_id}）；
-              價格 null＝待定案（任務 3.10），如實顯示「價格待定案」，不自造數字。 */}
-          {selectedPlanId && (
-            <div style={{ background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12, margin: '8px 0 12px' }}>
-              <p style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>方案詳情（GET /v1/plans/{'{plan_id}'}）</p>
-              {planDetailError && (
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink)' }}>
-                  [×] 詳情載入失敗：{planDetailError}——不影響部署（資格由後端驗証）。
+              {!hasImage && (
+                <p className="caption muted">
+                  尚未輸入映像——請先填入要部署的映像（例如 <span className="mono">nginx</span>、
+                  <span className="mono">ollama/ollama:latest</span> 或 <span className="mono">repo@sha256:…</span>），
+                  輸入後「下一步」即可使用。平台不會預填任何映像。
                 </p>
               )}
-              {planDetail && (
-                <dl style={{ display: 'grid', gridTemplateColumns: '160px 1fr', rowGap: 4, margin: '6px 0 0', fontSize: 13 }}>
-                  <dt>方案</dt><dd>{planDetail.name}（{planDetail.id}／{planDetail.tier}）</dd>
-                  <dt>月基本價</dt>
-                  <dd>{planDetail.price_cents != null ? formatDollars(planDetail.price_cents) : '價格待定案（任務 3.10）'}</dd>
-                  <dt>需驗證</dt><dd>{planDetail.requires_verification ? '是（新帳號僅可使用 shared-mini）' : '否'}</dd>
-                  <dt>對外端口上限</dt><dd>{planDetail.max_external_ports === 0 ? '不對外' : `${planDetail.max_external_ports} 個`}</dd>
-                  <dt>映像大小上限</dt><dd>{planDetail.image_max_size_mb} MB</dd>
-                  <dt>卷大小上限</dt><dd>{planDetail.volume_max_size_gib != null ? `${planDetail.volume_max_size_gib} GiB` : '—'}</dd>
-                  <dt>自訂網域上限</dt><dd>{planDetail.max_custom_domains != null ? `${planDetail.max_custom_domains} 個` : '—'}</dd>
-                  <dt>每副本資源上限</dt>
-                  <dd>{planDetail.max_cpu_millicores} mCPU／{planDetail.max_memory_mb} MiB</dd>
-                </dl>
+
+              {imageInspectLoading && <Loading text="正在向 registry 讀取映像資訊…" />}
+              {imageInspectError && !imageInspectLoading && !imageInspect && <Notice tone="err">{imageInspectError}</Notice>}
+              {imageCheck?.high_risk && (
+                <Notice tone="err">
+                  <p>
+                    <strong>這個映像在禁止部署清單上。</strong>
+                  </p>
+                  <p>
+                    {imageCheck.matched?.reason ?? '符合高風險規則'}（規則 <span className="mono">{imageCheck.matched?.pattern}</span>）。請換一個映像。
+                  </p>
+                </Notice>
               )}
+
+              {imageInspect && !imageInspectLoading && (
+                <KV
+                  rows={[
+                    [
+                      'Digest',
+                      <span key="d">
+                        <span className="mono" title={imageInspect.digest}>
+                          {imageInspect.digest.slice(0, 23)}…
+                        </span>
+                        <span className="field__hint"> 部署會鎖定這個版本，之後 tag 更新不會影響。</span>
+                      </span>,
+                    ],
+                    [
+                      '平台',
+                      <span key="p">
+                        {imageInspect.os ?? '?'}/{imageInspect.architecture ?? '?'}
+                        {platforms.length > 1 && (
+                          <span className="field__hint"> 共支援 {platforms.length} 種：{platforms.map(platformText).join('、')}</span>
+                        )}
+                      </span>,
+                    ],
+                    [
+                      '大小',
+                      <span key="s" className="row row--tight">
+                        <span>
+                          {imageInspect.compressed_size != null
+                            ? `${(imageInspect.compressed_size / 1_000_000).toFixed(1)} MB（壓縮後）`
+                            : 'registry 未提供'}
+                        </span>
+                        {imageQuota &&
+                          (imageQuota.ok ? (
+                            <Status tone="on">在方案上限 {imageQuota.limit} {imageQuota.unit} 內</Status>
+                          ) : (
+                            <Status tone="down">超過方案上限 {imageQuota.limit} {imageQuota.unit}</Status>
+                          ))}
+                        {!imageQuota && imageQuotaError && <span className="caption muted">{imageQuotaError}</span>}
+                      </span>,
+                    ],
+                    [
+                      '連接埠',
+                      exposed.length ? (
+                        <div key="ports" className="stack--tight">
+                          <div className="row">
+                            {exposed.map(({ key, port }) => (
+                              <label key={key} className="check">
+                                <input type="radio" name="primaryPort" checked={primaryPort === port} onChange={() => setPrimaryPort(port)} />
+                                <span className="mono">{key}</span>
+                              </label>
+                            ))}
+                          </div>
+                          {primaryPort == null ? (
+                            <span className="text-down caption">這個映像只開放 SSH，常駐服務需要一個 HTTP 連接埠。</span>
+                          ) : (
+                            <span className="field__hint">網址會連到選中的連接埠。</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span key="np" className="muted">映像沒有宣告連接埠。需要對外的話，到「進階」用 docker run -p 指定。</span>
+                      ),
+                    ],
+                    ['資料目錄', Object.keys(imageInspect.volumes ?? {}).length ? <span key="v" className="mono">{Object.keys(imageInspect.volumes).join('、')}</span> : '無'],
+                    ['健康檢查', imageInspect.healthcheck ? '映像有設定，平台會沿用' : '映像沒有設定'],
+                    ['執行身分', imageInspect.user ? <span key="u" className="mono">{imageInspect.user}</span> : 'root（映像未指定）'],
+                    [
+                      '啟動指令',
+                      imageInspect.entrypoint?.length || imageInspect.cmd?.length ? (
+                        <span key="c" className="mono">
+                          {[...(imageInspect.entrypoint ?? []), ...(imageInspect.cmd ?? [])].join(' ')}
+                        </span>
+                      ) : (
+                        '映像未指定'
+                      ),
+                    ],
+                    ['安全檢查', imageCheckLoading ? '檢查中…' : imageCheck ? (imageCheck.high_risk ? <Status key="h" tone="down">禁止部署</Status> : <Status key="h" tone="on">通過</Status>) : '—'],
+                  ]}
+                />
+              )}
+
+              {/* WORKPKG-CW1：純 shell 映像（bash/sh）且無宣告連接埠 → 提示。
+                  此類映像以一般常駐模式部署會立刻 exit 0（無 TTY）→ CrashLoopBackOff；
+                  已自動打開「保持終端」開關（步驟 2 可見／可改）。 */}
+              {keepTerminal && looksLikeShellImage(imageInspect) && (
+                <Notice tone="warn">
+                  這個映像的啟動指令是 shell（{[...(imageInspect?.entrypoint ?? []), ...(imageInspect?.cmd ?? [])].join(' ') || '未指定'}）
+                  {exposed.length === 0 ? '，且沒有宣告連接埠' : ''}。以一般常駐模式部署時容器會立刻結束並反复重啟；
+                  已自動打開「保持終端」（等同 docker run -it，副本固定 1、不自動擴縮、不自動補 80 埠）。
+                  可在步驟 2 調整。
+                </Notice>
+              )}
+
+              {(highRiskImages?.length ?? 0) > 0 && (
+                <details className="disclosure">
+                  <summary>禁止部署的映像（{highRiskImages!.length} 條規則）</summary>
+                  <div className="disclosure__body">
+                    <ul className="caption">
+                      {highRiskImages!.map((h) => (
+                        <li key={h.pattern}>
+                          <span className="mono">{h.pattern}</span>：{h.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
+              )}
+              {highRiskError && <p className="caption muted">{highRiskError}</p>}
             </div>
           )}
-          <fieldset style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)' }}>
-            <legend>
-              每個副本的資源（滑桿＋數字輸入；上限來自所選方案的 limits.container.max{selectedPlan ? `：${selectedPlan.id}` : ''}）
-            </legend>
-            <p>
-              CPU：{' '}
-              <input type="range" min={0.05} max={cpuMaxVcpu} step={0.05} value={Math.min(cpuVcpu, cpuMaxVcpu)} onChange={(e) => setCpuVcpu(Number(e.target.value))} style={{ width: 160, verticalAlign: 'middle' }} />{' '}
-              <input type="number" step="0.25" min="0.05" max={cpuMaxVcpu} value={cpuVcpu} onChange={(e) => setCpuVcpu(Number(e.target.value) || 0.05)} style={{ width: 70 }} /> vCPU（方案上限 {cpuMaxVcpu} vCPU）
-            </p>
-            <p>
-              記憶體：{' '}
-              <input type="range" min={64} max={memMaxMb} step={64} value={Math.min(memMb, memMaxMb)} onChange={(e) => setMemMb(Number(e.target.value))} style={{ width: 160, verticalAlign: 'middle' }} />{' '}
-              <input type="number" min="64" max={memMaxMb} value={memMb} onChange={(e) => setMemMb(Number(e.target.value) || 64)} style={{ width: 80 }} /> MiB（方案上限 {memMaxMb} MiB）
-            </p>
-            <p>
-              暫存空間：{' '}
-              <input type="range" min={1} max={scratchMaxGi} step={1} value={Math.min(scratchGi, scratchMaxGi)} onChange={(e) => setScratchGi(Number(e.target.value))} style={{ width: 160, verticalAlign: 'middle' }} />{' '}
-              <input type="number" min={1} max={scratchMaxGi} value={scratchGi} onChange={(e) => setScratchGi(Number(e.target.value) || 1)} style={{ width: 60 }} /> GiB（超過會被重新啟動）
-              {/* WORKPKG-BK5：POST /v1/quotas/check（kind=volume）即時配額檢查 */}
-              {tenantUsername && (
-                volumeQuota ? (
-                  volumeQuota.ok ? (
-                    <span style={{ color: 'var(--ok)', fontSize: 13 }}>　✓ 暫存盤配額通過（{volumeQuota.size}{volumeQuota.unit}／上限 {volumeQuota.limit}{volumeQuota.unit}）</span>
-                  ) : (
-                    <span style={{ color: 'var(--ink)', fontSize: 13, fontWeight: 600 }}>　⚠ 超出暫存盤配額（{volumeQuota.size}{volumeQuota.unit}／上限 {volumeQuota.limit}{volumeQuota.unit}）</span>
-                  )
-                ) : volumeQuotaError ? (
-                  <span style={{ color: 'var(--muted)', fontSize: 13 }}>　暫存盤配額檢查：{volumeQuotaError}</span>
-                ) : (
-                  <span style={{ color: 'var(--muted)', fontSize: 13 }}>　暫存盤配額檢查中…</span>
-                )
-              )}
-            </p>
-          </fieldset>
-          <p>
-            副本數：
-            <button onClick={() => setReplicas((r) => Math.max(1, r - 1))}>-</button>{' '}
-            <strong>{replicas}</strong>{' '}
-            <button onClick={() => setReplicas((r) => Math.min(20, r + 1))}>+</button>
-          </p>
-          <p>
-            <label>
-              <input type="checkbox" checked={autoScale} onChange={(e) => setAutoScale(e.target.checked)} /> 自動擴縮
-            </label>{' '}
-            最少 <input type="number" min={1} max={20} value={asMin} onChange={(e) => setAsMin(Number(e.target.value) || 1)} style={{ width: 50 }} /> 最多{' '}
-            <input type="number" min={1} max={20} value={asMax} onChange={(e) => setAsMax(Number(e.target.value) || 1)} style={{ width: 50 }} /> 依{' '}
-            <select value={asMetric} onChange={(e) => setAsMetric(e.target.value as 'cpu' | 'mem')}><option value="cpu">CPU</option><option value="mem">記憶體</option></select>{' '}
-            目標 <input type="number" min={1} max={100} value={asTarget} onChange={(e) => setAsTarget(Number(e.target.value) || 1)} style={{ width: 50 }} /> %
-          </p>
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （自動擴縮參數為建立時意向：建立成功後經 PATCH 送出、存入 run_options["autoscaling"]；
-            後端 HPA 以 CPU 目標利用率擴縮，「記憶體」指標偏好僅供參考。之後可於應用詳情頁「擴縮與資源」修改（任務 1.43a））
-          </p>
-          <p>
-            <label>
-              <input type="checkbox" checked={autoMove} onChange={(e) => setAutoMove(e.target.checked)} /> 自動搬移
-            </label>{' '}
-            允許平台在節點之間重新平衡（副本數 &gt;= 2 才會搬移，逐一進行）
-          </p>
-          <p style={{ color: 'var(--muted)' }}>分佈：副本自動分散到 3 個可用區；某個可用區故障時其餘副本繼續服務</p>
-          <CostPreview
-            currentHourly={null}
-            maxHourly={null}
-            replicas={replicas}
-            maxReplicas={autoScale ? Math.max(asMax, replicas) : replicas}
-            pendingNote={
-              selectedPlan
-                ? selectedPlan.price_cents != null
-                  ? `所選方案「${selectedPlan.name}」月基本價 ${formatDollars(selectedPlan.price_cents)}／月（plans.yaml price_cents）；每副本用量計費尚未公布，部署後於／billing 頁顯示。`
-                  : `所選方案「${selectedPlan.name}」月費待定案（plans.yaml price_cents 為 null，任務 3.10 待 owner 確認）；定案後自動顯示，此處不標示推定數字。`
-                : undefined
-            }
-          />
-        </section>
-      )}
 
-      {step === 4 && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>步驟 4：進階（docker run 參數）</h2>
-          <p>
-            貼上一行 <code>docker run</code> 指令自動解析：
-            <input
-              value={dockerCmd}
-              onChange={(e) => setDockerCmd(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleParse()}
-              placeholder="docker run -p 8080:80 -e FOO=bar nginx"
-              style={{ width: '100%', maxWidth: 480, padding: 6 }}
-            />{' '}
-            <button onClick={handleParse} disabled={!dockerCmd.trim()}>解析</button>
-          </p>
-          {parsed?.error && <p style={{ color: 'var(--ink)', fontSize: 13 }}>{parsed.error}</p>}
-          {parsed && !parsed.error && (
-            <p style={{ color: 'var(--ok)', fontSize: 13 }}>
-              ✓ 解析完成：映像 {parsed.image}
-              {parsed.name ? `、名稱 ${parsed.name}` : ''}
-              {parsed.ports.length ? `、連接埠 ${parsed.ports.join('、')}` : ''}
-              {Object.keys(parsed.env).length ? `、環境變數 ${Object.keys(parsed.env).length} 個` : ''}
-              {parsed.volumes.length ? `、卷 ${parsed.volumes.length} 個` : ''}
-            </p>
+          {step === 2 && (
+            <div className="stack">
+              <div className="field">
+                <label htmlFor="app-name">應用名稱</label>
+                <input
+                  id="app-name"
+                  value={appName}
+                  onChange={(e) => setAppName(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby="app-name-hint"
+                />
+                <span className="field__hint" id="app-name-hint">
+                  {!appName.trim()
+                    ? '請輸入名稱，只能用小寫英文、數字和連字號。'
+                    : !tenantUsername
+                      ? '登入後會檢查網址是否可用。'
+                      : subdomainChecking
+                        ? '檢查網址中…'
+                        : subdomainError
+                          ? subdomainError
+                          : subdomainCheck
+                            ? subdomainCheck.available
+                              ? <Status tone="on">網址可以使用</Status>
+                              : <Status tone="down">網址不能使用：{subdomainCheck.reason ?? '已被使用'}</Status>
+                            : null}
+                </span>
+              </div>
+
+              <fieldset className="field">
+                <legend className="field__label">執行模式</legend>
+                <div className="choices" role="radiogroup">
+                  {MODES.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="radio"
+                      className="choice"
+                      aria-checked={mode === m.value}
+                      onClick={() => setMode(m.value)}
+                    >
+                      <span className="choice__title">{m.title}</span>
+                      <span className="choice__desc">{m.desc}</span>
+                    </button>
+                  ))}
+                </div>
+                {mode === 'service' && (
+                  <div className="panel panel--line stack" style={{ marginTop: 12 }}>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={keepTerminal}
+                        onChange={(e) => {
+                          setKeepTerminal(e.target.checked);
+                          setKeepTerminalAuto(false);
+                        }}
+                      />
+                      保持終端（等同 docker run -it）
+                    </label>
+                    <span className="field__hint">
+                      {keepTerminal
+                        ? keepTerminalAuto
+                          ? '已偵測此映像的啟動指令是 shell（bash／sh），自動打開保持終端——否则容器會立刻結束、反复重啟。副本固定為 1、不自動擴縮、不自動補 80 埠。'
+                          : '容器會配置 stdin＋tty（可用終端機連進去操作）。副本固定為 1、不自動擴縮、不自動補 80 埠。'
+                        : '工具型映像（如 ubuntu、alpine）打開後可直接連終端機操作；一般服務（網站、API）不需要。'}
+                    </span>
+                  </div>
+                )}
+              </fieldset>
+
+              <KV
+                rows={[
+                  [
+                    '環境變數',
+                    envCount ? (
+                      <span key="e" className="mono">
+                        {Object.keys(parsed!.env).join('、')}
+                      </span>
+                    ) : (
+                      <span key="e" className="muted">無。可在「進階」貼上 docker run 指令匯入。</span>
+                    ),
+                  ],
+                  ['儲存空間', parsed?.volumes.length ? <span key="v" className="mono">{parsed.volumes.join('、')}</span> : '臨時空間（重啟後清空）'],
+                  ['啟動指令', parsed?.command.length ? <span key="c" className="mono">{parsed.command.join(' ')}</span> : '沿用映像設定'],
+                ]}
+              />
+            </div>
           )}
-          {parsed && parsed.unsupported.length > 0 && (
-            <p style={{ color: 'var(--ink)', fontSize: 13 }}>
-              [!] 不支援／需注意：{parsed.unsupported.join('；')}
-            </p>
+
+          {step === 3 && (
+            <div className="stack">
+              <fieldset className="field">
+                <legend className="field__label">方案</legend>
+                {plansLoading && <Loading text="載入方案…" />}
+                {plansError && <Notice tone="err">{plansError} 沒有方案資料就無法部署，請稍後再試。</Notice>}
+                {!plansLoading && !plansError && plans.length === 0 && <Notice tone="err">目前沒有可用的方案，請聯絡營運人員。</Notice>}
+                <div className="choices" role="radiogroup">
+                  {plans.map((p) => {
+                    const ok = planSelectable(p);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="radio"
+                        className="choice"
+                        aria-checked={selectedPlanId === p.id}
+                        disabled={!ok}
+                        onClick={() => setSelectedPlanId(p.id)}
+                      >
+                        <span className="choice__title">
+                          {p.name} {!ok && <span className="tag">需驗證</span>}
+                        </span>
+                        <span className="choice__desc">
+                          每個副本最多 {p.max_cpu_millicores / 1000} vCPU · {p.max_memory_mb} MiB
+                        </span>
+                        <span className="choice__desc">{p.price_cents != null ? `${formatDollars(p.price_cents)}／月` : '價格尚未公布'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {planDetail && (
+                  <p className="field__hint">
+                    {planDetail.max_external_ports === 0 ? '不能對外' : `最多 ${planDetail.max_external_ports} 個對外連接埠`}
+                    <span className="sep" />
+                    映像上限 {planDetail.image_max_size_mb} MB
+                    {planDetail.volume_max_size_gib != null && (
+                      <>
+                        <span className="sep" />
+                        儲存空間上限 {planDetail.volume_max_size_gib} GiB
+                      </>
+                    )}
+                    {planDetail.max_custom_domains != null && (
+                      <>
+                        <span className="sep" />
+                        自訂網域 {planDetail.max_custom_domains} 個
+                      </>
+                    )}
+                  </p>
+                )}
+                {planDetailError && <p className="field__hint">{planDetailError}</p>}
+              </fieldset>
+
+              <div className="grid-3">
+                <div className="field">
+                  <label htmlFor="cpu">每個副本 CPU</label>
+                  <input type="range" aria-label="CPU 滑桿" min={0.05} max={cpuMaxVcpu} step={0.05} value={Math.min(cpuVcpu, cpuMaxVcpu)} onChange={(e) => setCpuVcpu(Number(e.target.value))} />
+                  <div className="row row--tight">
+                    <input id="cpu" type="number" step="0.25" min="0.05" max={cpuMaxVcpu} value={cpuVcpu} onChange={(e) => setCpuVcpu(Number(e.target.value) || 0.05)} />
+                    <span className="caption muted nowrap">vCPU，上限 {cpuMaxVcpu}</span>
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="mem">每個副本記憶體</label>
+                  <input type="range" aria-label="記憶體滑桿" min={64} max={memMaxMb} step={64} value={Math.min(memMb, memMaxMb)} onChange={(e) => setMemMb(Number(e.target.value))} />
+                  <div className="row row--tight">
+                    <input id="mem" type="number" min="64" max={memMaxMb} value={memMb} onChange={(e) => setMemMb(Number(e.target.value) || 64)} />
+                    <span className="caption muted nowrap">MiB，上限 {memMaxMb}</span>
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="scratch">暫存空間</label>
+                  <input type="range" aria-label="暫存空間滑桿" min={1} max={scratchMaxGi} step={1} value={Math.min(scratchGi, scratchMaxGi)} onChange={(e) => setScratchGi(Number(e.target.value))} />
+                  <div className="row row--tight">
+                    <input id="scratch" type="number" min={1} max={scratchMaxGi} value={scratchGi} onChange={(e) => setScratchGi(Number(e.target.value) || 1)} />
+                    <span className="caption muted nowrap">GiB</span>
+                  </div>
+                  <span className="field__hint">
+                    {volumeQuota
+                      ? volumeQuota.ok
+                        ? '用滿會被重新啟動。'
+                        : `超過方案上限 ${volumeQuota.limit} ${volumeQuota.unit}。`
+                      : volumeQuotaError ?? '用滿會被重新啟動。'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field__label">副本數</span>
+                <div className="row row--tight">
+                  <button type="button" className="btn btn--quiet btn--small" aria-label="減少副本" disabled={keepTerminal && mode === 'service'} onClick={() => setReplicas((r) => Math.max(1, r - 1))}>
+                    −
+                  </button>
+                  <strong className="num">{keepTerminal && mode === 'service' ? 1 : replicas}</strong>
+                  <button type="button" className="btn btn--quiet btn--small" aria-label="增加副本" disabled={keepTerminal && mode === 'service'} onClick={() => setReplicas((r) => Math.min(20, r + 1))}>
+                    +
+                  </button>
+                  <span className="caption muted">
+                    {keepTerminal && mode === 'service'
+                      ? '保持終端時副本固定為 1（終端 session 綁定單一 pod）。'
+                      : '兩個以上的副本會分散到不同可用區，其中一區故障時仍能服務。'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="panel panel--line stack">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={autoScale && !(keepTerminal && mode === 'service')}
+                    disabled={keepTerminal && mode === 'service'}
+                    onChange={(e) => setAutoScale(e.target.checked)}
+                  />
+                  依流量自動增減副本
+                </label>
+                {keepTerminal && mode === 'service' && (
+                  <span className="field__hint">保持終端時不自動擴縮（副本固定 1）。</span>
+                )}
+                {autoScale && (
+                  <div className="grid-3">
+                    <div className="field">
+                      <label htmlFor="as-min">最少</label>
+                      <input id="as-min" type="number" min={1} max={20} value={asMin} onChange={(e) => setAsMin(Number(e.target.value) || 1)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="as-max">最多</label>
+                      <input id="as-max" type="number" min={1} max={20} value={asMax} onChange={(e) => setAsMax(Number(e.target.value) || 1)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="as-target">CPU 目標使用率（%）</label>
+                      <input id="as-target" type="number" min={1} max={100} value={asTarget} onChange={(e) => setAsTarget(Number(e.target.value) || 1)} />
+                    </div>
+                  </div>
+                )}
+                <label className="check">
+                  <input type="checkbox" checked={autoMove} onChange={(e) => setAutoMove(e.target.checked)} />
+                  允許平台在節點維護時搬移副本（兩個以上副本時逐一搬移）
+                </label>
+              </div>
+
+              <CostPreview
+                currentHourly={null}
+                maxHourly={null}
+                replicas={replicas}
+                maxReplicas={autoScale ? Math.max(asMax, replicas) : replicas}
+                pendingNote={
+                  selectedPlan
+                    ? selectedPlan.price_cents != null
+                      ? `「${selectedPlan.name}」月費 ${formatDollars(selectedPlan.price_cents)}；用量費用另計，部署後在帳單頁查看。`
+                      : `「${selectedPlan.name}」的價格尚未公布。`
+                    : undefined
+                }
+              />
+            </div>
           )}
-          {dispatch && (
-            <p style={{
-              fontSize: 13, borderRadius: 'var(--radius)', padding: 10,
-              color: dispatch.status === 'rejected' ? 'var(--ink)' : dispatch.pool === 'shared' ? 'var(--ok)' : 'var(--link-dark)',
-              background: dispatch.status === 'rejected' ? 'var(--mist)' : dispatch.pool === 'shared' ? 'var(--mist)' : 'var(--mist)',
-              border: `1px solid ${dispatch.status === 'rejected' ? 'var(--rule)' : dispatch.pool === 'shared' ? 'var(--rule)' : 'var(--rule)'}`,
-            }}>
-              {dispatch.status === 'rejected' ? '[×]' : '[✓]'} 後端派送決策（任務 1.37a／1.37）：
-              <strong>{poolLabel(dispatch.pool)}</strong>
-              {dispatch.status === 'coming_soon' && '（即將支援）'}
-              {dispatch.reasons.length > 0 && (
-                <span>　原因：{dispatch.reasons.join('；')}</span>
+
+          {step === 4 && (
+            <div className="stack">
+              <div className="field">
+                <label htmlFor="docker-run">從 docker run 指令匯入</label>
+                <textarea
+                  id="docker-run"
+                  rows={3}
+                  value={dockerCmd}
+                  onChange={(e) => setDockerCmd(e.target.value)}
+                  placeholder="docker run -p 8080:80 -e TZ=Asia/Taipei -v data:/var/lib/data nginx"
+                  spellCheck={false}
+                />
+                <span className="field__hint">會帶入名稱、連接埠、環境變數、儲存空間和啟動指令。</span>
+              </div>
+              <div className="form-actions">
+                <button type="button" className="btn btn--ghost" onClick={handleParse} disabled={!dockerCmd.trim()}>
+                  匯入
+                </button>
+                {dispatchLoading && <span className="caption muted">判斷執行位置中…</span>}
+              </div>
+
+              {parsed?.error && <Notice tone="err">{parsed.error}</Notice>}
+              {parsed && !parsed.error && (
+                <Notice tone="ok">
+                  已匯入 <span className="mono">{parsed.image}</span>
+                  {parsed.ports.length ? `，連接埠 ${parsed.ports.join('、')}` : ''}
+                  {envCount ? `，${envCount} 個環境變數` : ''}
+                  {parsed.volumes.length ? `，${parsed.volumes.length} 個儲存空間` : ''}。
+                </Notice>
               )}
-              {dispatch.notes.length > 0 && (
-                <span>　備註：{dispatch.notes.join('；')}</span>
+              {parsed && parsed.unsupported.length > 0 && <Notice tone="warn">這些參數不支援，會被忽略：{parsed.unsupported.join('；')}</Notice>}
+              {dispatch && (
+                <Notice tone={dispatch.status === 'rejected' ? 'err' : dispatch.pool === 'shared' ? 'ok' : 'warn'}>
+                  <p>
+                    執行位置：<strong>{poolLabel(dispatch.pool)}</strong>
+                    {dispatch.status === 'coming_soon' && '（即將支援）'}
+                  </p>
+                  {dispatch.reasons.length > 0 && <p>原因：{dispatch.reasons.join('；')}</p>}
+                  {dispatch.notes.length > 0 && <p className="muted">{dispatch.notes.join('；')}</p>}
+                  {dispatch.status === 'rejected' && <p>這個指令無法部署，請調整參數或換映像。</p>}
+                </Notice>
               )}
-              {dispatch.status === 'rejected' && '　此指令無法部署，請調整參數或映像。'}
-            </p>
+              {!dispatch && parsed && parsed.hostLevel.length > 0 && (
+                <Notice tone="warn">
+                  指令用到主機層級的參數（{parsed.hostLevel.join('、')}），需要改在專屬節點執行，費用會不同。送出時會再確認。
+                </Notice>
+              )}
+              {!imageInspect && !imageInspectLoading && !(parsed?.ports.length) && mode === 'service' && (
+                <Notice tone="warn">
+                  讀不到映像的連接埠，平台會預設使用 80。如果程式不是聽 80，網址會打不開；請回到第一步讀取映像，或用 -p 指定。
+                </Notice>
+              )}
+
+              <div className="field">
+                <label htmlFor="registry">私有 Registry 憑證</label>
+                <select id="registry" value={selectedRegistry} onChange={(e) => setSelectedRegistry(e.target.value)}>
+                  <option value="">不需要（公開映像）</option>
+                  {registries.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}（{r.registry_host}）
+                    </option>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  沒有憑證？到 <Link href="/registries">私有 Registry</Link> 新增。
+                </span>
+              </div>
+            </div>
           )}
-          {!dispatch && dispatchLoading && (
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>派送決策計算中…</p>
+
+          {step === 5 && (
+            <div className="stack">
+              <KV
+                rows={[
+                  ['應用名稱', appName || currentImage],
+                  ['映像', <span key="i" className="mono">{deployImage}</span>],
+                  ['執行模式', MODES.find((m) => m.value === mode)?.title ?? mode],
+                  ['方案', selectedPlan ? selectedPlan.name : <span key="p" className="text-down">方案未載入，無法部署</span>],
+                  ['執行位置', dispatch ? poolLabel(dispatch.pool) : poolLabel('shared')],
+                  ['資源', `${replicas} 個副本，每個 ${cpuVcpu} vCPU · ${memMb} MiB · 暫存 ${scratchGi} GiB`],
+                  ['自動調整', `${autoScale ? `自動增減 ${Math.min(asMin, asMax)}–${Math.max(asMin, asMax)} 個副本（CPU ${asTarget}%）` : '固定副本數'}；${autoMove ? '允許搬移' : '不搬移'}`],
+                  ['環境變數', envCount ? `${envCount} 個` : '無'],
+                  ['私有憑證', registry ? `${registry.name}（${registry.registry_host}）` : '不使用'],
+                  [
+                    '費用',
+                    planMonthlyDollars != null
+                      ? `方案月費 $${planMonthlyDollars.toFixed(2)}，用量另計`
+                      : '方案價格尚未公布；實際用量會顯示在帳單頁',
+                  ],
+                  ['目前餘額', balance !== null ? formatDollars(Math.round(balance * 100)) : '—'],
+                ]}
+              />
+              <label className="check">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                我已閱讀並同意可接受使用政策
+              </label>
+              {blocked && <Notice tone="err">這個設定目前無法部署，請回到前面的步驟調整。</Notice>}
+              {submitError && <Notice tone="err">部署失敗：{submitError}</Notice>}
+            </div>
           )}
-          {!dispatch && parsed && parsed.hostLevel.length > 0 && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-              [!] 偵測到 host 層級參數：{parsed.hostLevel.join('、')}。
-              依任務 1.37a 規則，此類需求將<strong>改派專屬節點</strong>（dedicated node）並更新月費；
-              後端派送決策端點（POST /v1/docker-run/parse）目前不可用，建立應用時後端仍會權威改派，
-              若決策被拒絕，將於送出時顯示錯誤。
-            </p>
-          )}
-          <table style={{ borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--rule)', textAlign: 'left' }}>
-                <th style={{ padding: 6 }}><code>docker run</code> 參數</th>
-                <th style={{ padding: 6 }}>對應設定</th>
-                <th style={{ padding: 6 }}>目前值</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr style={{ borderBottom: '1px solid var(--mist)' }}><td style={{ padding: 6 }}><code>-p</code></td><td style={{ padding: 6 }}>對外方式／連接埠</td><td style={{ padding: 6 }}>
-                {/* WORKPKG-BQ1: 未解析時不默默顯示 80——明確標「未解析」。 */}
-                {imageInspect && exposedPortNumbers(imageInspect.exposed_ports).length
-                  ? `映像 ExposedPorts：${exposedPortNumbers(imageInspect.exposed_ports).join('、')}${primaryPort != null ? `（主埠 ${primaryPort}）` : ''}${parsed?.ports.length ? `；docker run -p：${parsed.ports.join('、')}` : ''}`
-                  : parsed?.ports.length
-                    ? `${parsed.ports.join('、')}（映像 config 未解析，暫用 docker run -p 解析結果）`
-                    : '未解析（無法取得映像 config——請於步驟 1 解析映像或確認映像公開可取）'}
-              </td></tr>
-              <tr style={{ borderBottom: '1px solid var(--mist)' }}><td style={{ padding: 6 }}><code>-e</code></td><td style={{ padding: 6 }}>環境變數</td><td style={{ padding: 6 }}>{parsed && Object.keys(parsed.env).length ? Object.entries(parsed.env).map(([k, v]) => `${k}=${v}`).join('、') : '（無）'}</td></tr>
-              <tr style={{ borderBottom: '1px solid var(--mist)' }}><td style={{ padding: 6 }}><code>-v</code></td><td style={{ padding: 6 }}>卷</td><td style={{ padding: 6 }}>{parsed?.volumes.length ? parsed.volumes.join('、') : '（無）'}</td></tr>
-              <tr style={{ borderBottom: '1px solid var(--mist)' }}><td style={{ padding: 6 }}><code>--restart</code> / <code>--network</code> / <code>--privileged</code></td><td style={{ padding: 6 }}>不支援的參數明確提示；host 層級參數自動改派專屬節點並更新費用</td><td style={{ padding: 6 }}>{parsed?.unsupported.length ? parsed.unsupported.join('；') : '（無）'}</td></tr>
-            </tbody>
-          </table>
-          {/* WORKPKG-BQ1: ports 未解析＋service 模式 → 明確警告（不默默用 80）。 */}
-          {!imageInspect && !imageInspectLoading && !(parsed?.ports.length) && mode === 'service' && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-              [!] 映像 ports 未解析：無法自動選定主埠。部署時後端將預設暴露 80 埠——若映像實際未監聽 80，對外存取會失敗；請於步驟 1 解析映像或手動確認 ports。
-            </p>
-          )}
-          <p>
-            執行模式：
-            <select value={mode} onChange={(e) => setMode(e.target.value as 'service' | 'job' | 'interactive')}>
-              <option value="service">service</option>
-              <option value="job">job</option>
-              <option value="interactive">interactive</option>
-            </select>
-          </p>
-          <p>
-            私有 registry 憑證：
-            <select
-              value={selectedRegistry}
-              onChange={(e) => setSelectedRegistry(e.target.value)}
-              title={registries.length > 0 ? '來源：GET /v1/registries' : '尚未登入或後端無私有憑證'}
-            >
-              <option value="">無</option>
-              {registries.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}（{r.registry_host}）
-                </option>
-              ))}
-            </select>
-            {selectedRegistry && (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                　明文 credential 由呼叫端轉送 Secrets Manager，本表單不顯示、不儲存明文。
-              </span>
+
+          <div className="form-actions">
+            {step > 1 && (
+              <button type="button" className="btn btn--quiet" onClick={() => setStep((s) => s - 1)}>
+                上一步
+              </button>
             )}
-          </p>
-        </section>
-      )}
+            {step < 5 ? (
+              <button
+                type="button"
+                className="btn"
+                // 工作包 CV1：步驟 1 未輸入映像時「下一步」disabled
+                disabled={step === 1 && !hasImage}
+                onClick={() => setStep((s) => s + 1)}
+              >
+                下一步：{STEPS[step]}
+              </button>
+            ) : (
+              <button type="button" className="btn" disabled={!agreed || submitting || selectedPlanId == null || blocked || !deployImage.trim()} onClick={handleDeploy}>
+                {submitting ? '部署中…' : '部署'}
+              </button>
+            )}
+          </div>
+        </div>
 
-      {step === 5 && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>步驟 5：確認</h2>
-          <dl style={{ display: 'grid', gridTemplateColumns: '120px 1fr', rowGap: 6 }}>
-            <dt>應用名稱</dt><dd>{appName || initialImage}（網址 {appName || initialImage}-‹帳號›.apps.hwyuan.uk）</dd>
-            <dt>映像</dt><dd>{initialImage}</dd>
-            <dt>方案</dt><dd>{selectedPlan ? `${selectedPlan.name}（${selectedPlan.id}）` : '—（方案資料未載入，無法部署）'}</dd>
-            <dt>執行位置</dt><dd>{dispatch ? `${poolLabel(dispatch.pool)}${dispatch.pool === 'shared' ? '，3 個可用區' : ''}` : '共享節點池（Kata microVM），3 個可用區'}</dd>
-            <dt>資源</dt><dd>{replicas} 副本 ×（{cpuVcpu} vCPU / {memMb} MiB / 暫存 {scratchGi} GiB）　自動擴縮 {autoScale ? `${asMin}–${asMax}（${asMetric === 'cpu' ? 'CPU' : '記憶體'}目標 ${asTarget}%）` : '關'}　自動搬移：{autoMove ? '開' : '關'}</dd>
-            <dt>擴縮套用</dt><dd>建立後經 PATCH 存入 run_options["autoscaling"]；可於詳情頁「擴縮與資源」預覽／套用（任務 1.43a）</dd>
-            <dt>環境變數</dt><dd>{parsed && Object.keys(parsed.env).length ? `${Object.keys(parsed.env).length} 個` : '無'}　卷：{parsed?.volumes.length ? `${parsed.volumes.length} 個` : '無'}</dd>
-            <dt>docker run</dt><dd>{parsed && !parsed.error ? `映像 ${parsed.image}${parsed.command.length ? `，命令 ${parsed.command.join(' ')}` : ''}` : '無額外參數'}</dd>
-            <dt>執行模式</dt><dd>{mode}</dd>
-            <dt>私有憑證</dt>
-            <dd>
-              {selectedRegistry
-                ? (() => {
-                    const r = registries.find((x) => x.id === selectedRegistry);
-                    return r ? `${r.name}（${r.registry_host}，secret_ref：${r.secret_ref}）` : selectedRegistry;
-                  })()
-                : '無'}
-            </dd>
-          </dl>
-          <p>
-            費用：{' '}
-            {planMonthlyDollars != null
-              ? `方案月基本價 $${planMonthlyDollars.toFixed(2)}／月（plans.yaml price_cents）；用量計費每 5 分鐘自餘額預估扣款，每小時對帳`
-              : '方案月費待定案（data/plans.yaml price_cents 為 null，任務 3.10 待 owner 確認）——此處不顯示推定數字；實際用量計費於／billing 頁顯示'}
-          </p>
-          <p>
-            餘額：{balance !== null ? formatDollars(Math.round(balance * 100)) : '—（未登入或無法取得）'}
-          </p>
-          <label>
-            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> 我已閱讀可接受使用政策
-          </label>
-          {submitError && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-              部署失敗：{submitError}
-            </p>
-          )}
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （「部署」送出 POST /v1/apps；需要已登入的 id token）
-          </p>
-        </section>
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 16 }}>
-        <button disabled={step === 1} onClick={() => setStep((s) => s - 1)}>上一步</button>
-        {step < 5 ? (
-          <button onClick={() => setStep((s) => s + 1)}>下一步</button>
-        ) : (
-          <button
-            disabled={!agreed || submitting || selectedPlanId == null}
-            title={selectedPlanId == null ? '方案資料未載入（GET /v1/plans）；無方案不能部署' : undefined}
-            onClick={handleDeploy}
-          >
-            {submitting ? '部署中…' : '部署'}
-          </button>
-        )}
+        <aside className="panel stack">
+          <h3>部署後的網址</h3>
+          <AppUrl host={hostPreview} appName={(appName || 'app').toLowerCase()} linked={false} />
+          <KV
+            rows={[
+              ['映像', <span key="i" className="mono">{deployImage}</span>],
+              ['方案', selectedPlan?.name ?? '—'],
+              ['副本', `${replicas} 個 · ${cpuVcpu} vCPU · ${memMb} MiB`],
+              ['餘額', balance !== null ? formatDollars(Math.round(balance * 100)) : '—'],
+            ]}
+          />
+        </aside>
       </div>
     </AppShell>
   );

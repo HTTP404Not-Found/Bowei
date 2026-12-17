@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import { Dialog, Empty, KV, Loading, Notice, PageHead, Section, Status, fmtDate } from '@/components/ui';
 import {
   fetchBuilds,
   fetchBuild,
@@ -13,39 +15,57 @@ import {
 } from '@/lib/api';
 
 /**
- * 映像建置頁（WORKPKG-BK3，2026-12-17；任務 2.7 前端入口網站）。
- *
- * 資料來源：
- * - 列表：GET /v1/builds（當前租戶的建置任務）
- * - 詳情：GET /v1/builds/{job_id}
- * - 建立：POST /v1/builds（repo_url 僅接受公開 GitHub HTTPS；400＝格式不符）
- * - 取消：POST /v1/builds/{job_id}:cancel（僅 queued 可取消；其餘 409）
- *
- * 狀態機（後端 models.BuildStatus）：
- * queued → building → pushing → succeeded｜failed；queued → cancelled。
- *
- * 誠實原則（無 mock）：
- * - loading／unauthorized（無 token 或 401 → 登入提示）／error／empty／data 五態。
- * - 後端 dispatch_build 為同步派工：BuildKit 已接時，POST 會阻塞到建置結束
- *   （可能超過前端 15 秒逾時——逾時不代表失敗，工作列表重新整理即見結果）。
- * - 未接 runner 時 job 維持 queued 並帶 error_message（如實顯示）。
- * - 進行中任務（queued／building／pushing）每 5 秒自動刷新列表。
+ * 映像建置：從公開 GitHub repo 建置映像並推送到平台 registry。
+ * 清單 GET /v1/builds；詳情 GET /v1/builds/{id}；建立 POST /v1/builds；取消 POST /v1/builds/{id}:cancel（僅 queued）。
+ * 狀態：queued → building → pushing → succeeded｜failed；queued → cancelled。
+ * 後端同步派工，建立請求可能超過前端逾時；逾時不代表失敗，重新整理清單即可。進行中任務每 5 秒自動刷新。
  */
 
 type Source = 'loading' | 'api' | 'unauthorized' | 'error';
 
 const ACTIVE_STATUSES = new Set(['queued', 'building', 'pushing']);
 
-function statusColor(status: string): string {
-  if (status === 'succeeded') return 'var(--ok)';
-  if (status === 'failed') return 'var(--ink)';
-  return 'var(--muted)';
+const BUILD_STATUS: Record<string, { label: string; tone: 'on' | 'busy' | 'warn' | 'down' | 'off' }> = {
+  queued: { label: '排隊中', tone: 'warn' },
+  building: { label: '建置中', tone: 'busy' },
+  pushing: { label: '推送中', tone: 'busy' },
+  succeeded: { label: '完成', tone: 'on' },
+  failed: { label: '失敗', tone: 'down' },
+  cancelled: { label: '已取消', tone: 'off' },
+};
+
+function BuildStatus({ status }: { status: string }) {
+  const s = BUILD_STATUS[status] ?? { label: status, tone: 'off' as const };
+  return <Status tone={s.tone}>{s.label}</Status>;
 }
 
-function fmtTime(iso: string | null): string {
-  if (!iso) return '—';
-  // 去毫秒、T→空白；後端回 UTC ISO 8601（如 2026-12-17T08:00:00.123456+00:00）
-  return iso.replace('T', ' ').replace(/\.\d+/, '');
+function repoShort(url: string): string {
+  return url.replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '');
+}
+
+/**
+ * 工作包 CU1：成功建置 →「以此映像部署」入口。
+ * 後端 ``image_uri``＝完整 ECR 引用（``<registry>/tenants/<ns>/<image>@<digest>``，
+ * digest 已釘選）；舊後端無此欄位時退回 ``image_name``（用戶仍需自貼 URI）。
+ */
+function deployHref(b: ApiBuild): string | null {
+  if (b.status !== 'succeeded') return null;
+  const ref = b.image_uri || b.image_name;
+  return `/deploy?image=${encodeURIComponent(ref)}`;
+}
+
+/**
+ * 工作包 CQ1：解析 GitHub subdirectory URL ``/tree/<ref>[/<path>]``。
+ * 與後端 ``services/builds.parse_github_repo_url`` 同規則（純字串）；
+ * 貼這種 URL 時自動預填「分支或標籤／建置目錄／Dockerfile 路徑」。
+ */
+const TREE_URL_RE =
+  /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/tree\/([^/]+)(?:\/((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+))?\/?$/;
+
+function parseTreeUrl(url: string): { ref: string; subpath: string | null } | null {
+  const m = TREE_URL_RE.exec(url.trim());
+  if (!m) return null;
+  return { ref: m[1], subpath: m[2] ?? null };
 }
 
 export default function BuildsPage() {
@@ -54,36 +74,57 @@ export default function BuildsPage() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  // 建立表單
   const [repoUrl, setRepoUrl] = useState('');
   const [repoRef, setRepoRef] = useState('main');
   const [context, setContext] = useState('.');
   const [dockerfile, setDockerfile] = useState('');
   const [imageName, setImageName] = useState('app');
+  const [urlHint, setUrlHint] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createMsg, setCreateMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // 詳情
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ApiBuild | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  // 取消中的 job id（避免重複送）
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [cancelMsg, setCancelMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
+  /** CQ1：貼 /tree/<ref>/<path> URL 時自動預填進階設定（使用者仍可改）。 */
+  function handleRepoUrlChange(value: string) {
+    setRepoUrl(value);
+    const parsed = parseTreeUrl(value);
+    if (!parsed) {
+      setUrlHint(null);
+      return;
+    }
+    setRepoRef(parsed.ref);
+    if (parsed.subpath) {
+      const segs = parsed.subpath.split('/');
+      if (segs[segs.length - 1].toLowerCase() === 'docker') {
+        // 末段 docker → Dockerfile 在 <subpath>/Dockerfile、context 為 repo 根
+        setContext('.');
+        setDockerfile(`${parsed.subpath}/Dockerfile`);
+        setUrlHint(`已識別 subdirectory URL（分支 ${parsed.ref}）：預填 Dockerfile＝${parsed.subpath}/Dockerfile、建置目錄＝repo 根；可在「進階設定」修改。`);
+      } else {
+        setContext(parsed.subpath);
+        setDockerfile('');
+        setUrlHint(`已識別 subdirectory URL（分支 ${parsed.ref}）：預填建置目錄＝${parsed.subpath}（Dockerfile 預設其根目錄）；可在「進階設定」修改。`);
+      }
+    } else {
+      setUrlHint(`已識別 subdirectory URL：預填分支＝${parsed.ref}；可在「進階設定」修改。`);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
-    // 未登入（無 token）→ 直接顯示登入提示，不出請求（與 /usage 一致）
     if (!getAuthToken()) {
-      setApiError('未偵測到登入 token');
       setSource('unauthorized');
       return;
     }
     (async () => {
-      setSource('loading');
       setApiError(null);
       try {
         const list = await fetchBuilds();
@@ -93,7 +134,7 @@ export default function BuildsPage() {
       } catch (e) {
         if (cancelled) return;
         setBuilds(null);
-        setApiError(e instanceof ApiError ? e.message : '未知錯誤');
+        setApiError(e instanceof Error ? e.message : '無法載入建置任務。');
         setSource(e instanceof ApiError && e.status === 401 ? 'unauthorized' : 'error');
       }
     })();
@@ -102,7 +143,6 @@ export default function BuildsPage() {
     };
   }, [reloadKey]);
 
-  // 進行中任務自動刷新（5 秒）
   const hasActive = (builds ?? []).some((b) => ACTIVE_STATUSES.has(b.status));
   useEffect(() => {
     if (!hasActive) return;
@@ -110,7 +150,6 @@ export default function BuildsPage() {
     return () => clearInterval(t);
   }, [hasActive, reload]);
 
-  // 詳情載入
   useEffect(() => {
     if (!detailId) {
       setDetail(null);
@@ -126,7 +165,7 @@ export default function BuildsPage() {
       } catch (e) {
         if (cancelled) return;
         setDetail(null);
-        setDetailError(e instanceof ApiError ? e.message : '未知錯誤');
+        setDetailError(e instanceof Error ? e.message : '無法載入詳情。');
       }
     })();
     return () => {
@@ -134,7 +173,8 @@ export default function BuildsPage() {
     };
   }, [detailId]);
 
-  async function handleCreate() {
+  async function handleCreate(e?: React.FormEvent) {
+    e?.preventDefault();
     setCreating(true);
     setCreateMsg(null);
     try {
@@ -145,20 +185,20 @@ export default function BuildsPage() {
         dockerfile: dockerfile.trim() || null,
         image_name: imageName.trim() || 'app',
       });
-      setCreateMsg({ ok: true, text: `✓ 已建立建置任務 ${job.id}（狀態：${job.status}）` });
+      setCreateMsg({ ok: true, text: `已送出建置：${repoShort(job.repo_url)}（${BUILD_STATUS[job.status]?.label ?? job.status}）。` });
       setRepoUrl('');
       reload();
-    } catch (e) {
+    } catch (err) {
       const text =
-        e instanceof ApiError
-          ? e.status === 401
-            ? '建立失敗：未登入或 token 失效（HTTP 401）。'
-            : e.status === 0
-              ? `送出逾時——後端為同步派工，工作可能仍在進行；請重新整理列表確認（${e.message}）`
-              : `建立失敗：${e.message}`
-          : '建立失敗';
+        err instanceof ApiError && err.status === 401
+          ? '登入已失效，請重新登入。'
+          : err instanceof ApiError && err.status === 0
+            ? '等待回應逾時。建置可能仍在進行，稍後看下方清單。'
+            : err instanceof Error
+              ? `建立失敗：${err.message}`
+              : '建立失敗。';
       setCreateMsg({ ok: false, text });
-      if (e instanceof ApiError && e.status === 0) reload();
+      if (err instanceof ApiError && err.status === 0) reload();
     } finally {
       setCreating(false);
     }
@@ -169,13 +209,10 @@ export default function BuildsPage() {
     setCancelMsg(null);
     try {
       await cancelBuild(jobId);
-      setCancelMsg({ ok: true, text: `✓ 已取消 ${jobId}` });
+      setCancelMsg({ ok: true, text: '已取消建置。' });
       reload();
     } catch (e) {
-      setCancelMsg({
-        ok: false,
-        text: e instanceof ApiError ? `取消失敗：${e.message}` : '取消失敗',
-      });
+      setCancelMsg({ ok: false, text: e instanceof Error ? `取消失敗：${e.message}` : '取消失敗。' });
     } finally {
       setCancelingId(null);
     }
@@ -183,157 +220,167 @@ export default function BuildsPage() {
 
   return (
     <AppShell>
-      <h1>映像建置</h1>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        從公開 GitHub repo 建置容器映像並推送至平台 registry（任務 2.7）。
-        來源：GET /v1/builds、GET /v1/builds/&#123;job_id&#125;、POST /v1/builds、
-        POST /v1/builds/&#123;job_id&#125;:cancel。
-        後端派工為同步：BuildKit 已接時建立請求會等待建置完成，可能超過 15 秒——逾時不代表失敗，重新整理列表即可看到結果。
-      </p>
+      <PageHead title="映像建置" lead="從公開的 GitHub repo 建置映像，完成後可以直接拿去部署。" />
 
-      {/* ---------- 建立 ---------- */}
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 24 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>建立建置任務</h2>
-        <p style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
-          <label>
-            repo_url（必填，公開 GitHub HTTPS）
-            <br />
-            <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" style={{ padding: 6, minWidth: 320 }} />
-          </label>
-          <label>
-            repo_ref
-            <br />
-            <input value={repoRef} onChange={(e) => setRepoRef(e.target.value)} style={{ padding: 6, width: 100 }} />
-          </label>
-          <label>
-            context
-            <br />
-            <input value={context} onChange={(e) => setContext(e.target.value)} style={{ padding: 6, width: 100 }} />
-          </label>
-          <label>
-            dockerfile（選填）
-            <br />
-            <input value={dockerfile} onChange={(e) => setDockerfile(e.target.value)} placeholder="Dockerfile" style={{ padding: 6, width: 140 }} />
-          </label>
-          <label>
-            image_name
-            <br />
-            <input value={imageName} onChange={(e) => setImageName(e.target.value)} style={{ padding: 6, width: 120 }} />
-          </label>
-          <button
-            onClick={handleCreate}
-            disabled={creating || !repoUrl.trim()}
-            style={{ border: '1px solid var(--ink)', borderRadius: 'var(--radius)', background: creating ? 'var(--mist)' : 'var(--ink)', color: 'var(--paper)', padding: '6px 16px', cursor: creating || !repoUrl.trim() ? 'not-allowed' : 'pointer' }}
+      {source === 'unauthorized' ? (
+        <Empty title="登入後使用映像建置" action={<Link href="/login" className="btn">登入</Link>}>
+          {apiError ?? undefined}
+        </Empty>
+      ) : (
+        <>
+          <Section flush>
+            <form className="panel stack" onSubmit={handleCreate}>
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="repo">GitHub repo 網址</label>
+                  <input
+                    id="repo"
+                    type="url"
+                    value={repoUrl}
+                    onChange={(e) => handleRepoUrlChange(e.target.value)}
+                    placeholder="https://github.com/org/repo（或 …/tree/main/子目錄）"
+                    spellCheck={false}
+                    required
+                  />
+                  <span className="field__hint">
+                    {urlHint ?? '目前只支援公開 repo；可直接貼 repo 或 /tree/<分支>/<路徑> 網址。'}
+                  </span>
+                </div>
+                <div className="field">
+                  <label htmlFor="image-name">映像名稱</label>
+                  <input id="image-name" value={imageName} onChange={(e) => setImageName(e.target.value)} spellCheck={false} />
+                </div>
+              </div>
+              <details className="disclosure">
+                <summary>進階設定</summary>
+                <div className="disclosure__body grid-3">
+                  <div className="field">
+                    <label htmlFor="ref">分支或標籤</label>
+                    <input id="ref" value={repoRef} onChange={(e) => setRepoRef(e.target.value)} spellCheck={false} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="ctx">建置目錄</label>
+                    <input id="ctx" value={context} onChange={(e) => setContext(e.target.value)} spellCheck={false} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="df">Dockerfile 路徑</label>
+                    <input id="df" value={dockerfile} onChange={(e) => setDockerfile(e.target.value)} placeholder="Dockerfile" spellCheck={false} />
+                  </div>
+                </div>
+              </details>
+              <div className="form-actions">
+                <button type="submit" className="btn" disabled={creating || !repoUrl.trim()}>
+                  {creating ? '送出中…' : '開始建置'}
+                </button>
+                {creating && <span className="caption muted">建置可能需要幾分鐘。</span>}
+              </div>
+              {createMsg && <Notice tone={createMsg.ok ? 'ok' : 'err'}>{createMsg.text}</Notice>}
+            </form>
+          </Section>
+
+          <Section
+            title="建置紀錄"
+            actions={
+              <>
+                {hasActive && <span className="caption muted">有建置進行中，自動更新</span>}
+                <button type="button" className="btn btn--quiet btn--small" onClick={reload}>
+                  重新整理
+                </button>
+              </>
+            }
           >
-            {creating ? '送出中（同步派工，可能較久）…' : '建立'}
-          </button>
-        </p>
-        {createMsg && (
-          <p style={{ fontSize: 13, color: createMsg.ok ? 'var(--ok)' : 'var(--ink)' }}>{createMsg.text}</p>
-        )}
-      </section>
-
-      {/* ---------- 列表 ---------- */}
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>
-          建置任務
-          {hasActive && <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>（有進行中任務，每 5 秒自動刷新）</span>}
-          {' '}
-          <button onClick={reload} style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer', fontSize: 12 }}>
-            重新整理
-          </button>
-        </h2>
-
-        {source === 'loading' && <p style={{ color: 'var(--muted)' }}>載入中…</p>}
-        {source === 'unauthorized' && (
-          <p style={{ color: 'var(--ink)', fontSize: 13 }}>
-            未登入或 token 失效（{apiError}）。請先登入再重新整理。
-          </p>
-        )}
-        {source === 'error' && (
-          <p style={{ color: 'var(--ink)', fontSize: 13 }}>
-            載入失敗：{apiError}。<button onClick={reload} style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer' }}>重試</button>
-          </p>
-        )}
-        {source === 'api' && builds && builds.length === 0 && (
-          <p style={{ color: 'var(--muted)' }}>尚無建置任務。於上方建立第一個。</p>
-        )}
-        {source === 'api' && builds && builds.length > 0 && (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>id</th>
-                <th style={{ padding: 6 }}>repo</th>
-                <th style={{ padding: 6 }}>ref</th>
-                <th style={{ padding: 6 }}>映像</th>
-                <th style={{ padding: 6 }}>狀態</th>
-                <th style={{ padding: 6 }}>建立時間</th>
-                <th style={{ padding: 6 }}>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {builds.map((b) => (
-                <tr key={b.id} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                  <td style={{ padding: 6 }}><code>{b.id.slice(0, 8)}</code></td>
-                  <td style={{ padding: 6, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b.repo_url}>{b.repo_url}</td>
-                  <td style={{ padding: 6 }}>{b.repo_ref}</td>
-                  <td style={{ padding: 6 }}>{b.image_name}</td>
-                  <td style={{ padding: 6, color: statusColor(b.status) }}>{b.status}</td>
-                  <td style={{ padding: 6 }}>{fmtTime(b.created_at)}</td>
-                  <td style={{ padding: 6 }}>
-                    <button onClick={() => setDetailId(detailId === b.id ? null : b.id)} style={{ marginRight: 8, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer' }}>
-                      {detailId === b.id ? '收合詳情' : '詳情'}
-                    </button>
-                    {b.status === 'queued' && (
-                      <button
-                        onClick={() => handleCancel(b.id)}
-                        disabled={cancelingId === b.id}
-                        style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: cancelingId === b.id ? 'wait' : 'pointer' }}
-                      >
-                        {cancelingId === b.id ? '取消中…' : '取消'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {cancelMsg && (
-          <p style={{ fontSize: 13, color: cancelMsg.ok ? 'var(--ok)' : 'var(--ink)' }}>{cancelMsg.text}</p>
-        )}
-
-        {/* ---------- 詳情 ---------- */}
-        {detailId && (
-          <div style={{ marginTop: 16, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12, background: 'var(--mist)' }}>
-            <h3 style={{ fontSize: 14, marginTop: 0 }}>詳情：{detailId}</h3>
-            {detailError && <p style={{ fontSize: 13 }}>載入詳情失敗：{detailError}</p>}
-            {!detailError && !detail && <p style={{ color: 'var(--muted)', fontSize: 13 }}>載入中…</p>}
-            {detail && (
-              <dl style={{ fontSize: 13, display: 'grid', gridTemplateColumns: '10rem 1fr', rowGap: 4, margin: 0 }}>
-                <dt style={{ color: 'var(--muted)' }}>id</dt><dd style={{ margin: 0 }}><code>{detail.id}</code></dd>
-                <dt style={{ color: 'var(--muted)' }}>tenant_id</dt><dd style={{ margin: 0 }}><code>{detail.tenant_id}</code></dd>
-                <dt style={{ color: 'var(--muted)' }}>repo_url</dt><dd style={{ margin: 0, wordBreak: 'break-all' }}>{detail.repo_url}</dd>
-                <dt style={{ color: 'var(--muted)' }}>repo_ref</dt><dd style={{ margin: 0 }}>{detail.repo_ref}</dd>
-                <dt style={{ color: 'var(--muted)' }}>context</dt><dd style={{ margin: 0 }}>{detail.context}</dd>
-                <dt style={{ color: 'var(--muted)' }}>dockerfile</dt><dd style={{ margin: 0 }}>{detail.dockerfile ?? '—'}</dd>
-                <dt style={{ color: 'var(--muted)' }}>image_name</dt><dd style={{ margin: 0 }}>{detail.image_name}</dd>
-                <dt style={{ color: 'var(--muted)' }}>狀態</dt><dd style={{ margin: 0, color: statusColor(detail.status) }}>{detail.status}</dd>
-                <dt style={{ color: 'var(--muted)' }}>image_digest</dt><dd style={{ margin: 0, wordBreak: 'break-all' }}>{detail.image_digest ?? '—'}</dd>
-                <dt style={{ color: 'var(--muted)' }}>error_message</dt><dd style={{ margin: 0, wordBreak: 'break-all' }}>{detail.error_message ?? '—'}</dd>
-                <dt style={{ color: 'var(--muted)' }}>started_at</dt><dd style={{ margin: 0 }}>{fmtTime(detail.started_at)}</dd>
-                <dt style={{ color: 'var(--muted)' }}>finished_at</dt><dd style={{ margin: 0 }}>{fmtTime(detail.finished_at)}</dd>
-                <dt style={{ color: 'var(--muted)' }}>created_at</dt><dd style={{ margin: 0 }}>{fmtTime(detail.created_at)}</dd>
-              </dl>
+            {source === 'loading' && <Loading />}
+            {source === 'error' && (
+              <Notice tone="err" action={<button type="button" className="btn btn--quiet btn--small" onClick={reload}>重試</button>}>
+                {apiError}
+              </Notice>
             )}
-          </div>
-        )}
+            {cancelMsg && <Notice tone={cancelMsg.ok ? 'ok' : 'err'}>{cancelMsg.text}</Notice>}
+            {source === 'api' && builds && builds.length === 0 && <Empty title="還沒有建置紀錄">在上方填入 repo 網址開始第一次建置。</Empty>}
+            {source === 'api' && builds && builds.length > 0 && (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Repo</th>
+                      <th>映像</th>
+                      <th>狀態</th>
+                      <th>開始時間</th>
+                      <th className="actions">
+                        <span className="sr-only">操作</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {builds.map((b) => (
+                      <tr key={b.id}>
+                        <td>
+                          <span className="table__main mono" title={b.repo_url}>
+                            {repoShort(b.repo_url)}
+                          </span>
+                          <span className="table__sub">{b.repo_ref}</span>
+                        </td>
+                        <td className="mono">{b.image_name}</td>
+                        <td>
+                          <BuildStatus status={b.status} />
+                          {b.error_message && <span className="table__sub text-down">{b.error_message}</span>}
+                        </td>
+                        <td className="nowrap tnum">{fmtDate(b.created_at)}</td>
+                        <td className="actions">
+                          <button type="button" className="linkbtn" onClick={() => setDetailId(b.id)}>
+                            詳情
+                          </button>
+                          {deployHref(b) && (
+                            <Link href={deployHref(b)!} className="linkbtn">
+                              以此映像部署
+                            </Link>
+                          )}
+                          {b.status === 'queued' && (
+                            <button type="button" className="linkbtn linkbtn--danger" onClick={() => handleCancel(b.id)} disabled={cancelingId === b.id}>
+                              {cancelingId === b.id ? '取消中…' : '取消'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+        </>
+      )}
 
-        <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 0 }}>
-          （來源：GET /v1/builds；详情：GET /v1/builds/&#123;job_id&#125;；建立：POST /v1/builds；
-          取消：POST /v1/builds/&#123;job_id&#125;:cancel——僅 queued 可取消，其餘狀態回 409 如實顯示）
-        </p>
-      </section>
+      {detailId && (
+        <Dialog title="建置詳情" onClose={() => setDetailId(null)}>
+          {detailError && <Notice tone="err">{detailError}</Notice>}
+          {!detailError && !detail && <Loading />}
+          {detail && (
+            <KV
+              rows={[
+                ['狀態', <BuildStatus key="s" status={detail.status} />],
+                ['Repo', <span key="r" className="mono">{detail.repo_url}</span>],
+                ['分支或標籤', detail.repo_ref],
+                ['建置目錄', <span key="c" className="mono">{detail.context}</span>],
+                ['Dockerfile', <span key="d" className="mono">{detail.dockerfile ?? 'Dockerfile'}</span>],
+                ['映像名稱', <span key="i" className="mono">{detail.image_name}</span>],
+                ['Digest', detail.image_digest ? <span key="g" className="mono">{detail.image_digest}</span> : '—'],
+                ['映像引用', detail.image_uri ? <span key="u" className="mono">{detail.image_uri}</span> : '—'],
+                ['錯誤訊息', detail.error_message ?? '—'],
+                ['開始', fmtDate(detail.started_at)],
+                ['結束', fmtDate(detail.finished_at)],
+              ]}
+            />
+          )}
+          {detail?.status === 'succeeded' && deployHref(detail) && (
+            <div className="form-actions">
+              <Link href={deployHref(detail)!} className="btn">
+                以此映像部署
+              </Link>
+            </div>
+          )}
+        </Dialog>
+      )}
     </AppShell>
   );
 }

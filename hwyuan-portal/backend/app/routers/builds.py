@@ -14,11 +14,29 @@ from sqlalchemy.orm import Session
 
 from app.auth import CurrentPrincipal
 from app.db import get_db
-from app.models import AuditLog, BuildJob, Tenant
+from app.models import AuditLog, BuildJob, BuildStatus, Tenant
 from app.schemas import BuildCreate, BuildOut
 from app.services import builds as build_svc
+from app.services import image_mirror
 
 router = APIRouter(prefix="/v1/builds", tags=["builds"])
+
+
+def _build_out(job: BuildJob, tenant: Tenant) -> BuildOut:
+    """BuildOut＋工作包 CU1 的 ``image_uri``（成功且已锁定 digest 时）。
+
+    ``<ECR registry>/tenants/<tenant.namespace>/<image_name>@<digest>`` ——
+    前端「以此映像部署」入口直接用此值带进 /deploy?image=…，部署时 digest
+    已钉选（与集群 VAP ``tenant-image-source`` 准入形一致）。
+    """
+    out = BuildOut.model_validate(job)
+    if job.status == BuildStatus.SUCCEEDED and job.image_digest:
+        registry = image_mirror.ecr_host()
+        out.image_uri = (
+            f"{registry}/tenants/{tenant.namespace}/{job.image_name}"
+            f"@{job.image_digest}"
+        )
+    return out
 
 
 def _get_tenant_for(principal, db: Session) -> Tenant:
@@ -71,7 +89,7 @@ def create_build(
     )
     db.commit()
     job = build_svc.dispatch_build(db, job)
-    return job
+    return _build_out(job, tenant)
 
 
 @router.get("", response_model=list[BuildOut])
@@ -80,12 +98,13 @@ def list_builds(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return (
+    jobs = (
         db.query(BuildJob)
         .filter(BuildJob.tenant_id == tenant.id)
         .order_by(BuildJob.created_at)
         .all()
     )
+    return [_build_out(j, tenant) for j in jobs]
 
 
 @router.get("/{job_id}", response_model=BuildOut)
@@ -95,7 +114,7 @@ def get_build(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return _get_job(db, tenant, job_id)
+    return _build_out(_get_job(db, tenant, job_id), tenant)
 
 
 @router.post("/{job_id}:cancel", response_model=BuildOut)
@@ -119,4 +138,4 @@ def cancel_build(
         )
     )
     db.commit()
-    return job
+    return _build_out(job, tenant)

@@ -12,6 +12,7 @@ queued -> cancelled is allowed only before pickup.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -19,12 +20,51 @@ from sqlalchemy.orm import Session
 
 from app.models import BuildJob, BuildStatus
 
-# Public GitHub HTTPS URLs only (task scope: 公共 GitHub).
-_GITHUB_RE = re.compile(
-    r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?(\.git)?$"
+# 公共 GitHub HTTPS URL（task scope: 公共 GitHub）。工作包 CQ1：除 repo 根
+# URL 外，也接受 GitHub 網頁的 subdirectory URL ``/tree/<ref>[/<path>]``
+# （使用者常直接貼瀏覽器網址列的位址）；register_build 會解析並正規化。
+_ORG_REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+_GITHUB_REPO_RE = re.compile(
+    rf"^(https://github\.com/{_ORG_REPO}(?:\.git)?)/?$"
+)
+# /tree/<ref>[/<path>]：ref 非空；path 為斜線分隔的白名單字元段（可多層）。
+_GITHUB_TREE_RE = re.compile(
+    rf"^(https://github\.com/{_ORG_REPO}(?:\.git)?)/tree/"
+    r"([^/]+)(?:/((?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+))?/?$"
 )
 
 _build_runner: Callable[[BuildJob], None] | None = None
+
+
+@dataclass(frozen=True)
+class ParsedRepoUrl:
+    """解析後的 GitHub repo 位址三要素。
+
+    - ``repo_url``：repo 根（``https://github.com/<org>/<repo>``，保留原样
+      的 ``.git`` 後綴——git clone 兩者都吃）。
+    - ``ref``：``/tree/<ref>`` 的分支／標籤；repo 根 URL 時為 None。
+    - ``subpath``：``/tree/<ref>/<path>`` 的子目錄（repo 根相對路徑）；
+      無子目錄時為 None。
+    """
+
+    repo_url: str
+    ref: str | None
+    subpath: str | None
+
+
+def parse_github_repo_url(url: str) -> ParsedRepoUrl | None:
+    """解析公共 GitHub HTTPS URL；不合法回 None（零網路、純字串）。"""
+    url = (url or "").strip()
+    m = _GITHUB_TREE_RE.match(url)
+    if m:
+        ref, subpath = m.group(2), m.group(3)
+        if ".." in ref.split("/") or (subpath and ".." in subpath.split("/")):
+            return None
+        return ParsedRepoUrl(repo_url=m.group(1), ref=ref, subpath=subpath)
+    m = _GITHUB_REPO_RE.match(url)
+    if m:
+        return ParsedRepoUrl(repo_url=m.group(1), ref=None, subpath=None)
+    return None
 
 
 def set_build_runner(runner: Callable[[BuildJob], None] | None) -> None:
@@ -33,12 +73,21 @@ def set_build_runner(runner: Callable[[BuildJob], None] | None) -> None:
 
 
 def validate_repo_url(url: str) -> str | None:
-    """Return an error message, or None when the URL is acceptable."""
+    """Return an error message, or None when the URL is acceptable.
+
+    工作包 CQ1：接受 ``https://github.com/<org>/<repo>``（可含 ``.git``／尾斜線）
+    與 ``https://github.com/<org>/<repo>/tree/<ref>[/<path>]``。
+    """
     url = (url or "").strip()
     if not url:
         return "repo URL 不可為空"
-    if not _GITHUB_RE.match(url):
-        return f"僅支援公共 GitHub HTTPS URL（https://github.com/<org>/<repo>）：{url}"
+    if parse_github_repo_url(url) is None:
+        return (
+            "僅支援公共 GitHub HTTPS URL"
+            "（https://github.com/<org>/<repo>，可含 .git；"
+            "或 https://github.com/<org>/<repo>/tree/<ref>[/<path>]）："
+            f"{url}"
+        )
     return None
 
 
@@ -51,20 +100,35 @@ def register_build(
     *,
     tenant_id: str,
     repo_url: str,
-    repo_ref: str = "main",
-    context: str = ".",
+    repo_ref: str | None = None,
+    context: str | None = None,
     dockerfile: str | None = None,
     image_name: str = "app",
 ) -> BuildJob:
-    err = validate_repo_url(repo_url)
-    if err:
-        raise ValueError(err)
+    parsed = parse_github_repo_url(repo_url)
+    if parsed is None:
+        raise ValueError(validate_repo_url(repo_url) or f"repo URL 格式不合法：{repo_url}")
+    # ref：呼叫端明確給的優先；否則用 URL /tree/<ref>；再否则 main。
+    ref = (repo_ref or "").strip() or parsed.ref or "main"
+    # context／dockerfile：呼叫端明確給的優先；否則從 URL 子目錄推導：
+    # - …/tree/<ref>/docker（末段為 docker）→ Dockerfile 在 <subpath>/Dockerfile，
+    #   context 為 repo 根（此類 repo 慣例：build -f docker/Dockerfile .）。
+    # - 其他子目錄 → 子目錄即 context，Dockerfile 預設其根目錄的 Dockerfile。
+    ctx = (context or "").strip()
+    df = (dockerfile or "").strip() or None
+    if parsed.subpath and not ctx:
+        last = parsed.subpath.rstrip("/").rsplit("/", 1)[-1]
+        if last.lower() == "docker":
+            ctx = "."
+            df = df or f"{parsed.subpath}/Dockerfile"
+        else:
+            ctx = parsed.subpath
     job = BuildJob(
         tenant_id=tenant_id,
-        repo_url=repo_url.strip(),
-        repo_ref=repo_ref or "main",
-        context=context or ".",
-        dockerfile=dockerfile,
+        repo_url=parsed.repo_url,
+        repo_ref=ref,
+        context=ctx or ".",
+        dockerfile=df,
         image_name=image_name or "app",
         status=BuildStatus.QUEUED,
     )

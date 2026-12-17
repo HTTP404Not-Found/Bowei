@@ -18,7 +18,14 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["v1"]
-        operations: ["CREATE", "UPDATE"]
+        # X4（2026-12-17）：UPDATE 移除。根因：scheduler 在 CREATE 之後以 UPDATE
+        # 寫入 spec.nodeName，本政策的「不得設定 nodeName」等 validation 對已排程
+        # pod 必然失敗 → 任何對已排程 pod 的 UPDATE（含 kube-controller-manager /
+        # GC 移除 metadata.finalizers 的 patch）都被 Deny，pod 卡 Terminating
+        # （實例：t-ua9--argowave 的 seeder-cx4lq / seeder-d29cg / seeder-jj4gb）。
+        # 本政策檢查的欄位（runtimeClassName、nodeSelector、nodeName）在 pod 上皆為
+        # 不可變欄位，CREATE 時檢查即可完整涵蓋，UPDATE 無額外防護意義。
+        operations: ["CREATE"]
         resources: ["pods"]
   variables:
     - name: tier
@@ -26,12 +33,18 @@ spec:
     - name: tenant
       expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tenant']"
   validations:
-    # 共享池：runtimeClassName 必須為 kata（或不得指定，由 Kyverno mutate 注入）
+    # 共享池：runtimeClassName 必須為 kata — BZ3（2026-12-17）fail-closed：
+    # 舊規則只擋「指定了非 kata」，未指定 runtimeClassName 的 Pod 會放行
+    # （Kyverno shared-pool-mutate-cel 注入失敗或政策缺失時，租戶 Pod 會以 runc
+    # 執行，VM 隔離靜默失效）。新規則：tier=shared 必須 runtimeClassName == 'kata'，
+    # 未指定 → 拒。正常路徑：Kyverno mutating webhook 先注入 kata（先於本政策執行）；
+    # 本規則是 API server 級最後防線，不依賴 Kyverno 存活。
+    # （專屬池為另一條規則：不得自行指定 runtimeClassName，見下）
     - expression: >-
-        !(variables.tier == 'shared' &&
-          has(object.spec.runtimeClassName) &&
-          object.spec.runtimeClassName != 'kata')
-      message: "共享池 Pod 的 runtimeClassName 必須為 kata，不得自行指定"
+        variables.tier != 'shared' ||
+        (has(object.spec.runtimeClassName) &&
+         object.spec.runtimeClassName == 'kata')
+      message: "共享池（tier=shared）Pod 必須設定 runtimeClassName=kata（未指定或指定其他 → 拒；BZ3 fail-closed）"
     # 專屬池：不得自行指定 runtimeClassName（tier 計算值由平台決定）[推定：專屬池預設 runc]
     - expression: >-
         !(variables.tier == 'dedicated' && has(object.spec.runtimeClassName))

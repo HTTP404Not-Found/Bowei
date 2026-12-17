@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
-import StatusBadge from '@/components/StatusBadge';
-import CostPreview from '@/components/CostPreview';
-import type { AppStatus } from '@/lib/types';
+import AppState from '@/components/AppState';
+import UsageCurve from '@/components/UsageCurve';
+import { LogViewer, TerminalPanel, type TermLine } from '@/components/Console';
+import { AppUrl, Empty, KV, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import { openSseStream, type SseMessage } from '@/lib/sse';
 import {
   fetchApp,
@@ -18,6 +19,7 @@ import {
   fetchQuotaLimits,
   fetchAppLogs,
   attachApp,
+  fetchAppEvents,
   restartApp,
   runJob,
   wsUrl,
@@ -26,53 +28,57 @@ import {
   type ApiApp,
   type ApiUsageApp,
   type ApiAppMetricsOut,
-  type BackendAppStatus,
   type PreviewOut,
   type QuotaCheck,
   type PlanLimits,
 } from '@/lib/api';
-import UsageCurve from '@/components/UsageCurve';
 
 /**
- * 應用詳情頁（任務 1.43／1.43a／1.43d／IL）：
- * - 概覽：GET /v1/apps/{id}（404→找不到、401→登入提示、其他→錯誤提示；不用示意資料）；刪除走 DELETE。
- *   用量：GET /v1/usage/summary?app_id=（實際計量聚合；即時 CPU 曲線後端無端點）。
- * - 擴縮與資源（1.43a／1.53）：POST /v1/apps/{id}:preview 顯示費用變化與配額檢查，
- *   套用走 PATCH /v1/apps/{id}；HPA／rebalance 亦可經 PATCH 修改（後端已接受）。
- * - 日誌／終端／attach（1.40／IL）：WebSocket /v1/apps/{id}/logs 與
- *   /v1/apps/{id}/terminal（backend/app/routers/streams.py）；另有
- *   GET /v1/apps/{id}/logs REST 快照與 POST /v1/apps/{id}/attach（真實端點；
- *   真實 k8s exec 未接線前 attach 回 501，前端如實顯示後端 detail）。
- * - 設定／事件（1.43d）：SSE GET /v1/events/stream（租戶自有事件，
- *   已去除節點名稱等敏感欄位）；以 lib/sse.ts 的 fetch 串流實作
- *   （EventSource 無法帶 Authorization header）。
- * - 重啟／執行 job：工作包 V4 已接真集群操作（POST :restart＝kubectl rollout
- *   restart／刪 pod 重建並驗證 pod UID 換新；POST :run-job＝真建 K8s Job 並
- *   輪詢狀態；backend/app/services/k8s_app_ops.py）。
+ * 應用詳情：
+ * - 概覽：GET /v1/apps/{id}；本月用量 GET /v1/usage/summary?app_id=；重啟 POST :restart；一次性工作 POST :run-job
+ * - 擴縮與資源：POST :preview 看費用與配額，PATCH /v1/apps/{id} 套用；自動擴縮與自動搬移同樣經 PATCH
+ * - 用量：GET /v1/apps/{id}/metrics?days=（計費週期聚合，不是即時指標）
+ * - 日誌與終端：WS /v1/apps/{id}/logs、/terminal；REST 快照 GET /logs；attach POST /attach
+ * - 事件與設定：SSE GET /v1/events/stream；刪除 DELETE /v1/apps/{id}
  */
 
-/** 後端 AppStatus → 前端 ui-plan §4.4 枚舉；無法對應者顯示原始字串。 */
-const STATUS_MAP: Partial<Record<BackendAppStatus, AppStatus>> = {
-  creating: 'deploying',
-  running: 'running',
-  error: 'failed',
+const TABS = [
+  { key: 'overview', label: '概覽' },
+  { key: 'scaling', label: '擴縮與資源' },
+  { key: 'metrics', label: '用量' },
+  { key: 'logs', label: '日誌與終端' },
+  { key: 'settings', label: '事件與設定' },
+];
+
+const MODE_LABEL: Record<string, string> = {
+  service: '常駐服務',
+  job: '一次性工作',
+  interactive: '互動式',
 };
 
-/**
- * 自動擴縮／自動搬移面板（任務 1.43a／1.53）。
- *
- * 後端 PATCH /v1/apps/{id}（AppUpdate）已接受 autoscaling（enabled／min_replicas／
- * max_replicas，存入 run_options["autoscaling"]）與 rebalance: bool（任務 1.53 DoD），
- * 因此本面板可編輯並送出；:preview 在 HPA 開啟時會拒絕手動副本數調整，
- * 後端 PATCH 亦有相同 guard（400「HPA 已開啟，不接受手動副本數調整」）。
- */
+const RESOURCE_LABEL: Record<string, string> = {
+  replicas: '副本數',
+  apps: '應用數',
+  cpu: 'CPU',
+  cpu_millicores: 'CPU（millicores）',
+  memory: '記憶體',
+  memory_mb: '記憶體（MiB）',
+  storage: '儲存空間',
+};
+
+const JOB_PHASE: Record<string, string> = {
+  Succeeded: '已完成',
+  Failed: '失敗',
+  Running: '執行中',
+  Pending: '等待中',
+};
+
+/** 自動擴縮與自動搬移設定（PATCH /v1/apps/{id}：autoscaling、rebalance）。 */
 function AutoScalingPanel({
   runOptions,
   onSave,
 }: {
   runOptions?: ApiApp['run_options'];
-  // 工作包 IL 已於呼叫端接線 onSave={saveAutoScaling}（PATCH /v1/apps/{id} autoscaling／rebalance）。
-  // 保留為可選係防禦性設計：未提供時送出按鈕停用，不影響既有渲染。
   onSave?: (patch: { autoscaling: { enabled: boolean; min_replicas?: number; max_replicas?: number }; rebalance: boolean }) => Promise<void>;
 }) {
   const auto = runOptions?.autoscaling;
@@ -97,54 +103,54 @@ function AutoScalingPanel({
         autoscaling: { enabled, min_replicas: minReplicas, max_replicas: maxReplicas },
         rebalance: allowRebalance,
       });
-      setOk('✓ 已送出（PATCH /v1/apps/{id}：autoscaling／rebalance）');
+      setOk('已儲存自動調整設定。');
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : '未知錯誤');
+      setError(e instanceof Error ? e.message : '儲存失敗，請稍後再試。');
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div style={{ background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12, margin: '8px 0' }}>
-      <p style={{ margin: 0, fontSize: 14 }}>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          自動擴縮（HPA）
-        </label>
-        {enabled && (
-          <span style={{ marginLeft: 12, fontSize: 13, color: 'var(--ink)' }}>
-            最少{' '}
-            <input type="number" min={1} max={20} value={minReplicas} onChange={(e) => setMinReplicas(Number(e.target.value) || 1)} style={{ width: 56 }} />
-            ／最多{' '}
-            <input type="number" min={1} max={20} value={maxReplicas} onChange={(e) => setMaxReplicas(Number(e.target.value) || 20)} style={{ width: 56 }} />
-            {' '}副本
-            {auto?.target_utilization != null && <span>，CPU 目標 {auto.target_utilization}%（唯讀）</span>}
-          </span>
-        )}
-      </p>
-      <p style={{ margin: '6px 0 0', fontSize: 14 }}>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <input type="checkbox" checked={allowRebalance} onChange={(e) => setAllowRebalance(e.target.checked)} />
-          允許自動搬移（rebalance）
-        </label>
-      </p>
-      <p style={{ margin: '8px 0 0', display: 'flex', gap: 12, alignItems: 'center' }}>
-        <button onClick={handleSave} disabled={saving || !onSave} title={onSave ? undefined : 'onSave 尚未接線（PATCH /v1/apps/{id} autoscaling）'} style={{ background: onSave ? 'var(--link)' : 'var(--muted)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '6px 14px', cursor: saving || !onSave ? 'not-allowed' : 'pointer' }}>
-          {saving ? '送出中…' : '儲存 HPA／rebalance 設定'}
-        </button>
-        {ok && <span style={{ color: 'var(--ok)', fontSize: 13 }}>{ok}</span>}
-      </p>
-      {error && (
-        <p style={{ margin: '6px 0 0', color: 'var(--ink)', fontSize: 13 }}>
-          {error}
-          {enabled && error.includes('HPA') ? '（HPA 開啟時後端拒絕手動副本數調整；請先關閉 HPA 再改副本）' : ''}
-        </p>
+    <div className="stack">
+      <label className="check">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        依流量自動增減副本
+      </label>
+      {enabled && (
+        <div className="grid-3">
+          <div className="field">
+            <label htmlFor="hpa-min">最少副本</label>
+            <input id="hpa-min" type="number" min={1} max={20} value={minReplicas} onChange={(e) => setMinReplicas(Number(e.target.value) || 1)} />
+          </div>
+          <div className="field">
+            <label htmlFor="hpa-max">最多副本</label>
+            <input id="hpa-max" type="number" min={1} max={20} value={maxReplicas} onChange={(e) => setMaxReplicas(Number(e.target.value) || 20)} />
+          </div>
+          {auto?.target_utilization != null && (
+            <div className="field">
+              <span className="field__label">CPU 目標使用率</span>
+              <span>{auto.target_utilization}%</span>
+            </div>
+          )}
+        </div>
       )}
-      <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 12 }}>
-        來源：PATCH /v1/apps/&#123;id&#125;（AppUpdate 已接受 autoscaling／rebalance，任務 1.53）；
-        HPA 設定存入 run_options["autoscaling"]，與 :preview／reconciler 讀取的 shape 一致。
-      </p>
+      <label className="check">
+        <input type="checkbox" checked={allowRebalance} onChange={(e) => setAllowRebalance(e.target.checked)} />
+        允許平台在節點維護時自動搬移副本
+      </label>
+      <div className="form-actions">
+        <button type="button" className="btn btn--ghost" onClick={handleSave} disabled={saving || !onSave}>
+          {saving ? '儲存中…' : '儲存自動調整設定'}
+        </button>
+      </div>
+      {ok && <Notice tone="ok">{ok}</Notice>}
+      {error && (
+        <Notice tone="err">
+          {error}
+          {enabled && /HPA/.test(error) ? ' 開啟自動擴縮時不能手動改副本數，請先關閉。' : ''}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -201,22 +207,23 @@ export default function AppDetailPage() {
   const [logError, setLogError] = useState<string | null>(null);
   const logWsRef = useRef<WebSocket | null>(null);
 
-  // 網頁終端（1.40：WS /v1/apps/{id}/terminal；骨架為受控 echo）
-  const [termLines, setTermLines] = useState<string[]>([]);
+  // 網頁終端（WS /v1/apps/{id}/terminal；CE1：真實 k8s exec，Enter 送 CR）
+  const [termLines, setTermLines] = useState<TermLine[]>([]);
+  const [termTarget, setTermTarget] = useState<string | null>(null);
   const [termState, setTermState] = useState<'off' | 'connecting' | 'open' | 'closed' | 'error'>('off');
   const [termInput, setTermInput] = useState('');
   const termWsRef = useRef<WebSocket | null>(null);
 
   // attach（IL：POST /v1/apps/{id}/attach 真實端點；mock backend 回 501）
   const [attachState, setAttachState] = useState<'off' | 'calling'>('off');
-  const [attachMsg, setAttachMsg] = useState<string | null>(null);
+  const [attachMsg, setAttachMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // 工作包 V4：:restart／:run-job 真集群操作
   const [restartState, setRestartState] = useState<'off' | 'calling'>('off');
-  const [restartMsg, setRestartMsg] = useState<string | null>(null);
+  const [restartMsg, setRestartMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [jobCmd, setJobCmd] = useState('');
   const [jobState, setJobState] = useState<'off' | 'calling'>('off');
-  const [jobMsg, setJobMsg] = useState<string | null>(null);
+  const [jobMsg, setJobMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // 日誌 REST 快照（IL：GET /v1/apps/{id}/logs）
   const [snapshotState, setSnapshotState] = useState<'off' | 'loading'>('off');
@@ -231,7 +238,7 @@ export default function AppDetailPage() {
       setMemMb(a.memory_mb);
       setSource('api');
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '未知錯誤';
+      const msg = e instanceof Error ? e.message : '無法載入應用。';
       setApiError(msg);
       // 去 mock（WORKPKG-RB2）：404→找不到；401→未登入；其他→錯誤
       if (e instanceof ApiError && e.status === 404) {
@@ -261,7 +268,7 @@ export default function AppDetailPage() {
       } catch (e) {
         if (cancelled) return;
         setUsage(null);
-        setUsageError(e instanceof ApiError ? e.message : '未知錯誤');
+        setUsageError(e instanceof Error ? e.message : '讀不到用量。');
       }
     })();
     return () => {
@@ -284,7 +291,7 @@ export default function AppDetailPage() {
       } catch (e) {
         if (cancelled) return;
         setMetrics(null);
-        setMetricsError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setMetricsError(e instanceof Error ? e.message : '讀不到用量。');
       } finally {
         if (!cancelled) setMetricsLoading(false);
       }
@@ -327,6 +334,7 @@ export default function AppDetailPage() {
   const openLogs = useCallback(() => {
     closeLogs();
     setLogError(null);
+    setSnapshotMsg(null);
     setLogLines([]);
     setLogState('connecting');
     const ws = new WebSocket(wsUrl(`/v1/apps/${encodeURIComponent(id)}/logs?tail=100&follow=true`));
@@ -356,7 +364,7 @@ export default function AppDetailPage() {
         } else if (frame.type === 'stream_end') {
           setLogState('ended');
         } else if (frame.type === 'error') {
-          setLogError(frame.detail ?? '日誌串流錯誤');
+          setLogError(frame.detail ?? '日誌串流發生錯誤。');
           setLogState('error');
         }
       } catch {
@@ -365,19 +373,19 @@ export default function AppDetailPage() {
     };
     ws.onerror = () => {
       setLogState('error');
-      setLogError('WebSocket 連線失敗（未登入、非本租戶或應用不存在時後端以 4401／4403／4404 拒絕握手）');
+      setLogError('連不上日誌串流。請確認已登入，且這個應用屬於你。');
     };
     ws.onclose = (ev) => {
       if (logWsRef.current !== ws) return; // 已被主動關閉
       logWsRef.current = null;
       setLogState((prev) => (prev === 'open' ? 'ended' : 'error'));
-      if (ev.code === 4401) setLogError('未認證（WS close 4401）：請先登入取得 token');
-      else if (ev.code === 4403) setLogError('無權訪問此應用（4403）');
-      else if (ev.code === 4404) setLogError('應用不存在（4404）');
+      if (ev.code === 4401) setLogError('登入已失效，請重新登入。');
+      else if (ev.code === 4403) setLogError('你沒有這個應用的權限。');
+      else if (ev.code === 4404) setLogError('找不到這個應用。');
     };
   }, [id, closeLogs]);
 
-  // ---------- 網頁終端（WS /v1/apps/{id}/terminal；V4：hello 幀標記真 exec／mock） ----------
+  // ---------- 網頁終端（WS /v1/apps/{id}/terminal；CE1：只認真實 exec，無模擬分支） ----------
   const closeTerminal = useCallback(() => {
     const ws = termWsRef.current;
     termWsRef.current = null;
@@ -395,6 +403,7 @@ export default function AppDetailPage() {
   const openTerminal = useCallback(() => {
     closeTerminal();
     setTermLines([]);
+    setTermTarget(null);
     setTermState('connecting');
     const ws = new WebSocket(wsUrl(`/v1/apps/${encodeURIComponent(id)}/terminal?cols=80&rows=24`));
     termWsRef.current = ws;
@@ -412,44 +421,62 @@ export default function AppDetailPage() {
           error?: string;
         };
         if (frame.type === 'hello') {
-          // 工作包 V4：hello 幀带 exec 模式標記（kubernetes＝真 exec；mock＝受控回顯）
-          const execLabel =
-            frame.exec === 'kubernetes'
-              ? `真實 k8s exec（pod ${frame.pod ?? '?'}）`
-              : `mock echo（真 exec 未接線${frame.error ? `：${frame.error}` : ''}）`;
+          // CE1：只認真實 exec（exec === 'kubernetes'）；不再顯示「模擬終端」。
+          const real = frame.exec === 'kubernetes';
+          setTermTarget(real ? frame.pod ?? null : null);
           setTermLines((prev) => [
             ...prev,
-            `# 已連線（${execLabel}；pty ${frame.pty?.cols ?? 80}×${frame.pty?.rows ?? 24}）`,
+            {
+              kind: 'sys',
+              text: real
+                ? `已連線到 ${frame.pod ?? '容器'}（真實容器 shell）`
+                : '後端未提供真實容器終端，已停止。',
+            },
           ]);
+          if (!real) {
+            setTermState('error');
+            try {
+              ws.close();
+            } catch {
+              /* ignore */
+            }
+          }
         } else if (frame.type === 'output') {
-          setTermLines((prev) => [...prev, ...(frame.data ?? '').split('\n')].slice(-200));
+          const out = (frame.data ?? '')
+            .replace(/\n$/, '')
+            .split('\n')
+            .map((t) => ({ kind: 'out' as const, text: t }));
+          setTermLines((prev) => [...prev, ...out].slice(-400));
         } else if (frame.type === 'closed') {
           setTermState('closed');
-          setTermLines((prev) => [...prev, `# 終端已關閉（${frame.reason ?? ''}）`]);
+          setTermLines((prev) => [...prev, { kind: 'sys', text: '連線已結束。' }]);
         } else if (frame.type === 'error') {
-          setTermLines((prev) => [...prev, `# 錯誤：${frame.detail ?? '未知'}`]);
+          setTermLines((prev) => [...prev, { kind: 'err', text: frame.detail ?? '發生錯誤。' }]);
         }
       } catch {
         /* 非 JSON frame：忽略 */
       }
     };
-    ws.onerror = () =>
+    ws.onerror = () => {
       setTermState('error');
+      setTermLines((prev) => [...prev, { kind: 'err', text: '連不上終端。請確認應用正在執行。' }]);
+    };
     ws.onclose = (ev) => {
       if (termWsRef.current !== ws) return;
       termWsRef.current = null;
       setTermState((prev) => (prev === 'open' ? 'closed' : 'error'));
-      if (ev.code === 4401) setTermLines((prev) => [...prev, '# 未認證（4401）：請先登入']);
-      else if (ev.code === 4403) setTermLines((prev) => [...prev, '# 無權訪問此應用（4403）']);
-      else if (ev.code === 4404) setTermLines((prev) => [...prev, '# 應用不存在（4404）']);
+      if (ev.code === 4401) setTermLines((prev) => [...prev, { kind: 'err', text: '登入已失效，請重新登入。' }]);
+      else if (ev.code === 4403) setTermLines((prev) => [...prev, { kind: 'err', text: '你沒有這個應用的權限。' }]);
+      else if (ev.code === 4404) setTermLines((prev) => [...prev, { kind: 'err', text: '找不到這個應用。' }]);
     };
   }, [id, closeTerminal]);
 
   function sendTerminal() {
     const ws = termWsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || !termInput.trim()) return;
-    ws.send(JSON.stringify({ type: 'stdin', data: termInput }));
-    setTermLines((prev) => [...prev, `$ ${termInput}`]);
+    // CE1：PTY 需要 CR（\r）才會提交指令執行；回顯由 PTY 本身完成，
+    // 前端不再另加本地 cmd 行（避免指令顯示兩次）。
+    ws.send(JSON.stringify({ type: 'stdin', data: `${termInput}\r` }));
     setTermInput('');
   }
 
@@ -459,17 +486,16 @@ export default function AppDetailPage() {
     setSnapshotMsg(null);
     try {
       const snap = await fetchAppLogs(id, { tail: 100 });
-      setLogLines(
-        snap.lines.map((l) => ({ ts: l.timestamp, stream: l.stream, line: l.line })).slice(-500),
-      );
-      setSnapshotMsg(`✓ 快照完成：${snap.count} 行（GET /v1/apps/{id}/logs?tail=100）`);
+      setLogLines(snap.lines.map((l) => ({ ts: l.timestamp, stream: l.stream, line: l.line })).slice(-500));
+      setLogError(null);
+      setSnapshotMsg(`已讀取最近 ${snap.count} 行。`);
     } catch (e) {
-      setSnapshotMsg(
-        e instanceof ApiError
-          ? e.status === 502
-            ? `kubectl 日誌讀取失敗（HTTP 502）：${e.detail}`
-            : `快照失敗：${e.message}`
-          : '未知錯誤',
+      setLogError(
+        e instanceof ApiError && e.status === 502
+          ? '暫時讀不到容器日誌，請稍後再試。'
+          : e instanceof Error
+            ? e.message
+            : '讀取失敗。',
       );
     } finally {
       setSnapshotState('off');
@@ -481,22 +507,18 @@ export default function AppDetailPage() {
     setAttachState('calling');
     setAttachMsg(null);
     try {
-      const res = await attachApp(id);
-      setAttachMsg(`✓ attach 成功（attached=${res.attached}；POST /v1/apps/{id}/attach）`);
+      await attachApp(id);
+      setAttachMsg({ ok: true, text: '已連到主程序。' });
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 501) {
-          setAttachMsg(`後端已受理並寫入 audit（app.attach），但 mock backend 的 attach 未接真 exec（HTTP 501）；真互動請用上方網頁終端：${e.detail}`);
-        } else if (e.status === 400) {
-          setAttachMsg(`attach 僅限 interactive 模式應用（HTTP 400）：${e.detail}`);
-        } else if (e.status === 401 || e.status === 403 || e.status === 404) {
-          setAttachMsg(`無法 attach（HTTP ${e.status}）：${e.detail}`);
-        } else {
-          setAttachMsg(`attach 失敗（HTTP ${e.status}）：${e.detail}`);
-        }
-      } else {
-        setAttachMsg('未知錯誤');
-      }
+      const text =
+        e instanceof ApiError && e.status === 501
+          ? '目前無法連到主程序，請改用終端。'
+          : e instanceof ApiError && e.status === 400
+            ? '只有互動式應用可以連到主程序。'
+            : e instanceof Error
+              ? e.message
+              : '連接失敗。';
+      setAttachMsg({ ok: false, text });
     } finally {
       setAttachState('off');
     }
@@ -508,19 +530,19 @@ export default function AppDetailPage() {
     setRestartMsg(null);
     try {
       const res = await restartApp(id);
-      const c = res.cluster;
-      const clusterInfo = c
-        ? `；真集群：${c.method}${c.deployment ? `（deployment ${c.deployment}）` : ''}，pod UID ${
-            c.pods_before.map((p) => p.uid.slice(0, 8)).join('、') || '—'
-          } → ${c.pods_after.map((p) => p.uid.slice(0, 8)).join('、') || '—'}（UID 換新＝真重建）`
-        : '（mock backend：僅計數，未動集群）';
-      setRestartMsg(
-        `✓ 重啟完成（累計 ${res.restart_count} 次；best-effort Argo sync ${res.synced ? '成功' : '未做'}）${clusterInfo}`,
-      );
+      // CH1：真集群重啟改 202 非同步——不再同步等 rollout（旧版必超前端 15s 逾時），
+      // 完成结果由背景 worker 写进事件区（app.restarted／app.restart_failed）。
+      setRestartMsg({
+        ok: true,
+        text: res.pending || res.cluster?.pending
+          ? '已送出重啟，背景重建中；完成後結果會顯示在下方事件區。'
+          : res.cluster
+            ? '已重啟，所有副本都已重新建立。'
+            : `已送出重啟（這個應用累計重啟 ${res.restart_count} 次）。`,
+      });
+      void load();
     } catch (e) {
-      setRestartMsg(
-        e instanceof ApiError ? `重啟失敗（HTTP ${e.status}）：${e.detail ?? e.message}` : '未知錯誤',
-      );
+      setRestartMsg({ ok: false, text: e instanceof Error ? `重啟失敗：${e.message}` : '重啟失敗。' });
     } finally {
       setRestartState('off');
     }
@@ -532,23 +554,18 @@ export default function AppDetailPage() {
     setJobMsg(null);
     try {
       const cmd = jobCmd.trim();
-      // 後端 RunJobRequest.command 为 argv list；輸入視為 shell 指令，以 /bin/sh -c 包裝
+      // 後端 command 為 argv；輸入視為 shell 指令，以 /bin/sh -c 包裝
       const res = await runJob(id, cmd ? { command: ['/bin/sh', '-c', cmd] } : {});
-      const k8s = res.detail?.k8s as { job?: string; namespace?: string } | undefined;
-      const result = res.detail?.result as
-        | { phase?: string; message?: string; timeout?: boolean }
-        | undefined;
-      const k8sInfo = k8s?.job ? `（K8s Job ${k8s.job} @ ${k8s.namespace}）` : '（mock backend：僅 queued）';
-      const resultInfo = result?.phase
-        ? `；phase=${result.phase}${result.message ? `（${result.message}）` : ''}${
-            result.timeout ? '；集群仍在跑（輪詢逾時，稍後查 job 狀態）' : ''
-          }`
-        : '';
-      setJobMsg(`✓ Job 記錄 ${res.id}：${res.status}${k8sInfo}${resultInfo}`);
+      const result = res.detail?.result as { phase?: string; message?: string; timeout?: boolean } | undefined;
+      const phase = result?.phase ? JOB_PHASE[result.phase] ?? result.phase : null;
+      const text = result?.timeout
+        ? '工作仍在執行，稍後可在事件頁查看結果。'
+        : phase
+          ? `工作${phase}${result?.message ? `：${result.message}` : '。'}`
+          : '工作已送出。';
+      setJobMsg({ ok: result?.phase !== 'Failed', text });
     } catch (e) {
-      setJobMsg(
-        e instanceof ApiError ? `Job 失敗（HTTP ${e.status}）：${e.detail ?? e.message}` : '未知錯誤',
-      );
+      setJobMsg({ ok: false, text: e instanceof Error ? `執行失敗：${e.message}` : '執行失敗。' });
     } finally {
       setJobState('off');
     }
@@ -576,6 +593,33 @@ export default function AppDetailPage() {
       closeTerminal();
     };
   }, [tab, closeLogs, closeTerminal]);
+
+  // CH1：事件區 seeding——進入「設定／事件」分頁時先拉 AuditLog history（真來源，
+  // 持久），SSE 只補新事件；否則重新整理後事件區永遠空白（bus history 只在記憶體）。
+  const eventsSeeded = useRef(false);
+  useEffect(() => {
+    if (tab !== 'settings' || source === 'loading' || source === 'notfound') return;
+    if (eventsSeeded.current) return;
+    eventsSeeded.current = true;
+    let cancelled = false;
+    fetchAppEvents(id)
+      .then((rows) => {
+        if (cancelled || rows.length === 0) return;
+        setEvents((prev) => {
+          const known = new Set(prev.map((e) => e.id));
+          const fresh = rows
+            .filter((r) => !known.has(String(r.id)))
+            .map((r) => ({ id: String(r.id), time: r.time, type: r.type, detail: r.detail }));
+          return [...fresh, ...prev].slice(0, 50);
+        });
+      })
+      .catch(() => {
+        // seeding 失敗不擋 SSE 即時串流
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, source, id]);
 
   // SSE 事件串流（只在「設定／事件」分頁開啟）
   useEffect(() => {
@@ -631,7 +675,7 @@ export default function AppDetailPage() {
       setPreview(out);
     } catch (e) {
       setPreview(null);
-      setActionError(e instanceof ApiError ? e.message : '未知錯誤');
+      setActionError(e instanceof Error ? e.message : '操作失敗，請稍後再試。');
     } finally {
       setPreviewing(false);
     }
@@ -643,11 +687,11 @@ export default function AppDetailPage() {
     setActionOk(null);
     try {
       await updateApp(id, { replicas, cpu_millicores: cpuMillicores, memory_mb: memMb });
-      setActionOk('✓ 已套用（PATCH /v1/apps/{id}）；狀態更新中');
+      setActionOk('已套用，副本正在更新。');
       setPreview(null);
       await load();
     } catch (e) {
-      setActionError(e instanceof ApiError ? e.message : '未知錯誤');
+      setActionError(e instanceof Error ? e.message : '操作失敗，請稍後再試。');
     } finally {
       setApplying(false);
     }
@@ -660,14 +704,16 @@ export default function AppDetailPage() {
       await deleteApp(id);
       router.push('/apps');
     } catch (e) {
-      setActionError(e instanceof ApiError ? e.message : '未知錯誤');
+      setActionError(e instanceof Error ? e.message : '操作失敗，請稍後再試。');
     }
   }
+
 
   if (source === 'loading') {
     return (
       <AppShell>
-        <p style={{ color: 'var(--muted)' }}>載入中…</p>
+        <PageHead title="應用詳情" back={{ href: '/apps', label: '我的應用' }} />
+        <Loading />
       </AppShell>
     );
   }
@@ -675,72 +721,89 @@ export default function AppDetailPage() {
   if (source === 'notfound') {
     return (
       <AppShell>
-        <h1>找不到應用</h1>
-        {apiError && <p style={{ color: 'var(--ink)', fontSize: 13 }}>（{apiError}）</p>}
-        <Link href="/apps">回我的應用</Link>
+        <PageHead title="找不到這個應用" back={{ href: '/apps', label: '我的應用' }} />
+        <Empty
+          title="這個應用不存在或已被刪除"
+          action={
+            <Link href="/apps" className="btn">
+              回我的應用
+            </Link>
+          }
+        />
       </AppShell>
     );
   }
 
-  if (source === 'unauthorized' || source === 'error') {
+  if (source === 'unauthorized' || source === 'error' || !apiApp) {
     return (
       <AppShell>
-        <h1>無法載入應用詳情</h1>
+        <PageHead title="無法載入應用" back={{ href: '/apps', label: '我的應用' }} />
         {source === 'unauthorized' ? (
-          <p className="notice">
-            尚未登入或登入已過期（{apiError}）。<Link href="/login">前往登入</Link>後即可查看此應用的即時狀態、日誌與用量。
-          </p>
+          <Notice action={<Link href="/login" className="btn btn--small">登入</Link>}>
+            登入後才能查看這個應用的狀態、日誌與用量。
+          </Notice>
         ) : (
-          <p className="notice notice--err">後端 API 無法使用（{apiError}）。稍後重新整理。</p>
+          <Notice tone="err" action={<button type="button" className="btn btn--quiet btn--small" onClick={() => void load()}>重試</button>}>
+            {apiError ?? '無法載入應用。'}
+          </Notice>
         )}
-        <Link href="/apps">回我的應用</Link>
       </AppShell>
     );
   }
 
-  const isApi = source === 'api';
-  const rawStatus = isApi && apiApp ? apiApp.status : null;
-  const mappedStatus = rawStatus ? STATUS_MAP[rawStatus] : undefined;
-  const displayName = isApi && apiApp ? apiApp.name : id;
-  const displayImage = isApi && apiApp ? apiApp.image : '—';
-  const displayUrl = isApi && apiApp
-    ? apiApp.subdomain
-      ? `https://${apiApp.subdomain}`
-      : '—（不對外）'
-    : '—';
-  const displayReplicas = isApi && apiApp ? apiApp.replicas : 0;
-  const hourly = 0.017 * displayReplicas;
-
+  const app = apiApp;
+  const ports = app.run_options?.ports ?? [];
+  const volumes = app.run_options?.volumes ?? [];
   const quotaOk = preview?.quota_checks.every((q: QuotaCheck) => q.ok) ?? false;
+  const changed = replicas !== app.replicas || cpuMillicores !== app.cpu_millicores || memMb !== app.memory_mb;
 
   return (
     <AppShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>
-          {displayName}　
-          {mappedStatus ? (
-            <StatusBadge status={mappedStatus} />
-          ) : rawStatus ? (
-            <span>{rawStatus}</span>
-          ) : null}
-        </h1>
-        <span style={{ color: 'var(--muted)' }}>{displayUrl}</span>
-      </div>
-      <p style={{ color: 'var(--muted)' }}>{displayImage}</p>
+      <PageHead
+        back={{ href: '/apps', label: '我的應用' }}
+        title={app.name}
+        lead={<span className="mono">{app.image}</span>}
+        actions={
+          <>
+            {app.subdomain && (
+              <a href={`https://${app.subdomain}`} target="_blank" rel="noreferrer" className="btn">
+                開啟應用
+              </a>
+            )}
+            <button type="button" className="btn btn--quiet" onClick={handleRestart} disabled={restartState === 'calling'}>
+              {restartState === 'calling' ? '重啟中…' : '重啟'}
+            </button>
+          </>
+        }
+      />
 
-      <nav style={{ display: 'flex', gap: 16, borderBottom: '1px solid var(--rule)', marginBottom: 16 }}>
-        {[
-          { key: 'overview', label: '概覽' },
-          { key: 'scaling', label: '擴縮與資源' },
-          // WORKPKG-BK4（2026-12-17）：用量曲線分頁（GET /v1/apps/{id}/metrics）。
-          { key: 'metrics', label: '用量曲線' },
-          { key: 'logs', label: '日誌 / 終端 / attach' },
-          { key: 'settings', label: '設定 / 事件' },
-        ].map((t) => (
+      <div className="hero">
+        {app.subdomain ? (
+          <AppUrl host={app.subdomain} appName={app.name} />
+        ) : (
+          <p className="muted">這個應用不對外開放，沒有公開網址。</p>
+        )}
+        <p className="urlstatus">
+          <AppState status={app.status} />
+          <span className="sep" />
+          <span>{app.replicas} 個副本</span>
+          <span className="sep" />
+          <span>每個 {app.cpu_millicores / 1000} vCPU · {app.memory_mb} MiB</span>
+          <span className="sep" />
+          <span>{MODE_LABEL[app.mode] ?? app.mode}</span>
+        </p>
+      </div>
+
+      {restartMsg && <Notice tone={restartMsg.ok ? 'ok' : 'err'}>{restartMsg.text}</Notice>}
+
+      <nav className="tabs" aria-label="應用分頁">
+        {TABS.map((t) => (
           <Link
             key={t.key}
             href={`/apps/${id}?tab=${t.key}`}
-            style={{ fontWeight: tab === t.key ? 700 : 400, color: tab === t.key ? 'var(--link)' : undefined }}
+            className="tabs__tab"
+            aria-current={tab === t.key ? 'page' : undefined}
+            scroll={false}
           >
             {t.label}
           </Link>
@@ -748,398 +811,304 @@ export default function AppDetailPage() {
       </nav>
 
       {tab === 'overview' && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>概覽</h2>
-          <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', rowGap: 6 }}>
-            <dt>方案／資源</dt>
-            <dd>
-              {isApi && apiApp
-                ? `${apiApp.cpu_millicores / 1000} vCPU / ${apiApp.memory_mb} MiB 每副本`
-                : '— / — 每副本'}
-            </dd>
-            <dt>副本</dt><dd>{displayReplicas}</dd>
-            <dt>可用區分佈</dt><dd>—（後端 AppOut 尚無此欄位）</dd>
-            <dt>執行模式</dt><dd>{isApi && apiApp ? apiApp.mode : '—'}</dd>
-            <dt>對外方式</dt><dd>{isApi && apiApp ? (apiApp.run_options.ports.length ? apiApp.run_options.ports.join('、') : '不對外') : '—'}</dd>
-            <dt>卷</dt><dd>{isApi && apiApp ? (apiApp.run_options.volumes.length ? apiApp.run_options.volumes.join('、') : '無') : '—'}</dd>
-            <dt>持久化</dt><dd>{isApi && apiApp ? (apiApp.persistent ? '是' : '否') : '—'}</dd>
-            <dt>建立時間</dt><dd>{isApi && apiApp ? apiApp.created_at : '—'}</dd>
-            <dt>更新時間</dt><dd>{isApi && apiApp ? apiApp.updated_at : '—'}</dd>
-            <dt>當月用量</dt>
-            <dd>
-              {usage ? (
-                <>
-                  CPU {usage.cpu_core_hours} core-hours　記憶體 {usage.memory_gb_hours} GB-hours　
-                  storage {usage.storage_gb_hours} GB-hours　網路 {usage.network_gb} GB　
-                  費用 {formatDollars(usage.cost_cents)}
-                  <span style={{ color: 'var(--muted)', fontSize: 12 }}>（來源：GET /v1/usage/summary?app_id=）</span>
-                </>
-              ) : usageError ? (
-                <span style={{ color: 'var(--muted)' }}>—（用量 API 無法取得：{usageError}）</span>
-              ) : (
-                '—（載入中或尚無計量紀錄）'
-              )}
-            </dd>
-          </dl>
-          <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
-            <button onClick={handleDelete} style={{ color: 'var(--ink)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '6px 12px', background: 'var(--paper)', cursor: 'pointer' }}>
-              刪除應用
-            </button>
-            <Link href={'/report?app=' + id} style={{ color: 'var(--ink)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '6px 12px', background: 'var(--mist)', textDecoration: 'none' }}>
-              檢舉濫用
-            </Link>
-            <button
-              onClick={handleRestart}
-              disabled={restartState === 'calling'}
-              title="POST /v1/apps/{id}:restart — 工作包 V4：真集群重啟（kubectl rollout restart；無 Deployment 時刪 pod 等重建），驗證 pod UID 換新"
-              style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '6px 12px', background: 'var(--paper)', cursor: restartState === 'calling' ? 'wait' : 'pointer' }}
-            >
-              {restartState === 'calling' ? '重啟中…（等待 pod 重建）' : '重啟'}
-            </button>
-          </div>
-          <p style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-            <input
-              value={jobCmd}
-              onChange={(e) => setJobCmd(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && jobState !== 'calling' && handleRunJob()}
-              placeholder="Job 指令（可空；以 /bin/sh -c 包裝，例如 echo hwyuan-v4-ok）"
-              disabled={jobState === 'calling'}
-              style={{ flex: 1, minWidth: 260, maxWidth: 480, padding: 6, fontFamily: 'var(--mono)' }}
+        <div className="split">
+          <div className="stack">
+            <KV
+              rows={[
+                ['執行模式', MODE_LABEL[app.mode] ?? app.mode],
+                ['連接埠', ports.length ? <span className="mono">{ports.join('、')}</span> : '不對外'],
+                ['儲存空間', volumes.length ? <span className="mono">{volumes.join('、')}</span> : '無'],
+                ['資料保存', app.persistent ? '重啟後保留' : '重啟後清空'],
+                ['作業系統', app.os === 'windows' ? 'Windows' : 'Linux'],
+                ['建立時間', fmtDate(app.created_at)],
+                ['最後更新', fmtDate(app.updated_at)],
+              ]}
             />
-            <button
-              onClick={handleRunJob}
-              disabled={jobState === 'calling'}
-              title="POST /v1/apps/{id}:run-job — 工作包 V4：真建 K8s Job（batch/v1）並同步輪詢狀態至終態或逾時（預設 90s）"
-              style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '6px 12px', background: 'var(--paper)', cursor: jobState === 'calling' ? 'wait' : 'pointer' }}
-            >
-              {jobState === 'calling' ? 'Job 執行中…' : '執行 job'}
-            </button>
-          </p>
-          {(restartMsg || jobMsg) && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, marginTop: 8, whiteSpace: 'pre-wrap' }}>
-              {restartMsg}
-              {restartMsg && jobMsg ? '\n' : ''}
-              {jobMsg}
+            <div className="panel panel--line">
+              <h3>執行一次性工作</h3>
+              <p className="caption muted">用同一個映像跑一次指令，例如資料庫遷移。指令以 /bin/sh -c 執行，留空則執行映像預設指令。</p>
+              <div className="form-actions">
+                <input
+                  className="grow mono"
+                  value={jobCmd}
+                  onChange={(e) => setJobCmd(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && jobState !== 'calling' && handleRunJob()}
+                  placeholder="python manage.py migrate"
+                  aria-label="工作指令"
+                  disabled={jobState === 'calling'}
+                  spellCheck={false}
+                />
+                <button type="button" className="btn btn--ghost" onClick={handleRunJob} disabled={jobState === 'calling'}>
+                  {jobState === 'calling' ? '執行中…' : '執行'}
+                </button>
+              </div>
+              {jobMsg && <Notice tone={jobMsg.ok ? 'ok' : 'err'}>{jobMsg.text}</Notice>}
+            </div>
+          </div>
+
+          <aside className="panel">
+            <h3>本月用量</h3>
+            {usage ? (
+              <KV
+                rows={[
+                  ['費用', <strong key="c" className="num">{formatDollars(usage.cost_cents)}</strong>],
+                  ['CPU', <span key="cpu" className="num">{usage.cpu_core_hours} 核心小時</span>],
+                  ['記憶體', <span key="m" className="num">{usage.memory_gb_hours} GB 小時</span>],
+                  ['儲存', <span key="s" className="num">{usage.storage_gb_hours} GB 小時</span>],
+                  ['流量', <span key="n" className="num">{usage.network_gb} GB</span>],
+                ]}
+              />
+            ) : (
+              <p className="caption muted">{usageError ?? '這個月還沒有用量紀錄。'}</p>
+            )}
+            <p className="caption">
+              <Link href={`/apps/${id}?tab=metrics`} scroll={false}>
+                看用量趨勢
+              </Link>
             </p>
-          )}
-          <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 12 }}>
-            用量曲線：WORKPKG-BK4 已接 GET /v1/apps/&#123;id&#125;/metrics?days=（計費週期聚合序列，見「用量曲線」分頁）；
-            後端仍無即時叢集指標端點——日誌／終端／attach 已接 WS 端點，請見「日誌 / 終端 / attach」分頁。
-          </p>
-        </section>
+          </aside>
+        </div>
       )}
 
       {tab === 'scaling' && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>擴縮與資源（畫面 2-B）</h2>
-          <p>
-            手動副本數：
-            <input type="number" min={1} max={20} value={replicas} onChange={(e) => setReplicas(Number(e.target.value) || 1)} style={{ width: 60 }} />
-            　每副本資源：
-            <input type="number" min={50} max={32000} step={50} value={cpuMillicores} onChange={(e) => setCpuMillicores(Number(e.target.value) || 50)} style={{ width: 80 }} />{' '}
-            millicores　
-            <input type="number" min={64} max={131072} value={memMb} onChange={(e) => setMemMb(Number(e.target.value) || 64)} style={{ width: 80 }} />{' '}
-            MiB
-          </p>
-          <AutoScalingPanel runOptions={apiApp?.run_options} onSave={saveAutoScaling} />
-          <CostPreview currentHourly={hourly} maxHourly={hourly * 3} replicas={displayReplicas} maxReplicas={6} />
-          <p style={{ display: 'flex', gap: 12, marginTop: 12 }}>
-            <button onClick={runPreview} disabled={previewing}>
-              {previewing ? '預覽中…' : '預覽變更（費用＋配額）'}
-            </button>
-            <button
-              onClick={applyChange}
-              disabled={applying || !preview || !quotaOk || !!preview.rejected_reason}
-              title={!preview ? '請先「預覽變更」確認費用與配額（任務 1.43a）' : !quotaOk || preview.rejected_reason ? '配額檢查未通過，無法套用' : undefined}
-            >
-              {applying ? '套用中…' : '套用變更'}
-            </button>
-          </p>
-          {actionError && (
-            <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-              {actionError}
-            </p>
-          )}
-          {actionOk && <p style={{ color: 'var(--ok)', fontSize: 13 }}>{actionOk}</p>}
-          {preview && (
-            <div style={{ marginTop: 12, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12 }}>
-              <p>
-                費用變化（月度）：目前 {formatDollars(preview.cost.current_cents)} → 提議 {formatDollars(preview.cost.proposed_cents)}（<strong style={{ color: preview.cost.delta_cents > 0 ? 'var(--ink)' : 'var(--ok)' }}>{preview.cost.delta_cents >= 0 ? '+' : ''}{formatDollars(preview.cost.delta_cents)}</strong>）
-              </p>
-              <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                    <th style={{ padding: 4 }}>資源</th><th style={{ padding: 4 }}>目前總量</th><th style={{ padding: 4 }}>提議總量</th><th style={{ padding: 4 }}>配額</th><th style={{ padding: 4 }}>結果</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.quota_checks.map((q) => (
-                    <tr key={q.resource} style={{ borderBottom: '1px solid var(--mist)' }}>
-                      <td style={{ padding: 4 }}>{q.resource}</td>
-                      <td style={{ padding: 4 }}>{q.current_total}</td>
-                      <td style={{ padding: 4 }}>{q.proposed_total}</td>
-                      <td style={{ padding: 4 }}>{q.quota}</td>
-                      <td style={{ padding: 4, color: q.ok ? 'var(--ok)' : 'var(--ink)' }}>{q.ok ? 'ok' : `超過 ${q.over_by}`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {preview.rejected_reason && (
-                <p style={{ color: 'var(--ink)', fontSize: 13 }}>rejected：{preview.rejected_reason}</p>
-              )}
-              <p style={{ color: 'var(--muted)', fontSize: 12 }}>來源：POST /v1/apps/{id}:preview</p>
-            </div>
-          )}
-          {planLimits && (
-            <div style={{ marginTop: 12, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12 }}>
-              <p style={{ margin: 0, fontSize: 13 }}>
-                <strong>方案配額（{planLimits.plan_id}）</strong>：
-                映像上限 {planLimits.image_max_size_mb ?? '—'} MB、
-                卷上限 {planLimits.volume_max_size_gib ?? '—'} GiB、
-                請求儲存 {planLimits.requests_storage_gib ?? '—'} GiB
-              </p>
-              <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: 12 }}>
-                來源：GET /v1/quotas/limits；副本／CPU 配額由 :preview 的 quota_checks 回傳。
-              </p>
-            </div>
-          )}
-        </section>
-      )}
+        <div className="split">
+          <div>
+            <Section flush title="手動調整" hint="先預覽費用與配額，確認後再套用。">
+              <div className="grid-3">
+                <div className="field">
+                  <label htmlFor="replicas">副本數</label>
+                  <input id="replicas" type="number" min={1} max={20} value={replicas} onChange={(e) => setReplicas(Number(e.target.value) || 1)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="cpu">每個副本 CPU</label>
+                  <input id="cpu" type="number" min={50} max={32000} step={50} value={cpuMillicores} onChange={(e) => setCpuMillicores(Number(e.target.value) || 50)} />
+                  <span className="field__hint">millicores，1000 = 1 vCPU</span>
+                </div>
+                <div className="field">
+                  <label htmlFor="mem">每個副本記憶體</label>
+                  <input id="mem" type="number" min={64} max={131072} value={memMb} onChange={(e) => setMemMb(Number(e.target.value) || 64)} />
+                  <span className="field__hint">MiB</span>
+                </div>
+              </div>
+              <div className="form-actions">
+                <button type="button" className="btn btn--ghost" onClick={runPreview} disabled={previewing || !changed}>
+                  {previewing ? '計算中…' : '預覽費用與配額'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={applyChange}
+                  disabled={applying || !preview || !quotaOk || !!preview.rejected_reason}
+                >
+                  {applying ? '套用中…' : '套用變更'}
+                </button>
+                {!changed && <span className="caption muted">數值和目前設定相同。</span>}
+              </div>
+              <div className="stack mt">
+                {actionError && <Notice tone="err">{actionError}</Notice>}
+                {actionOk && <Notice tone="ok">{actionOk}</Notice>}
+                {preview && (
+                  <>
+                    <Stats
+                      items={[
+                        { label: '目前月費', value: formatDollars(preview.cost.current_cents) },
+                        { label: '變更後月費', value: formatDollars(preview.cost.proposed_cents) },
+                        {
+                          label: '差額',
+                          value: `${preview.cost.delta_cents >= 0 ? '+' : ''}${formatDollars(preview.cost.delta_cents)}`,
+                        },
+                      ]}
+                    />
+                    <div className="table-scroll">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>配額項目</th>
+                            <th className="num">目前</th>
+                            <th className="num">變更後</th>
+                            <th className="num">上限</th>
+                            <th>結果</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.quota_checks.map((q) => (
+                            <tr key={q.resource}>
+                              <td>{RESOURCE_LABEL[q.resource] ?? q.resource}</td>
+                              <td className="num">{q.current_total}</td>
+                              <td className="num">{q.proposed_total}</td>
+                              <td className="num">{q.quota}</td>
+                              <td>{q.ok ? <Status tone="on">在範圍內</Status> : <Status tone="down">超出 {q.over_by}</Status>}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {preview.rejected_reason && <Notice tone="err">無法套用：{preview.rejected_reason}</Notice>}
+                  </>
+                )}
+              </div>
+            </Section>
 
-      {/* WORKPKG-BK4（2026-12-17）：用量曲線分頁——GET /v1/apps/{id}/metrics?days=。
-          誠實原則：series 為計費週期聚合（usage_records），非即時叢集指標；無資料顯示空狀態，不畫示意線。 */}
-      {tab === 'metrics' && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>用量曲線</h2>
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            來源：GET /v1/apps/&#123;id&#125;/metrics?days=（後端聚合 usage_records 之計費週期序列；
-            <strong>非即時叢集指標</strong>——與 /usage 儀表板同源數據）。
-          </p>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '12px 0', flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 13 }}>
-              窗口：
-              {' '}
-              <select
-                value={metricsDays}
-                onChange={(e) => setMetricsDays(Number(e.target.value))}
-                style={{ padding: 4 }}
-                aria-label="用量曲線窗口（天）"
-              >
-                {[7, 30, 90, 365].map((d) => (
-                  <option key={d} value={d}>{d} 天</option>
-                ))}
-              </select>
-            </label>
-            {metrics && (
-              <span style={{ color: 'var(--muted)', fontSize: 12 }}>
-                視窗：{metrics.window_start?.slice(0, 10) ?? '—'} ～ {metrics.window_end?.slice(0, 10) ?? '—'}（{metrics.days} 天）
-              </span>
-            )}
+            <Section title="自動調整">
+              <AutoScalingPanel runOptions={app.run_options} onSave={saveAutoScaling} />
+            </Section>
           </div>
 
-          {metricsLoading && <p style={{ color: 'var(--muted)' }}>載入用量序列…</p>}
-          {metricsError && (
-            <div className="empty">
-              <h3>無法載入用量曲線</h3>
-              <p>{metricsError}</p>
-              <button type="button" className="btn btn--ghost" onClick={() => setMetricsTick((t) => t + 1)}>重試</button>
-            </div>
-          )}
+          <aside className="panel">
+            <h3>方案上限</h3>
+            {planLimits ? (
+              <KV
+                rows={[
+                  ['方案', planLimits.plan_id],
+                  ['映像大小', planLimits.image_max_size_mb != null ? `${planLimits.image_max_size_mb} MB` : '—'],
+                  ['單一儲存空間', planLimits.volume_max_size_gib != null ? `${planLimits.volume_max_size_gib} GiB` : '—'],
+                  ['儲存空間總量', planLimits.requests_storage_gib != null ? `${planLimits.requests_storage_gib} GiB` : '—'],
+                ]}
+              />
+            ) : (
+              <p className="caption muted">讀不到方案上限。副本與 CPU 配額會在預覽時檢查。</p>
+            )}
+          </aside>
+        </div>
+      )}
 
-          {!metricsLoading && !metricsError && metrics && (
+      {tab === 'metrics' && (
+        <div className="stack">
+          <div className="row row--between">
+            <p className="caption muted">
+              依計費週期累計的用量，不是即時監控數據。
+              {metrics && ` ${fmtDate(metrics.window_start, false)} 至 ${fmtDate(metrics.window_end, false)}。`}
+            </p>
+            <div className="chips" role="group" aria-label="期間">
+              {[7, 30, 90, 365].map((d) => (
+                <button key={d} type="button" className="chip" aria-pressed={metricsDays === d} onClick={() => setMetricsDays(d)}>
+                  {d === 365 ? '一年' : `${d} 天`}
+                </button>
+              ))}
+            </div>
+          </div>
+          {metricsLoading && <Loading text="載入用量…" />}
+          {metricsError && (
+            <Notice tone="err" action={<button type="button" className="btn btn--quiet btn--small" onClick={() => setMetricsTick((t) => t + 1)}>重試</button>}>
+              {metricsError}
+            </Notice>
+          )}
+          {!metricsLoading && !metricsError && metrics && metrics.series.length === 0 && (
+            <Empty title="這段期間沒有用量">換一個較長的期間，或確認應用曾經執行。</Empty>
+          )}
+          {!metricsLoading && !metricsError && metrics && metrics.series.length > 0 && (
             <>
-              {metrics.series.length === 0 ? (
-                <div className="empty">
-                  <h3>窗口內無用量記錄</h3>
-                  <p>此應用在所選窗口（{metrics.days} 天）內沒有計費週期記錄；換更大窗口或確認應用曾執行。</p>
-                </div>
-              ) : (
-                <>
-                  <dl style={{ display: 'grid', gridTemplateColumns: '160px 1fr', rowGap: 6, fontSize: 13, marginBottom: 12 }}>
-                    <dt>窗口合計費用</dt>
-                    <dd>{metrics.totals.cost_cents} cents（{formatDollars(metrics.totals.cost_cents)}）</dd>
-                    <dt>CPU 時數</dt><dd>{metrics.totals.cpu_core_hours} core-hours</dd>
-                    <dt>記憶體時數</dt><dd>{metrics.totals.memory_gb_hours} GB-hours</dd>
-                    <dt>儲存時數</dt><dd>{metrics.totals.storage_gb_hours} GB-hours</dd>
-                    <dt>流量</dt><dd>{metrics.totals.network_gb} GB</dd>
-                    <dt>当前配置</dt>
-                    <dd>
-                      副本 {metrics.allocation.replicas ?? '—'}、
-                      CPU {metrics.allocation.cpu_millicores != null ? `${metrics.allocation.cpu_millicores} millicores` : '—'}、
-                      記憶體 {metrics.allocation.memory_mb != null ? `${metrics.allocation.memory_mb} MB` : '—'}、
-                      模式 {metrics.allocation.mode ?? '—'}
-                    </dd>
-                  </dl>
-                  <UsageCurve
-                    points={metrics.series.map((p) => ({
-                      label: p.period_start?.slice(5, 10) ?? '—',
-                      value: p.cost_cents,
-                    }))}
-                    valueFormat={(v) => `${v} cents`}
-                    emptyText="窗口內無用量記錄"
-                  />
-                  <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 8 }}>
-                    曲線為各計費週期的費用（cents）；hover 資料點可看週期起始日與數值。
-                  </p>
-                </>
-              )}
+              <Stats
+                items={[
+                  { label: '期間費用', value: formatDollars(metrics.totals.cost_cents) },
+                  { label: 'CPU', value: metrics.totals.cpu_core_hours, note: '核心小時' },
+                  { label: '記憶體', value: metrics.totals.memory_gb_hours, note: 'GB 小時' },
+                  { label: '儲存', value: metrics.totals.storage_gb_hours, note: 'GB 小時' },
+                  { label: '流量', value: metrics.totals.network_gb, note: 'GB' },
+                ]}
+              />
+              <Section flush title="每期費用">
+                <UsageCurve
+                  points={metrics.series.map((p) => ({ label: p.period_start?.slice(5, 10) ?? '—', value: p.cost_cents }))}
+                  valueFormat={(v) => formatDollars(v)}
+                />
+              </Section>
             </>
           )}
-        </section>
+        </div>
       )}
 
       {tab === 'logs' && (
         <>
-          <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-            <h2>
-              日誌串流
-              <span style={{ fontSize: 13, fontWeight: 400, marginLeft: 12, color: logState === 'open' ? 'var(--ok)' : logState === 'error' ? 'var(--ink)' : 'var(--muted)' }}>
-                {logState === 'open' ? '● 串流中' : logState === 'connecting' ? '○ 連線中…' : logState === 'ended' ? '● 串流結束' : logState === 'error' ? '● 連線錯誤' : '○ 未連線'}
-              </span>
-            </h2>
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-              來源：WS /v1/apps/{id}/logs（任務 1.40；tail=100、follow=true；HD 已修 WS 認證）。
-              瀏覽器 WebSocket 無法附加 Authorization header，故 lib/api.ts 的 wsUrl() 會自動把 id token
-              以 ?token=*** 附加（後端 _bearer_from_websocket 同時支援 header 與 query，header 優先）；
-              未登入時後端以 close 4401 拒絕。另有 REST 快照端點 GET /v1/apps/{id}/logs（tail／since／container）。
-            </p>
-            <p style={{ display: 'flex', gap: 8 }}>
-              <button
-                onClick={openLogs}
-                disabled={logState === 'connecting' || logState === 'open'}
-                style={{ background: 'var(--link)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '6px 14px', cursor: 'pointer' }}
-              >
-                {logState === 'open' ? '串流中…' : '連接日誌串流'}
-              </button>
-              <button
-                onClick={() => {
-                  closeLogs();
-                  setLogState('off');
-                }}
-                disabled={logState === 'off'}
-              >
-                中斷
-              </button>
-              <button
-                onClick={fetchSnapshot}
-                disabled={snapshotState === 'loading'}
-                title="GET /v1/apps/{id}/logs?tail=100 — 一次抓取最近日誌（REST 快照；k8s 讀取失敗時後端回 502）"
-              >
-                {snapshotState === 'loading' ? '抓取中…' : '抓取日誌快照（REST）'}
-              </button>
-              <button onClick={() => setLogLines([])} disabled={logLines.length === 0}>
-                清空
-              </button>
-            </p>
-            {snapshotMsg && (
-              <p style={{ color: snapshotMsg.startsWith('✓') ? 'var(--ok)' : 'var(--ink)', fontSize: 13 }}>
-                {snapshotMsg}
-              </p>
-            )}
-            {logError && (
-              <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-                {logError}
-              </p>
-            )}
-            <pre style={{ background: 'var(--ink)', color: 'var(--rule)', borderRadius: 'var(--radius)', padding: 12, maxHeight: 320, overflow: 'auto', fontSize: 12 }}>
-              {logLines.length === 0
-                ? '（尚未連接；按下「連接日誌串流」後即時顯示）'
-                : logLines.map((l, i) => `[${l.ts}] (${l.stream}) ${l.line}`).join('\n')}
-            </pre>
-          </section>
+          <Section flush title="日誌" hint="即時顯示所有副本的輸出，最多保留最新 500 行。">
+            <LogViewer
+              appName={app.name}
+              lines={logLines}
+              state={logState}
+              error={logError}
+              message={snapshotMsg}
+              snapshotBusy={snapshotState === 'loading'}
+              onStart={openLogs}
+              onStop={() => {
+                closeLogs();
+                setLogState('off');
+              }}
+              onSnapshot={fetchSnapshot}
+              onClear={() => setLogLines([])}
+            />
+          </Section>
 
-          <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-            <h2>
-              網頁終端／attach
-              <span style={{ fontSize: 13, fontWeight: 400, marginLeft: 12, color: termState === 'open' ? 'var(--ok)' : termState === 'error' ? 'var(--ink)' : 'var(--muted)' }}>
-                {termState === 'open' ? '● 已連線' : termState === 'connecting' ? '○ 連線中…' : termState === 'closed' ? '● 已關閉' : termState === 'error' ? '● 連線錯誤' : '○ 未連線'}
-              </span>
-            </h2>
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-              來源：WS /v1/apps/{id}/terminal（任務 1.40；HD 已修 WS 認證：Authorization header 或 ?token=***
-              工作包 V4：後端 K8S_EXEC_BACKEND=kubernetes 時 hello 幀標記 exec=kubernetes，輸入幀直送 pod
-              stdin、輸出經背景泵回 WS；真 exec 開啟失敗時 hello 带 error 原因並降级 mock echo。
-              每次 attach 會寫入 audit_logs（app.terminal.attach）。
-              另有 REST 端點 POST /v1/apps/{id}/attach（僅 interactive 模式，回 400 於其他模式；
-              mock backend 回 501，前端如實顯示後端 detail）。
-            </p>
-            <p style={{ display: 'flex', gap: 8 }}>
-              <button
-                onClick={openTerminal}
-                disabled={termState === 'connecting' || termState === 'open'}
-                style={{ background: 'var(--link)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '6px 14px', cursor: 'pointer' }}
-              >
-                {termState === 'open' ? '終端中…' : '開啟終端'}
-              </button>
-              <button onClick={closeTerminal} disabled={termState === 'off'}>
-                關閉終端
-              </button>
-              <button
-                onClick={handleAttach}
-                disabled={attachState === 'calling'}
-                title="POST /v1/apps/{id}/attach — interactive 模式 attach 入口；後端完整授權並寫入 audit（app.attach）"
-                style={{ background: 'var(--link)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '6px 14px', cursor: 'pointer' }}
-              >
-                {attachState === 'calling' ? 'attach 中…' : 'attach（REST）'}
-              </button>
-            </p>
-            {attachMsg && (
-              <p style={{ color: attachMsg.startsWith('✓') ? 'var(--ok)' : 'var(--ink)', fontSize: 13 }}>
-                {attachMsg}
-              </p>
-            )}
-            <pre style={{ background: 'var(--ink)', color: 'var(--rule)', borderRadius: 'var(--radius)', padding: 12, minHeight: 120, maxHeight: 260, overflow: 'auto', fontSize: 12, whiteSpace: 'pre-wrap' }}>
-              {termLines.length === 0 ? '（尚未開啟終端）' : termLines.join('\n')}
-            </pre>
-            <p style={{ display: 'flex', gap: 8 }}>
-              <input
-                value={termInput}
-                onChange={(e) => setTermInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && sendTerminal()}
-                placeholder={termState === 'open' ? '輸入指令（Enter 送出；hello 幀 exec=kubernetes 時直送 pod stdin）' : '先開啟終端'}
-                disabled={termState !== 'open'}
-                style={{ flex: 1, maxWidth: 480, padding: 6, fontFamily: 'var(--mono)' }}
-              />
-              <button onClick={sendTerminal} disabled={termState !== 'open' || !termInput.trim()}>
-                送出
-              </button>
-            </p>
-          </section>
+          <Section title="終端" hint="直接在容器裡執行指令，適合查看檔案或除錯。">
+            <TerminalPanel
+              appName={app.name}
+              target={termTarget}
+              lines={termLines}
+              state={termState}
+              input={termInput}
+              onInput={setTermInput}
+              onOpen={openTerminal}
+              onClose={closeTerminal}
+              onSend={sendTerminal}
+              onClear={() => setTermLines([])}
+              footer={
+                app.mode === 'interactive' ? (
+                  <span className="row row--tight">
+                    {attachMsg && <span className={attachMsg.ok ? 'text-ok' : 'text-down'}>{attachMsg.text}</span>}
+                    <button type="button" className="btn btn--small btn--ghost" onClick={handleAttach} disabled={attachState === 'calling'}>
+                      {attachState === 'calling' ? '連接中…' : '連到主程序'}
+                    </button>
+                  </span>
+                ) : undefined
+              }
+            />
+          </Section>
         </>
       )}
 
       {tab === 'settings' && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-          <h2>
-            事件串流（SSE）
-            <span style={{ fontSize: 13, fontWeight: 400, marginLeft: 12, color: sseState === 'open' ? 'var(--ok)' : sseState === 'error' ? 'var(--ink)' : 'var(--muted)' }}>
-              {sseState === 'open' ? '● 已連線' : sseState === 'connecting' ? '○ 連線中…' : sseState === 'error' ? '● 連線錯誤（自動重連中）' : '○ 已關閉'}
-            </span>
-          </h2>
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            來源：GET /v1/events/stream（租戶自有事件；後端已去除節點名稱等敏感欄位，heartbeat 每 20 秒）。
-          </p>
-          {events.length === 0 ? (
-            <p style={{ color: 'var(--muted)' }}>尚無事件。部署／擴縮／刪除等動作發生後會即時顯示。</p>
-          ) : (
-            <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                  <th style={{ padding: 4 }}>時間</th><th style={{ padding: 4 }}>類型</th><th style={{ padding: 4 }}>内容</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((ev) => (
-                  <tr key={ev.id} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                    <td style={{ padding: 4, whiteSpace: 'nowrap' }}>{ev.time}</td>
-                    <td style={{ padding: 4 }}>{ev.type}</td>
-                    <td style={{ padding: 4, color: 'var(--muted)' }}>{ev.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
+        <>
+          <Section
+            flush
+            title="事件"
+            hint="部署、擴縮、重啟等動作會即時出現在這裡。"
+            actions={
+              <Status tone={sseState === 'open' ? 'on' : sseState === 'connecting' ? 'busy' : sseState === 'error' ? 'down' : 'off'}>
+                {sseState === 'open' ? '即時更新中' : sseState === 'connecting' ? '連線中…' : sseState === 'error' ? '連線中斷，重試中' : '已停止'}
+              </Status>
+            }
+          >
+            {events.length === 0 ? (
+              <Empty title="還沒有事件">開著這一頁，之後的動作會即時顯示。</Empty>
+            ) : (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>時間</th>
+                      <th>事件</th>
+                      <th>內容</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {events.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="nowrap tnum">{fmtDate(ev.time) === '—' ? '' : fmtDate(ev.time)}</td>
+                        <td className="mono">{ev.type}</td>
+                        <td className="muted mono">{ev.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+
+          <Section title="刪除應用" hint="會停止所有副本並釋放網址。儲存空間裡的資料無法復原。">
+            <button type="button" className="btn btn--danger" onClick={handleDelete}>
+              刪除 {app.name}
+            </button>
+          </Section>
+        </>
       )}
     </AppShell>
   );

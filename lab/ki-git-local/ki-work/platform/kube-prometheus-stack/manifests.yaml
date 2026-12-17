@@ -77203,7 +77203,7 @@ type: Opaque
 data:
   
   admin-user: "YWRtaW4="
-  admin-password: "REDACTED-BX1" # BX1 機密清掃：原值為 base64 明碼（Grafana admin 密碼），已移除；重建時由 chart 隨機產生或 Secret 注入（見 docs/WORKPKG-RY.md）
+  admin-password: "REDACTED-BX1" # BX1 機密清掃（CZ1 rsync 後重新套用）：原值為 base64 明碼（Grafana admin 密碼），已移除；重建時由 chart 隨機產生或 Secret 注入（見 docs/WORKPKG-RY.md）
   ldap-toml: ""
 
 ---

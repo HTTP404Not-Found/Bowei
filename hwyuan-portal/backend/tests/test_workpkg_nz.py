@@ -293,20 +293,19 @@ def test_terminal_real_exec_session(monkeypatch, client, tenant, db_session):
     assert audit.detail["pod"] == "nzweb-abc123"
 
 
-def test_terminal_falls_back_to_mock_echo(monkeypatch, client, tenant, db_session):
+def test_terminal_real_open_failure_errors_without_mock(monkeypatch, client, tenant, db_session):
+    """CE1：真實 exec 開啟失敗 → error 幀＋close，不再退回 mock echo。"""
     from app.services import k8s_exec
 
     monkeypatch.setattr(k8s_exec, "get_exec_client",
                         lambda: FakeExecClient(fail_open=True))
     app = _create_app(client)
     with client.websocket_connect(f"/v1/apps/{app['id']}/terminal", headers=HDRS) as ws:
-        ws.receive_json()  # hello
-        ws.send_json({"type": "stdin", "data": "ls"})
-        out = ws.receive_json()
-        assert out["type"] == "output"
-        assert "[mock] echo: ls" in out["data"]
-        ws.send_json({"type": "close"})
-        assert ws.receive_json()["type"] == "closed"
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert "無法開啟真實容器終端" in err["detail"]
+        assert "pod not found" in err["detail"]
+        # 不應該再有 hello／mock echo 幀（伺服器隨即 close）
 
     audit = (
         db_session.query(AuditLog)
@@ -314,7 +313,9 @@ def test_terminal_falls_back_to_mock_echo(monkeypatch, client, tenant, db_sessio
         .order_by(AuditLog.id.desc())
         .first()
     )
-    assert audit.detail["mock"] is True
+    assert audit is not None
+    assert audit.detail["mock"] is False
+    assert "pod not found" in audit.detail["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -625,7 +626,7 @@ def test_image_repo_path_convention(db_session, tenant):
 
 def test_stack_diff_and_export_audited(client, tenant, db_session):
     resp = client.post("/v1/stacks", json=_stack_payload(), headers=HDRS)
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 202, resp.text  # WORKPKG-BZ7：非同步部署契約
     stack_id = resp.json()["id"]
 
     resp = client.post(

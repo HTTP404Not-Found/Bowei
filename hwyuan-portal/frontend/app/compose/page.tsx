@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { load as yamlLoad } from 'js-yaml';
 import AppShell from '@/components/AppShell';
+import { Dialog, Empty, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import {
   convertComposeAdvanced,
   // WORKPKG-BK5：dead 函式接回 UI（基本轉換＋僅驗證）
@@ -11,6 +11,7 @@ import {
   validateCompose,
   createStack,
   fetchStacks,
+  fetchStack,
   fetchStackComposeYaml,
   deleteStack,
   diffStack,
@@ -28,23 +29,11 @@ import {
 import { findComposeVars, interpolateCompose, parseDotenv } from '@/lib/dotenv';
 
 /**
- * Compose 部署頁（任務 1.63，ui-plan 畫面 1-D／1-E）。
- *
- * 流程：上傳或貼上 compose（YAML／JSON）＋（選填）.env → 「轉換並檢查」
- * 走 POST /v1/stacks:convert-advanced（含轉換報告：mapped／adjusted／noted／blocked）
- * → 無阻擋時「建立堆疊」走 POST /v1/stacks。
- *
- * - .env：前端解析（lib/dotenv.ts）並把 ${VAR}／${VAR:-預設} 插入 compose 文字；
- *   缺少且無預設值的變數列成「待填寫」清單（畫面 1-E 的 [待填寫] 項）。
- * - 專案壓縮檔：後端無上傳正規化端點（任務 1.56 compose-normalizer 未接入
- *   portal-api），按鈕停用並說明。
- * - 連接埠類型／每個服務的方案：報告區提供選擇控件；後端 StackServiceIn
- *   尚無 ports／plan 欄位，選擇僅記錄於報告（待後端支援後送出）。
- * - 堆疊清單：GET /v1/stacks；匯出：GET /v1/stacks/{id}/compose.yaml；
- *   刪除：DELETE /v1/stacks/{id}（含持久化 volume 需 confirm）。
- * - WORKPKG-BI1：文字框旁放可照抄範例（含一鍵複製）；貼上／載入 compose 後
- *   自動抽出各服務 image 走同源 /api/image-resolve 解析（真 digest／大小／架構／
- *   容器埠，欄位對照 /deploy 步驟1）。
+ * Compose 部署：貼上或上傳 compose（YAML／JSON）＋選填 .env。
+ * 檢查並轉換 POST /v1/stacks:convert-advanced（含報告）；只驗證 POST /v1/stacks:validate；
+ * 建立 POST /v1/stacks；清單 GET /v1/stacks；匯出 GET /v1/stacks/{id}/compose.yaml；
+ * 比對 POST /v1/stacks/{id}:diff；更新 PATCH /v1/stacks/{id}:update；刪除 DELETE /v1/stacks/{id}。
+ * 映像以同源 /api/image-resolve 自動查詢 digest、大小、架構。
  */
 
 /** 可照抄範例（WORKPKG-BI1：nginx＋redis＋mariadb 三服務）。
@@ -139,11 +128,26 @@ const STATUS_LABEL: Record<string, string> = {
   noted: '提醒',
   blocked: '阻擋',
 };
-const STATUS_COLOR: Record<string, string> = {
-  mapped: 'var(--ok)',
-  adjusted: 'var(--link)',
-  noted: 'var(--ink)',
-  blocked: 'var(--ink)',
+const ENTRY_TONE: Record<string, 'on' | 'busy' | 'warn' | 'down'> = {
+  mapped: 'on',
+  adjusted: 'busy',
+  noted: 'warn',
+  blocked: 'down',
+};
+
+const EXPOSURE_LABEL: Record<string, string> = {
+  http: 'HTTP',
+  tcp: 'TCP',
+  udp: 'UDP',
+  none: '不對外',
+};
+
+/** 後端目前建立堆疊後狀態即為 active（尚未接上實際部署），顯示為「已建立」。 */
+const STACK_STATUS: Record<string, string> = {
+  active: '已建立',
+  pending: '等待部署',
+  deploying: '部署中',
+  error: '失敗',
 };
 
 export default function ComposePage() {
@@ -193,7 +197,7 @@ export default function ComposePage() {
         if (!cancelled) setStacks(list);
       } catch (e) {
         if (cancelled) return;
-        setStacksError(e instanceof ApiError ? e.message : '未知錯誤');
+        setStacksError(e instanceof ApiError && e.status === 401 ? '登入後才能看到你的堆疊。' : e instanceof Error ? e.message : '無法載入堆疊。');
       }
     })();
     return () => {
@@ -215,10 +219,10 @@ export default function ComposePage() {
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as Record<string, unknown>;
       }
-      setConvertError('compose 內容必須是物件（services／volumes）');
+      setConvertError('compose 內容格式不對：最外層應該有 services。');
       return null;
     } catch (e) {
-      setConvertError(e instanceof Error ? `YAML 解析失敗：${e.message}` : 'YAML 解析失敗');
+      setConvertError(e instanceof Error ? `YAML 格式錯誤：${e.message}` : 'YAML 格式錯誤。');
       return null;
     }
   }
@@ -256,7 +260,7 @@ export default function ComposePage() {
             if (resolveSeqRef.current !== seq) return;
             setImageResolveResults((prev) => ({
               ...prev,
-              [img]: { status: 'error', message: e instanceof ApiError ? e.message : '解析失敗' },
+              [img]: { status: 'error', message: e instanceof Error ? e.message : '找不到映像' },
             }));
           }
         }),
@@ -274,7 +278,7 @@ export default function ComposePage() {
       setSampleCopied(true);
       setTimeout(() => setSampleCopied(false), 2000);
     } catch {
-      setMsg({ ok: false, text: '複製失敗：瀏覽器未授權剪貼簿，請手動選取範例文字複製。' });
+      setMsg({ ok: false, text: '無法複製，請手動選取範例文字。' });
     }
   }
 
@@ -283,7 +287,7 @@ export default function ComposePage() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => setComposeText(String(reader.result ?? ''));
-    reader.onerror = () => setConvertError('讀取 compose 檔案失敗');
+    reader.onerror = () => setConvertError('讀不到這個檔案。');
     reader.readAsText(file);
   }
 
@@ -292,7 +296,7 @@ export default function ComposePage() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => setEnvText(String(reader.result ?? ''));
-    reader.onerror = () => setConvertError('讀取 .env 檔案失敗');
+    reader.onerror = () => setConvertError('讀不到這個 .env 檔案。');
     reader.readAsText(file);
   }
 
@@ -336,7 +340,7 @@ export default function ComposePage() {
         return next;
       });
     } catch (e) {
-      setConvertError(e instanceof ApiError ? e.message : '未知錯誤');
+      setConvertError(e instanceof Error ? e.message : '轉換失敗，請稍後再試。');
     } finally {
       setBusy(false);
     }
@@ -361,7 +365,7 @@ export default function ComposePage() {
       const out = await validateCompose(compose);
       setValidation(out);
     } catch (e) {
-      setValidateError(e instanceof ApiError ? `(${e.status}) ${e.message}` : '驗證失敗');
+      setValidateError(e instanceof Error ? e.message : '驗證失敗。');
     } finally {
       setBusy(false);
     }
@@ -384,9 +388,9 @@ export default function ComposePage() {
     try {
       const out = await convertCompose(compose);
       setPlainConvert(out);
-      setMsg({ ok: true, text: `✓ 基本轉換完成：${out.services?.length ?? 0} 個服務、${out.volumes?.length ?? 0} 個卷（未含轉換報告；如需阻擋判定請用「轉換並檢查」）。` });
+      setMsg({ ok: true, text: `轉換完成：${out.services?.length ?? 0} 個服務、${out.volumes?.length ?? 0} 個儲存空間。` });
     } catch (e) {
-      setValidateError(e instanceof ApiError ? `(${e.status}) ${e.message}` : '轉換失敗');
+      setValidateError(e instanceof Error ? e.message : '轉換失敗。');
     } finally {
       setBusy(false);
     }
@@ -404,7 +408,7 @@ export default function ComposePage() {
     try {
       const out = await convertComposeAdvanced(compose);
       if (out.entries.some((e) => e.status === 'blocked')) {
-        setMsg({ ok: false, text: '轉換報告含阻擋項，無法建立堆疊（請先修正 compose）。' });
+        setMsg({ ok: false, text: '還有阻擋項目，請先修改 compose。' });
         setBusy(false);
         return;
       }
@@ -413,15 +417,31 @@ export default function ComposePage() {
         services: out.definition.services,
         volumes: out.definition.volumes,
       });
+      // WORKPKG-BZ7：部署非同步（202＋task id）——輪詢 status pending → running／error。
+      setMsg({ ok: true, text: `✓ 堆疊已建立，背景部署中（id：${created.id}，任務：${created.deployment_id}）` });
+      const deadline = Date.now() + 150_000;
+      let current: ApiStack = created;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 3000));
+        current = await fetchStack(created.id).catch(() => current);
+        if (current.status === 'running' || current.status === 'error') break;
+      }
+      setMsg(
+        current.status === 'running'
+          ? { ok: true, text: `✓ 堆疊部署完成（id：${current.id}）` }
+          : current.status === 'error'
+            ? { ok: false, text: `✗ 堆疊部署失敗（id：${current.id}）——請查看部署任務明細` }
+            : { ok: true, text: `部署仍在進行（id：${current.id}，狀態：${current.status}）` },
+      );
       setMsg({ ok: true, text: `✓ 堆疊已建立（id：${created.id}，狀態：${created.status}）` });
       const list = await fetchStacks().catch(() => null);
       if (list) setStacks(list);
     } catch (e) {
-      const text = e instanceof ApiError
-        ? e.status === 401
-          ? '建立失敗：未登入或 token 失效（HTTP 401）。'
-          : `建立失敗：${e.message}`
-        : '建立失敗';
+      const text = e instanceof ApiError && e.status === 401
+        ? '登入已失效，請重新登入後再建立。'
+        : e instanceof Error
+          ? `建立失敗：${e.message}`
+          : '建立失敗。';
       setMsg({ ok: false, text });
     } finally {
       setBusy(false);
@@ -439,7 +459,7 @@ export default function ComposePage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError ? `匯出失敗：${e.message}` : '匯出失敗' });
+      setMsg({ ok: false, text: e instanceof Error ? `匯出失敗：${e.message}` : '匯出失敗。' });
     }
   }
 
@@ -448,16 +468,16 @@ export default function ComposePage() {
     const hasPersistent = Array.isArray(def?.volumes) && def.volumes.length > 0;
     const ok = window.confirm(
       hasPersistent
-        ? `確定刪除堆疊「${stack.name}」？含具名卷，需要確認。`
+        ? `確定刪除堆疊「${stack.name}」？裡面的儲存空間資料也會一併刪除，無法復原。`
         : `確定刪除堆疊「${stack.name}」？`,
     );
     if (!ok) return;
     try {
       await deleteStack(stack.id, hasPersistent);
       setStacks((prev) => (prev ?? []).filter((s) => s.id !== stack.id));
-      setMsg({ ok: true, text: `✓ 已刪除堆疊「${stack.name}」` });
+      setMsg({ ok: true, text: `已刪除堆疊「${stack.name}」。` });
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError ? `刪除失敗：${e.message}` : '刪除失敗' });
+      setMsg({ ok: false, text: e instanceof Error ? `刪除失敗：${e.message}` : '刪除失敗。' });
     }
   }
 
@@ -478,7 +498,7 @@ export default function ComposePage() {
     try {
       parsed = JSON.parse(editJson);
     } catch (e) {
-      setEditMsg({ ok: false, text: `JSON 解析失敗：${e instanceof Error ? e.message : String(e)}` });
+      setEditMsg({ ok: false, text: `JSON 格式錯誤：${e instanceof Error ? e.message : String(e)}` });
       return null;
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -487,7 +507,7 @@ export default function ComposePage() {
     }
     const obj = parsed as { services?: unknown; volumes?: unknown };
     if (obj.services !== undefined && (!Array.isArray(obj.services) || obj.services.length === 0)) {
-      setEditMsg({ ok: false, text: 'services 須為非空陣列（後端 min_length=1）；只想改 volumes 時請刪除 services 欄位。' });
+      setEditMsg({ ok: false, text: 'services 至少要有一個服務；只想改儲存空間時，請刪掉 services 欄位。' });
       return null;
     }
     if (obj.volumes !== undefined && !Array.isArray(obj.volumes)) {
@@ -511,9 +531,9 @@ export default function ComposePage() {
       const d = await diffStack(editStack.id, payload);
       setDiffResult(d);
       const total = d.added.length + d.removed.length + d.changed.length + d.volume_added.length + d.volume_removed.length;
-      setEditMsg({ ok: true, text: total === 0 ? '✓ 無變更——候選定義與目前定義相同。' : `比對完成：${total} 項變更（詳見下方）。` });
+      setEditMsg({ ok: true, text: total === 0 ? '沒有變更。' : `共 ${total} 項變更：` });
     } catch (e) {
-      setEditMsg({ ok: false, text: e instanceof ApiError ? `比對失敗：${e.message}` : '比對失敗' });
+      setEditMsg({ ok: false, text: e instanceof Error ? `比對失敗：${e.message}` : '比對失敗。' });
     } finally {
       setEditBusy(false);
     }
@@ -524,16 +544,16 @@ export default function ComposePage() {
     if (!editStack) return;
     const payload = parseEditPayload();
     if (!payload) return;
-    const ok = window.confirm(`確定將編輯后的定义套用至堆疊「${editStack.name}」？此操作会更新堆疊定義（寫入 audit log）。`);
+    const ok = window.confirm(`確定套用到堆疊「${editStack.name}」？`);
     if (!ok) return;
     setEditBusy(true);
     try {
       const updated = await updateStack(editStack.id, payload);
       setStacks((prev) => (prev ?? []).map((s) => (s.id === updated.id ? updated : s)));
-      setEditMsg({ ok: true, text: `✓ 已更新堆疊「${updated.name}」（updated_at：${updated.updated_at}）。` });
+      setEditMsg({ ok: true, text: `已更新「${updated.name}」。` });
       setDiffResult(null);
     } catch (e) {
-      setEditMsg({ ok: false, text: e instanceof ApiError ? `更新失敗：${e.message}` : '更新失敗' });
+      setEditMsg({ ok: false, text: e instanceof Error ? `更新失敗：${e.message}` : '更新失敗。' });
     } finally {
       setEditBusy(false);
     }
@@ -547,508 +567,391 @@ export default function ComposePage() {
     return g;
   }, [entries]);
 
+
+  const resolvedCount = imageServices.filter((s) => imageResolveResults[s.image]?.status === 'ok').length;
+
   return (
     <AppShell>
-      <h1>Compose 部署</h1>
-      <p style={{ color: 'var(--muted)', fontSize: 14 }}>
-        上傳或貼上 docker-compose 定義與（選填）.env，轉換為平台堆疊後建立（任務 1.63）。
-        轉換走 <code>POST /v1/stacks:convert-advanced</code>（含轉換報告），建立走 <code>POST /v1/stacks</code>。
-      </p>
+      <PageHead
+        title="Compose 部署"
+        lead="貼上 docker-compose.yml，平台會逐一檢查每個服務，轉換成一個可以部署的堆疊。"
+      />
 
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-        <h2>1. 上傳（畫面 1-D）</h2>
-        <p>
-          堆疊名稱：<input value={stackName} onChange={(e) => setStackName(e.target.value)} style={{ padding: 6 }} />
-          <span style={{ color: 'var(--muted)', fontSize: 13 }}>　網址形如 &lt;服務&gt;-{stackName.trim() || 'my-stack'}-&lt;帳號&gt;.apps.hwyuan.uk</span>
-        </p>
-        <p style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button onClick={() => composeFileRef.current?.click()}>上傳 compose 檔案（.yaml／.yml／.json）</button>
-          <input ref={composeFileRef} type="file" accept=".yaml,.yml,.json" onChange={handleComposeFile} style={{ display: 'none' }} />
-          <button onClick={() => { setComposeText(SAMPLE); setConvertError(null); }}>清空／載入範例</button>
-        </p>
-        {/* WORKPKG-BI1：文字框旁放可照抄範例（直接可見＋一鍵複製） */}
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <textarea
-            value={composeText}
-            onChange={(e) => setComposeText(e.target.value)}
-            rows={16}
-            aria-label="docker-compose 內容"
-            style={{ flex: '1 1 420px', minWidth: 320, maxWidth: 680, fontFamily: 'var(--mono)', fontSize: 13, padding: 8 }}
-          />
-          <div style={{ flex: '1 1 320px', minWidth: 300, maxWidth: 520 }}>
-            <p style={{ fontSize: 13, fontWeight: 600, margin: '0 0 4px' }}>
-              範例（可照抄）：nginx＋redis＋mariadb 三服務
-              <button
-                onClick={copySample}
-                style={{ marginLeft: 8, fontSize: 12, padding: '2px 10px', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', cursor: 'pointer' }}
-              >
-                {sampleCopied ? '✓ 已複製' : '複製範例'}
+      <Section flush>
+        <div className="split">
+          <div className="stack">
+            <div className="row row--top">
+              <div className="field grow">
+                <label htmlFor="stack-name">堆疊名稱</label>
+                <input id="stack-name" value={stackName} onChange={(e) => setStackName(e.target.value)} autoComplete="off" spellCheck={false} />
+                <span className="field__hint">
+                  每個對外服務的網址會是 <span className="mono">服務-{stackName.trim() || 'my-stack'}-帳號.apps.hwyuan.uk</span>
+                </span>
+              </div>
+              <div className="field">
+                <span className="field__label" aria-hidden="true">&nbsp;</span>
+                <button type="button" className="btn btn--quiet" onClick={() => composeFileRef.current?.click()}>
+                  上傳檔案
+                </button>
+                <input ref={composeFileRef} type="file" accept=".yaml,.yml,.json" onChange={handleComposeFile} hidden />
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="compose-text">docker-compose.yml</label>
+              <textarea
+                id="compose-text"
+                value={composeText}
+                onChange={(e) => setComposeText(e.target.value)}
+                rows={18}
+                spellCheck={false}
+              />
+            </div>
+
+            <details className="disclosure" open={detectedVars.length > 0}>
+              <summary>
+                環境變數（.env）
+                {interpolated.missing.length > 0 && <span className="tag tag--ink">還有 {interpolated.missing.length} 個沒填</span>}
+              </summary>
+              <div className="disclosure__body stack">
+                <p className="caption muted">
+                  {detectedVars.length > 0 ? (
+                    <>
+                      compose 用到這些變數：<span className="mono">{detectedVars.join('、')}</span>
+                    </>
+                  ) : (
+                    'compose 裡沒有用到 ${VAR} 變數。'
+                  )}
+                </p>
+                <textarea
+                  aria-label=".env 內容"
+                  value={envText}
+                  onChange={(e) => setEnvText(e.target.value)}
+                  rows={4}
+                  placeholder={'DB_PASSWORD=請改成你的密碼'}
+                  spellCheck={false}
+                />
+                <div className="row">
+                  <button type="button" className="btn btn--quiet btn--small" onClick={() => envFileRef.current?.click()}>
+                    上傳 .env
+                  </button>
+                  <input ref={envFileRef} type="file" accept=".env,.txt" onChange={handleEnvFile} hidden />
+                  {interpolated.provided.length > 0 && (
+                    <Status tone="on">已帶入 {interpolated.provided.join('、')}</Status>
+                  )}
+                </div>
+                {interpolated.missing.length > 0 && (
+                  <Notice tone="warn">
+                    還沒有值：<span className="mono">{interpolated.missing.join('、')}</span>。請在上面填寫，或在 compose 裡用 <span className="mono">{'${VAR:-預設值}'}</span>。
+                  </Notice>
+                )}
+              </div>
+            </details>
+
+            <div className="form-actions">
+              <button type="button" className="btn" onClick={handleConvert} disabled={busy}>
+                {busy ? '檢查中…' : '檢查並轉換'}
               </button>
-              <button
-                onClick={() => { setComposeText(SAMPLE); setConvertError(null); }}
-                style={{ marginLeft: 6, fontSize: 12, padding: '2px 10px', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', cursor: 'pointer' }}
-              >
-                載入到左邊
+              <button type="button" className="btn btn--ghost" onClick={handleCreate} disabled={busy || hasBlocked || !entries}>
+                建立堆疊
               </button>
-            </p>
-            <pre
-              style={{
-                margin: 0, fontFamily: 'var(--mono)', fontSize: 12, lineHeight: 1.5,
-                background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)',
-                padding: 10, overflow: 'auto', maxHeight: 340, whiteSpace: 'pre',
-              }}
-            >
-              {SAMPLE}
-            </pre>
-            <p style={{ fontSize: 12, color: 'var(--muted)', margin: '4px 0 0' }}>
-              貼上或載入任何 compose 後，下方「映像解析」會自動抽出各服務 image 並向 registry
-              解析（真 digest／大小／架構）。
-            </p>
+              <button type="button" className="linkbtn caption" onClick={handleValidate} disabled={busy}>
+                只驗證格式
+              </button>
+            </div>
+            {!entries && <p className="caption muted">先檢查並轉換，確認沒有阻擋項目後再建立堆疊。</p>}
+            {convertError && <Notice tone="err">{convertError}</Notice>}
+            {msg && <Notice tone={msg.ok ? 'ok' : 'err'}>{msg.text}</Notice>}
+            {validateError && <Notice tone="err">{validateError}</Notice>}
+            {validation && (
+              <Notice tone={validation.ok ? 'ok' : 'err'}>
+                <p>{validation.ok ? '格式正確，可以轉換。' : `有 ${validation.blocked?.length ?? 0} 個項目無法支援：`}</p>
+                {(validation.blocked?.length ?? 0) > 0 && (
+                  <ul>
+                    {validation.blocked.map((e, i) => (
+                      <li key={i}>
+                        <span className="mono">{e.service}.{e.field}</span>：{e.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Notice>
+            )}
           </div>
+
+          <aside className="panel stack">
+            <div className="row row--between">
+              <h3>範例</h3>
+              <div className="row row--tight">
+                <button type="button" className="btn btn--quiet btn--small" onClick={copySample}>
+                  {sampleCopied ? '已複製' : '複製'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--small"
+                  onClick={() => {
+                    setComposeText(SAMPLE);
+                    setConvertError(null);
+                  }}
+                >
+                  載入
+                </button>
+              </div>
+            </div>
+            <p className="caption muted">網站＋快取＋資料庫，三個服務。</p>
+            <pre className="codeblock">{SAMPLE}</pre>
+            <p className="caption muted">目前不支援上傳整個專案壓縮檔，所以相對路徑掛載、env_file 和 secrets 檔案無法使用。</p>
+          </aside>
         </div>
+      </Section>
 
-        <h3 style={{ fontSize: 14, margin: '16px 0 4px' }}>.env（選填）</h3>
-        <p style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          <button onClick={() => envFileRef.current?.click()}>上傳 .env</button>
-          <input ref={envFileRef} type="file" accept=".env,.txt" onChange={handleEnvFile} style={{ display: 'none' }} />
-          {detectedVars.length > 0 ? (
-            <span style={{ fontSize: 13, color: 'var(--ink)' }}>
-              偵測到變數：{detectedVars.join('、')}
-              {interpolated.missing.length > 0 && (
-                <strong style={{ color: 'var(--ink)' }}>（尚未填寫：{interpolated.missing.join('、')}）</strong>
-              )}
-            </span>
-          ) : (
-            <span style={{ fontSize: 13, color: 'var(--muted)' }}>compose 中無 $&#123;VAR&#125; 變數</span>
-          )}
-        </p>
-        <textarea
-          value={envText}
-          onChange={(e) => setEnvText(e.target.value)}
-          rows={4}
-          placeholder={'DB_PASSWORD=***\n# 註解與 export 前綴皆可'}
-          style={{ width: '100%', maxWidth: 680, fontFamily: 'var(--mono)', fontSize: 13, padding: 8 }}
-        />
-        {interpolated.provided.length > 0 && (
-          <p style={{ fontSize: 13, color: 'var(--ok)' }}>已插入：{interpolated.provided.join('、')}</p>
+      <Section
+        title="映像"
+        hint="從 compose 讀出每個服務的映像，並向 registry 查詢版本與大小。"
+        actions={imageServices.length > 0 ? <span className="caption muted">{imageResolving ? '查詢中…' : `${resolvedCount}／${imageServices.length} 個已確認`}</span> : undefined}
+      >
+        {imageServices.length === 0 ? (
+          <p className="muted caption">compose 裡還沒有含 image 的服務。</p>
+        ) : (
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>服務</th>
+                  <th>映像</th>
+                  <th>Digest</th>
+                  <th className="num">大小</th>
+                  <th>架構</th>
+                  <th>連接埠</th>
+                  <th>狀態</th>
+                </tr>
+              </thead>
+              <tbody>
+                {imageServices.map((s) => {
+                  const st = imageResolveResults[s.image];
+                  const archs =
+                    st?.status === 'ok'
+                      ? (st.data.architectures ?? []).map((a) => a.architecture).filter((a) => a && a !== 'unknown')
+                      : [];
+                  return (
+                    <tr key={s.name}>
+                      <td className="strong">{s.name}</td>
+                      <td className="mono">{s.image}</td>
+                      <td>
+                        {st?.status === 'ok' && st.data.digest ? (
+                          <span className="mono" title={st.data.digest}>
+                            {shortDigest(st.data.digest)}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="num nowrap">
+                        {st?.status === 'ok' && st.data.size_bytes ? `${(st.data.size_bytes / 1024 / 1024).toFixed(1)} MiB` : '—'}
+                      </td>
+                      <td>{archs.length ? archs.join('、') : '—'}</td>
+                      <td className="nowrap">
+                        {s.ports.length > 0
+                          ? s.ports.map((p) => `${p}（${EXPOSURE_LABEL[guessPortExposure(p)]}）`).join('、')
+                          : <span className="muted">不對外</span>}
+                      </td>
+                      <td>
+                        {st?.status === 'ok' ? (
+                          <Status tone="on">已確認</Status>
+                        ) : st?.status === 'error' ? (
+                          <span title={st.message}>
+                            <Status tone="down">找不到</Status>
+                          </span>
+                        ) : (
+                          <Status tone="busy">查詢中</Status>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-        {interpolated.missing.length > 0 && (
-          <p style={{ fontSize: 13, color: 'var(--ink)', background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 8 }}>
-            待填寫：{interpolated.missing.join('、')}——請在 .env 提供值或使用 $&#123;VAR:-預設值&#125; 語法。
-            未填的變數會保留原樣送入轉換（後端可能報錯或留空）。
-          </p>
-        )}
+      </Section>
 
-        <h3 style={{ fontSize: 14, margin: '16px 0 4px' }}>專案壓縮檔（選填）</h3>
-        <p>
-          <button disabled title='後端無壓縮檔上傳端點（任務 1.56 compose-normalizer 未接入 portal-api）' style={{ cursor: 'not-allowed', opacity: 0.5 }}>
-            上傳壓縮檔（.zip／.tar.gz，上限 10 MiB）
-          </button>
-          <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （尚未支援：供相對路徑掛載、env_file、secrets 使用；需後端 1.56 正規化端點）
-          </span>
-        </p>
+      {entries && (
+        <Section
+          title="檢查結果"
+          actions={hasBlocked ? <Status tone="down">有阻擋項目，不能建立</Status> : <Status tone="on">可以建立</Status>}
+        >
+          <div className="stack">
+            <Stats
+              items={[
+                { label: '服務', value: convertedServices.length },
+                { label: '阻擋', value: grouped.blocked.length, note: '必須修改' },
+                { label: '已調整', value: grouped.adjusted.length, note: '平台自動改寫' },
+                { label: '提醒', value: grouped.noted.length, note: '可以部署，但請留意' },
+              ]}
+            />
+            {convertedServices.length > 0 && (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>服務</th>
+                      <th>映像</th>
+                      <th className="num">副本</th>
+                      <th className="num">CPU</th>
+                      <th className="num">記憶體</th>
+                      <th>對外</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {convertedServices.map((s) => (
+                      <tr key={s.name}>
+                        <td className="strong">{s.name}</td>
+                        <td className="mono">{s.image}</td>
+                        <td className="num">{s.replicas}</td>
+                        <td className="num nowrap">{s.cpu_millicores / 1000} vCPU</td>
+                        <td className="num nowrap">{s.memory_mb} MiB</td>
+                        <td>
+                          {s.containerPorts.length === 0 ? (
+                            <span className="muted">只在堆疊內部使用</span>
+                          ) : (
+                            s.containerPorts.map((p) => `${p}（${EXPOSURE_LABEL[portExposure[`${s.name}:${p}`] ?? guessPortExposure(p)]}）`).join('、')
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {(['blocked', 'adjusted', 'noted', 'mapped'] as const).map((status) =>
+              (grouped[status]?.length ?? 0) > 0 ? (
+                <details key={status} className="disclosure" open={status === 'blocked' || status === 'adjusted'}>
+                  <summary>
+                    <Status tone={ENTRY_TONE[status]}>
+                      {STATUS_LABEL[status]}（{grouped[status].length}）
+                    </Status>
+                  </summary>
+                  <ul className="disclosure__body caption">
+                    {grouped[status].map((e, i) => (
+                      <li key={i}>
+                        <span className="mono">{e.service ? `${e.service}.${e.field}` : e.field}</span>：{e.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null,
+            )}
+          </div>
+        </Section>
+      )}
 
-        <p style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
-          <button onClick={handleConvert} disabled={busy}>{busy ? '處理中…' : '轉換並檢查'}</button>
-          {/* WORKPKG-BK5：POST /v1/stacks:validate — 僅驗證（不轉換、不建堆疊） */}
-          <button onClick={handleValidate} disabled={busy} title='POST /v1/stacks:validate — 只驗證 compose，不做轉換'>
-            僅驗證
-          </button>
-          {/* WORKPKG-BK5：POST /v1/stacks:convert — 基本轉換（無報告，快速預覽 stack 定義） */}
-          <button onClick={handlePlainConvert} disabled={busy} title='POST /v1/stacks:convert — docker-compose JSON → stack 定義（無轉換報告）'>
-            基本轉換
-          </button>
-          <button
-            onClick={handleCreate}
-            disabled={busy || hasBlocked}
-            title={hasBlocked ? '轉換報告含阻擋項，無法建立' : undefined}
-            style={{ background: 'var(--link)', color: 'var(--paper)', border: 'none', borderRadius: 'var(--radius)', padding: '6px 14px', cursor: hasBlocked ? 'not-allowed' : 'pointer', opacity: hasBlocked ? 0.5 : 1 }}
-          >
-            建立堆疊
-          </button>
-        </p>
-        {convertError && (
-          <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-            {convertError}
-          </p>
+      <Section title="我的堆疊" hint="建立過的堆疊。可以編輯定義、匯出成 compose 檔或刪除。">
+        {stacksError && <Notice tone="err">{stacksError}</Notice>}
+        {!stacks && !stacksError && <Loading />}
+        {stacks && stacks.length === 0 && <Empty title="還沒有堆疊">在上方貼上 compose，檢查後建立第一個堆疊。</Empty>}
+        {stacks && stacks.length > 0 && (
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>名稱</th>
+                  <th className="num">服務</th>
+                  <th>狀態</th>
+                  <th>最後更新</th>
+                  <th className="actions">
+                    <span className="sr-only">操作</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {stacks.map((s) => {
+                  const def = s.definition as { services?: unknown[] };
+                  return (
+                    <tr key={s.id}>
+                      <td className="strong">{s.name}</td>
+                      <td className="num">{Array.isArray(def?.services) ? def.services.length : '—'}</td>
+                      <td>
+                        <Status tone={s.status === 'active' ? 'on' : s.status === 'error' ? 'down' : 'busy'}>
+                          {STACK_STATUS[s.status] ?? s.status}
+                        </Status>
+                      </td>
+                      <td className="nowrap tnum">{fmtDate(s.updated_at)}</td>
+                      <td className="actions">
+                        <button type="button" className="linkbtn" onClick={() => openStackEditor(s)}>
+                          編輯
+                        </button>
+                        <button type="button" className="linkbtn" onClick={() => handleExportCompose(s)}>
+                          匯出
+                        </button>
+                        <button type="button" className="linkbtn linkbtn--danger" onClick={() => handleDelete(s)}>
+                          刪除
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-        {msg && (
-          <p style={{ fontSize: 13, color: msg.ok ? 'var(--ok)' : 'var(--ink)' }}>{msg.text}</p>
-        )}
-        {/* WORKPKG-BK5：僅驗證（/v1/stacks:validate）與基本轉換（/v1/stacks:convert）結果 */}
-        {validateError && (
-          <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-            {validateError}
-          </p>
-        )}
-        {validation && (
-          <div style={{ marginTop: 10, background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12 }}>
-            <strong style={{ fontSize: 13 }}>僅驗證報告（POST /v1/stacks:validate）</strong>
-            <p style={{ fontSize: 13, margin: '4px 0' }}>
-              {validation.ok
-                ? <span style={{ color: 'var(--ok)' }}>✓ 驗證通過：{validation.services?.length ?? 0} 個可映射欄位</span>
-                : <span style={{ color: 'var(--ink)', fontWeight: 600 }}>⚠ 驗證未通過：{validation.blocked?.length ?? 0} 個阻擋項</span>}
+      </Section>
+
+      {editStack && (
+        <Dialog
+          title={`編輯「${editStack.name}」`}
+          onClose={() => {
+            setEditStack(null);
+            setDiffResult(null);
+            setEditMsg(null);
+          }}
+        >
+          <div className="stack">
+            <p className="caption muted">
+              以 JSON 編輯服務與儲存空間。先「比對變更」確認差異，再套用。只想改儲存空間時，可以刪掉 services 欄位。
             </p>
-            {(validation.blocked?.length ?? 0) > 0 && (
-              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
-                {validation.blocked.map((e, i) => (
-                  <li key={i}><code>{e.service}.{e.field}</code>：{e.detail}</li>
+            <textarea aria-label="堆疊定義" value={editJson} onChange={(e) => setEditJson(e.target.value)} rows={14} spellCheck={false} />
+            <div className="form-actions">
+              <button type="button" className="btn btn--ghost" onClick={handleDiff} disabled={editBusy}>
+                比對變更
+              </button>
+              <button type="button" className="btn" onClick={handleUpdate} disabled={editBusy}>
+                套用
+              </button>
+              {editBusy && <span className="caption muted">處理中…</span>}
+            </div>
+            {editMsg && <Notice tone={editMsg.ok ? 'ok' : 'err'}>{editMsg.text}</Notice>}
+            {diffResult && (
+              <ul className="caption">
+                {diffResult.added.map((n) => (
+                  <li key={`a-${n}`}>
+                    新增服務 <span className="mono">{n}</span>
+                  </li>
+                ))}
+                {diffResult.removed.map((n) => (
+                  <li key={`r-${n}`}>
+                    移除服務 <span className="mono">{n}</span>
+                  </li>
+                ))}
+                {diffResult.changed.map((c, i) => (
+                  <li key={`c-${i}`}>
+                    修改服務 <span className="mono">{String(c.name ?? '?')}</span>
+                  </li>
+                ))}
+                {diffResult.volume_added.map((n) => (
+                  <li key={`va-${n}`}>
+                    新增儲存空間 <span className="mono">{n}</span>
+                  </li>
+                ))}
+                {diffResult.volume_removed.map((n) => (
+                  <li key={`vr-${n}`}>
+                    移除儲存空間 <span className="mono">{n}</span>
+                  </li>
                 ))}
               </ul>
             )}
-            {(validation.services?.length ?? 0) > 0 && (
-              <details style={{ marginTop: 6 }}>
-                <summary style={{ fontSize: 13, cursor: 'pointer' }}>可映射／提醒欄位（{validation.services.length}）</summary>
-                <ul style={{ margin: '6px 0 0', paddingLeft: 20, fontSize: 13 }}>
-                  {validation.services.map((e, i) => (
-                    <li key={i}>[{e.status}] <code>{e.service}.{e.field}</code>：{e.detail}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
           </div>
-        )}
-        {plainConvert && (
-          <div style={{ marginTop: 10, background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12 }}>
-            <strong style={{ fontSize: 13 }}>基本轉換結果（POST /v1/stacks:convert）</strong>
-            <table style={{ borderCollapse: 'collapse', fontSize: 13, marginTop: 6, width: '100%' }}>
-              <thead>
-                <tr>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)', padding: '4px 8px' }}>服務</th>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)', padding: '4px 8px' }}>映像</th>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)', padding: '4px 8px' }}>副本</th>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)', padding: '4px 8px' }}>CPU（millicores）</th>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)', padding: '4px 8px' }}>記憶體（MiB）</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(plainConvert.services ?? []).map((s) => (
-                  <tr key={s.name}>
-                    <td style={{ padding: '4px 8px' }}>{s.name}</td>
-                    <td style={{ padding: '4px 8px' }}><code>{s.image}</code></td>
-                    <td style={{ padding: '4px 8px' }}>{s.replicas ?? 1}</td>
-                    <td style={{ padding: '4px 8px' }}>{s.cpu_millicores ?? 250}</td>
-                    <td style={{ padding: '4px 8px' }}>{s.memory_mb ?? 256}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {(plainConvert.volumes?.length ?? 0) > 0 && (
-              <p style={{ fontSize: 13, marginTop: 6 }}>
-                卷：{plainConvert.volumes.map((v) => `${v.name}${v.size_mb != null ? `（${v.size_mb} MB${v.persistent ? '，持久化' : ''}）` : ''}`).join('、')}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* WORKPKG-BI1：自動映像解析（貼上／載入 compose 後即觸發，欄位對照 /deploy 步驟1） */}
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-        <h2>
-          2. 映像解析（自動）　
-          <span style={{ fontSize: 13, fontWeight: 400 }}>
-            貼上或載入 compose 後自動抽出各服務 image，向 registry 解析真 digest／大小／架構
-            {imageResolving && <strong style={{ marginLeft: 8 }}>解析中…</strong>}
-          </span>
-        </h2>
-        {imageServices.length === 0 ? (
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            尚未偵測到含 image 的服務——請在上方文字框貼上 compose 或載入範例。
-          </p>
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>服務</th>
-                <th style={{ padding: 6 }}>映像</th>
-                <th style={{ padding: 6 }}>Digest</th>
-                <th style={{ padding: 6 }}>大小</th>
-                <th style={{ padding: 6 }}>OS／架構</th>
-                <th style={{ padding: 6 }}>容器埠</th>
-                <th style={{ padding: 6 }}>狀態／來源</th>
-              </tr>
-            </thead>
-            <tbody>
-              {imageServices.map((s) => {
-                const st = imageResolveResults[s.image];
-                return (
-                  <tr key={s.name} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                    <td style={{ padding: 6 }}>{s.name}</td>
-                    <td style={{ padding: 6 }}><code>{s.image}</code></td>
-                    <td style={{ padding: 6 }}>
-                      {st?.status === 'ok' ? (
-                        st.data.digest ? (
-                          <code title={st.data.digest}>{shortDigest(st.data.digest)}</code>
-                        ) : (
-                          <span style={{ color: 'var(--muted)' }}>registry 未提供</span>
-                        )
-                      ) : '—'}
-                    </td>
-                    <td style={{ padding: 6 }}>
-                      {st?.status === 'ok' && st.data.size_bytes ? (
-                        `${(st.data.size_bytes / 1024 / 1024).toFixed(1)} MiB`
-                      ) : '—'}
-                    </td>
-                    <td style={{ padding: 6 }}>
-                      {st?.status === 'ok' && st.data.architectures && st.data.architectures.length > 0 ? (
-                        st.data.architectures.map((a) => a.architecture).join('、')
-                      ) : '—'}
-                    </td>
-                    <td style={{ padding: 6 }}>
-                      {s.ports.length > 0 ? (
-                        s.ports.map((p) => (
-                          <span key={p} style={{ marginRight: 6 }}>
-                            {p}
-                            <span style={{ color: 'var(--muted)', fontSize: 11 }}>（{guessPortExposure(p)}）</span>
-                          </span>
-                        ))
-                      ) : (
-                        <span style={{ color: 'var(--muted)' }}>不對外</span>
-                      )}
-                    </td>
-                    <td style={{ padding: 6 }}>
-                      {st?.status === 'ok' ? (
-                        <span style={{ color: 'var(--ok)' }}>✓ {st.data.source}</span>
-                      ) : st?.status === 'error' ? (
-                        <span style={{ color: 'var(--ink)' }} title={st.message}>✗ 解析失敗：{st.message}</span>
-                      ) : (
-                        <span style={{ color: 'var(--muted)' }}>解析中…</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-        <p style={{ color: 'var(--muted)', fontSize: 12 }}>
-          （解析走同源 <code>/api/image-resolve</code>：Docker Hub tags API／ghcr.io manifest API；
-          其他 registry 僅能解析文字格式，真 digest 由部署精靈的 image-inspector 於隔離環境解析。）
-        </p>
-      </section>
-
-      {entries && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-          <h2>
-            3. 轉換報告（畫面 1-E）　
-            <span style={{ fontSize: 13, fontWeight: 400 }}>
-              {convertedServices.length} 個服務、阻擋 {grouped.blocked.length}、提醒 {grouped.noted.length}
-              　
-              <strong style={{ color: hasBlocked ? 'var(--ink)' : 'var(--ok)' }}>
-                {hasBlocked ? '結果：有阻擋，不能部署' : '結果：可以部署'}
-              </strong>
-            </span>
-          </h2>
-
-          {convertedServices.length > 0 && (
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                  <th style={{ padding: 6 }}>服務</th>
-                  <th style={{ padding: 6 }}>映像</th>
-                  <th style={{ padding: 6 }}>副本</th>
-                  <th style={{ padding: 6 }}>CPU（millicores）</th>
-                  <th style={{ padding: 6 }}>記憶體（MiB）</th>
-                  <th style={{ padding: 6 }}>對外（連接埠類型）</th>
-                  <th style={{ padding: 6 }}>方案</th>
-                </tr>
-              </thead>
-              <tbody>
-                {convertedServices.map((s) => (
-                  <tr key={s.name} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                    <td style={{ padding: 6 }}>{s.name}</td>
-                    <td style={{ padding: 6 }}><code>{s.image}</code></td>
-                    <td style={{ padding: 6 }}>{s.replicas}</td>
-                    <td style={{ padding: 6 }}>{s.cpu_millicores}</td>
-                    <td style={{ padding: 6 }}>{s.memory_mb}</td>
-                    <td style={{ padding: 6 }}>
-                      {s.containerPorts.length === 0 ? (
-                        <span style={{ color: 'var(--muted)' }}>不對外（堆疊內用 {s.name}:&lt;port&gt;）</span>
-                      ) : (
-                        s.containerPorts.map((p) => (
-                          <span key={p} style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginRight: 10 }}>
-                            {p}：
-                            <select
-                              value={portExposure[`${s.name}:${p}`] ?? 'tcp'}
-                              onChange={(e) => setPortExposure((prev) => ({ ...prev, [`${s.name}:${p}`]: e.target.value }))}
-                              style={{ fontSize: 12 }}
-                            >
-                              <option value="http">HTTP</option>
-                              <option value="tcp">TCP</option>
-                              <option value="udp">UDP</option>
-                              <option value="none">不對外</option>
-                            </select>
-                          </span>
-                        ))
-                      )}
-                    </td>
-                    <td style={{ padding: 6 }}>
-                      <select
-                        value={servicePlans[s.name] ?? 'default'}
-                        onChange={(e) => setServicePlans((prev) => ({ ...prev, [s.name]: e.target.value }))}
-                        style={{ fontSize: 12 }}
-                      >
-                        <option value="default">方案預設</option>
-                        <option value="shared">共享（預設）</option>
-                        <option value="dedicated">專屬節點</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <p style={{ color: 'var(--muted)', fontSize: 12 }}>
-            連接埠類型與方案選擇已記錄於報告；後端 StackServiceIn 尚無 ports／plan 欄位
-            （待任務 1.37a／1.61 後端支援後隨堆疊定義送出）。
-          </p>
-
-          {(['blocked', 'adjusted', 'noted', 'mapped'] as const).map((status) =>
-            (grouped[status]?.length ?? 0) > 0 ? (
-              <div key={status} style={{ marginTop: 12 }}>
-                <h3 style={{ fontSize: 14, color: STATUS_COLOR[status] }}>
-                  {STATUS_LABEL[status]}（{grouped[status].length}）
-                </h3>
-                <ul style={{ margin: '4px 0', paddingLeft: 20, fontSize: 13 }}>
-                  {grouped[status].map((e, i) => (
-                    <li key={i}>
-                      <code>{e.service ? `${e.service}.${e.field}` : e.field}</code>：{e.detail}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null,
-          )}
-        </section>
+        </Dialog>
       )}
-
-      {convertedServices.length > 0 && !entries?.length && (
-        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
-          <h2>4. 轉換結果（stack 定義）</h2>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>名稱</th><th style={{ padding: 6 }}>映像</th><th style={{ padding: 6 }}>副本</th>
-                <th style={{ padding: 6 }}>CPU（millicores）</th><th style={{ padding: 6 }}>記憶體（MiB）</th>
-              </tr>
-            </thead>
-            <tbody>
-              {convertedServices.map((s) => (
-                <tr key={s.name} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                  <td style={{ padding: 6 }}>{s.name}</td>
-                  <td style={{ padding: 6 }}>{s.image}</td>
-                  <td style={{ padding: 6 }}>{s.replicas}</td>
-                  <td style={{ padding: 6 }}>{s.cpu_millicores}</td>
-                  <td style={{ padding: 6 }}>{s.memory_mb}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-        <h2>5. 我的堆疊</h2>
-        {stacksError && (
-          <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-            後端 API unavailable（{stacksError}）。登入取得 token 後將顯示即時清單。
-          </p>
-        )}
-        {stacks && stacks.length === 0 && <p style={{ color: 'var(--muted)' }}>尚無堆疊。</p>}
-        {stacks && stacks.length > 0 && (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>名稱</th><th style={{ padding: 6 }}>id</th><th style={{ padding: 6 }}>狀態</th><th style={{ padding: 6 }}>更新時間</th><th style={{ padding: 6 }}>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stacks.map((s) => (
-                <tr key={s.id} style={{ borderBottom: '1px solid var(--mist)', fontSize: 13 }}>
-                  <td style={{ padding: 6 }}>{s.name}</td>
-                  <td style={{ padding: 6 }}><code>{s.id}</code></td>
-                  <td style={{ padding: 6 }}>{s.status}</td>
-                  <td style={{ padding: 6 }}>{s.updated_at}</td>
-                  <td style={{ padding: 6 }}>
-                    <button onClick={() => openStackEditor(s)} style={{ marginRight: 8, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer' }}>
-                      編輯定義（diff／update）
-                    </button>
-                    <button onClick={() => handleExportCompose(s)} style={{ marginRight: 8, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer' }}>
-                      匯出 compose
-                    </button>
-                    <button onClick={() => handleDelete(s)} style={{ color: 'var(--ink)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '2px 10px', background: 'var(--paper)', cursor: 'pointer' }}>
-                      刪除
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-
-        {/* WORKPKG-BK3：堆疊定義編輯器（diff／update） */}
-        {editStack && (
-          <div style={{ marginTop: 16, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 12, background: 'var(--mist)' }}>
-            <h3 style={{ fontSize: 14, marginTop: 0 }}>
-              編輯堆疊定義：{editStack.name}（<code>{editStack.id}</code>）
-              <button onClick={() => { setEditStack(null); setDiffResult(null); setEditMsg(null); }} style={{ marginLeft: 12, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '2px 10px', cursor: 'pointer', fontSize: 12 }}>
-                關閉
-              </button>
-            </h3>
-            <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 0 }}>
-              格式：<code>{'{"services": [{"name", "image", "replicas", "cpu_millicores", "memory_mb", "command", "env", "depends_on"}], "volumes": [{"name", "size_mb", "persistent"}]}'}</code>。
-              services 送空陣列會被後端拒（min_length=1）；只想改 volumes 時請刪除 services 欄位。
-              「比對變更」走 <code>POST /v1/stacks/&#123;id&#125;:diff</code>（預覽、不落庫）；「套用更新」走 <code>PATCH /v1/stacks/&#123;id&#125;:update</code>（寫入定義＋audit log）。
-            </p>
-            <textarea
-              value={editJson}
-              onChange={(e) => setEditJson(e.target.value)}
-              rows={14}
-              style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, padding: 8, border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', boxSizing: 'border-box' }}
-            />
-            <p style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button onClick={handleDiff} disabled={editBusy} style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '4px 14px', cursor: editBusy ? 'wait' : 'pointer' }}>
-                比對變更（diff）
-              </button>
-              <button onClick={handleUpdate} disabled={editBusy} style={{ border: '1px solid var(--ink)', borderRadius: 'var(--radius)', background: 'var(--ink)', color: 'var(--paper)', padding: '4px 14px', cursor: editBusy ? 'wait' : 'pointer' }}>
-                套用更新（update）
-              </button>
-              {editBusy && <span style={{ fontSize: 12, color: 'var(--muted)' }}>處理中…</span>}
-            </p>
-            {editMsg && (
-              <p style={{ fontSize: 13, color: editMsg.ok ? 'var(--ok)' : 'var(--ink)' }}>{editMsg.text}</p>
-            )}
-            {diffResult && (
-              <div style={{ fontSize: 13 }}>
-                <h4 style={{ fontSize: 13, margin: '8px 0 4px' }}>比對結果（{editStack.name}）</h4>
-                <ul style={{ margin: 0, paddingLeft: 20 }}>
-                  {diffResult.added.map((n) => <li key={`a-${n}`}>新增服務：<code>{n}</code></li>)}
-                  {diffResult.removed.map((n) => <li key={`r-${n}`}>移除服務：<code>{n}</code></li>)}
-                  {diffResult.changed.map((c, i) => (
-                    <li key={`c-${i}`}>
-                      變更服務：<code>{String(c.name ?? '?')}</code>
-                      {' — '}before：<code>{JSON.stringify(c.before)}</code> → after：<code>{JSON.stringify(c.after)}</code>
-                    </li>
-                  ))}
-                  {diffResult.volume_added.map((n) => <li key={`va-${n}`}>新增卷：<code>{n}</code></li>)}
-                  {diffResult.volume_removed.map((n) => <li key={`vr-${n}`}>移除卷：<code>{n}</code></li>)}
-                  {diffResult.added.length + diffResult.removed.length + diffResult.changed.length + diffResult.volume_added.length + diffResult.volume_removed.length === 0 && (
-                    <li style={{ color: 'var(--muted)' }}>無變更。</li>
-                  )}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-        <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-          （來源：GET /v1/stacks；匯出：GET /v1/stacks/&#123;id&#125;/compose.yaml；
-          比對：POST /v1/stacks/&#123;id&#125;:diff；更新：PATCH /v1/stacks/&#123;id&#125;:update；
-          <Link href="/builds" style={{ color: 'var(--link)' }}>映像建置</Link>／
-          <Link href="/apps" style={{ color: 'var(--link)' }}>我的應用</Link>
-          ——堆疊與應用的關聯欄位後端尚未提供，「我的應用」暫未按堆疊分組）
-        </p>
-      </section>
     </AppShell>
   );
 }

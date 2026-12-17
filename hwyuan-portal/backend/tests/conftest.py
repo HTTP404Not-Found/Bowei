@@ -32,6 +32,35 @@ def _raise_rate_limit(monkeypatch):
     monkeypatch.setattr(mw, "settings", big)
 
 
+@pytest.fixture(autouse=True)
+def _allow_test_sub(monkeypatch):
+    """WORKPKG-BZ2（P1）：X-Test-Sub 改为預設拒絕——需 ALLOW_TEST_SUB=1
+    且非 production。測試套件以 X-Test-Sub 標頭模擬租戶身分，故在此
+    autouse 开启開關（等价於本机測試環境显式声明允许）；需要验证拒絕
+    行为的测试（tests/test_workpkg_bz2.py）自行 monkeypatch.delenv。"""
+    monkeypatch.setenv("ALLOW_TEST_SUB", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_stack_deploy_worker(monkeypatch):
+    """WORKPKG-BZ7：``POST /v1/stacks``／``:deploy`` 會背景執行部署（生產
+    行為）；測試預設把 enqueue 设为 no-op，保持斷言確定性（202＋任務記錄
+    仍寫入 DB）。部署邏輯本身由 tests/test_workpkg_bz7.py 直接呼叫
+    ``stack_deploy.deploy_stack``／``run_deployment`` 覆蓋。"""
+    from app.services import stack_deploy
+
+    monkeypatch.setattr(stack_deploy, "enqueue_deployment", lambda deployment_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_image_suggest_network(monkeypatch):
+    """WORKPKG-CF1：短名映像建議會查 Docker Hub search（真網路）——測試
+    預設關閉（APP_IMAGE_SUGGEST_ENABLED=0）維持套件零網路原則；需要驗證
+    建議的測試自行 monkeypatch ``image_suggest._get_search_client`` 並把
+    環境變數設回 1。"""
+    monkeypatch.setenv("APP_IMAGE_SUGGEST_ENABLED", "0")
+
+
 @pytest.fixture()
 def db_session():
     engine = create_engine(

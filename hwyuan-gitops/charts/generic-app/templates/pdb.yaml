@@ -1,0 +1,22 @@
+{{/* PDB：有效副本數 ≥ 2 時渲染（介面定義 15；maxUnavailable 由 values.podDisruptionBudget 控制，1.52） */}}
+{{- /* enabled 用 toString 比較：`false | default true` 會被 Go template 視為空值而失效；
+       nil（未設）＝ true（沿用 chart 預設）（1.52 修正） */ -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) (ne (.Values.podDisruptionBudget.enabled | toString) "false") }}
+{{- $replicas := int .Values.replicas }}
+{{- if and .Values.autoscaling.enabled (gt (int .Values.autoscaling.min) $replicas) }}
+{{- $replicas = int .Values.autoscaling.min }}
+{{- end }}
+{{- if ge $replicas 2 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "generic-app.selectorLabels" . | nindent 6 }}
+{{- end }}
+{{- end }}

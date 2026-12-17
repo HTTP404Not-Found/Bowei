@@ -55,7 +55,17 @@ spec:
           # tag x1-20261217-r1，digest 取 ECR describe-images 的 imageDigest。
           # WORKPKG-BG1（2026-12-17）：tag bg1-20261217-r1——build_runner executor
           # 接集群內 buildkitd（BUILD_RUNNER_BACKEND=buildkit，见下方 env）。
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:020790f9961006a114e7c705d4ce399bca3a2d63bfe49abe1284b4f32201d7a1
+          # WORKPKG-BO1（2026-12-17）：tag bo1-fix1——app 部署鏈根因修正
+          # （chart_path fail-loud／完整 helm 參數含 hostname／docker.io→ECR
+          #  auto-mirror／狀態回寫 scheduler／delete-prune finalizer）；834 tests 綠。
+          # WORKPKG-BY1（2026-12-17）：tag bq1-20261217-r1——BQ1 gitea 範本
+          # ports 修正（image config ExposedPorts 動態解析＋通用主埠選擇，
+          # SSH-only fail-loud；templates.yaml 降為 fallback）；863+ tests 綠。
+          # WORKPKG-BR1（2026-12-17）：tag br1-20261217-r1——日誌／終端／attach
+          # 通用修正：pod 解析新增 app.kubernetes.io/instance 第三層 fallback
+          # （ArgoCD 部署的 app 無 hwyuan.uk/app-id label）；kubectl logs 改為
+          # pod-name 定址（與 terminal／attach 同規則）；870 tests 綠。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:6bc719f4edb064530c87651bdea6dc08951b8c0ffb5a09a7099ebf38049d75ea
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -172,6 +182,26 @@ spec:
               value: "build-system"
             - name: BUILD_RUNNER_TIMEOUT_SECONDS
               value: "600"
+            # WORKPKG-BO1（2026-12-17）：app 部署鏈根因修正——
+            # ① ARGOCD_CHART_PATH：缺席時 build_manifest 不寫 source.path →
+            #    ArgoCD InvalidSpecError、Application 永不 sync（n8n 卡「部署中」）。
+            # ② ARGOCD_AUTO_SYNC：apply 後 ArgoCD 自動部署（prune+selfHeal），
+            #    不再需要手動 sync。
+            # ③ APP_DEPLOY_SYNC_ENABLED：背景同步執行緒——依 ArgoCD 實際健康
+            #    回寫 app 狀態（部署中→執行中／錯誤）並修正漂移。
+            # ④ APP_IMAGE_MIRROR_ENABLED：部署前自動把 docker.io 映像鏡像到
+            #    ECR 並轉 digest 參照（滿足 VAP tenant-image-source 准入；
+            #    通用機制，任何映像適用，無 per-image 硬編碼）。
+            - name: ARGOCD_CHART_PATH
+              value: "charts/generic-app"
+            - name: ARGOCD_AUTO_SYNC
+              value: "true"
+            - name: APP_DEPLOY_SYNC_ENABLED
+              value: "true"
+            - name: APP_IMAGE_MIRROR_ENABLED
+              value: "true"
+            - name: AWS_REGION
+              value: "us-west-2"
           readinessProbe:
             httpGet:
               path: /health

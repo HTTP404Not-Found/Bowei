@@ -1,0 +1,87 @@
+注入 dind sidecar 以 unix socket 監聽（無 TCP 埠）:
+  1: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      labels:
+        app.kubernetes.io/instance: test-app
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: test-app
+        app.kubernetes.io/version: 1.0.0
+        helm.sh/chart: generic-app-0.1.0
+      name: test-app
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/instance: test-app
+          app.kubernetes.io/name: test-app
+      strategy:
+        rollingUpdate:
+          maxSurge: 25%
+          maxUnavailable: 25%
+        type: RollingUpdate
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/instance: test-app
+            app.kubernetes.io/name: test-app
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - command:
+                - dockerd
+              env:
+                - name: DOCKER_HOST
+                  value: unix:///var/run/docker/docker.sock
+              image: registry.example.com/docker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              name: app
+              resources:
+                limits:
+                  cpu: "1"
+                  ephemeral-storage: 4Gi
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  ephemeral-storage: 1Gi
+                  memory: 256Mi
+              volumeMounts:
+                - mountPath: /var/run/docker
+                  name: dind-socket
+            - args:
+                - --host=unix:///var/run/docker/docker.sock
+              env:
+                - name: DOCKER_TLS_CERTDIR
+                  value: ""
+              image: registry.example.com/docker:27-dind
+              name: dind
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                privileged: true
+              volumeMounts:
+                - mountPath: /var/run/docker
+                  name: dind-socket
+                - mountPath: /var/lib/docker
+                  name: dind-lib
+          enableServiceLinks: false
+          runtimeClassName: kata
+          terminationGracePeriodSeconds: 30
+          topologySpreadConstraints:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: test-app
+                  app.kubernetes.io/name: test-app
+              maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+          volumes:
+            - emptyDir: {}
+              name: dind-socket
+            - emptyDir: {}
+              name: dind-lib

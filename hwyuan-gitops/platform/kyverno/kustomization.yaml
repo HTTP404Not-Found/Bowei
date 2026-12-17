@@ -7,3 +7,6 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - manifests.yaml
+  # WORKPKG-W7b（2026-12-17）：把孤兒 :core ClusterRole 綁回 controller SA，修復
+  # admission/background controller 因主 ClusterRole 0 rules 而失能的 RBAC 斷裂。
+  - rbac-controller-bindings.yaml

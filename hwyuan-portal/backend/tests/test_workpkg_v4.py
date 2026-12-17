@@ -269,6 +269,49 @@ def test_find_deployment_label_then_name():
     assert find_deployment({"items": [_deployment(name="x", app_id="y")]}, app) is None
 
 
+def test_filter_app_pods_instance_label_fallback():
+    """BR1：ArgoCD／Helm 部署 pod（無 app-id label、名稱不符）→ instance label fallback。"""
+    from app.models import Tenant
+
+    app = _app(app_id="app-1", name="nextcloud")
+    app.tenant = Tenant(id="t-demo", username="demo", namespace="t-demo")
+    pods = [
+        {
+            "metadata": {
+                "name": "demo--nextcloud-abc",
+                "uid": "u1",
+                "labels": {"app.kubernetes.io/instance": "demo--nextcloud"},
+            },
+            "status": {"phase": "Running"},
+        }
+    ]
+    assert [p["metadata"]["name"] for p in filter_app_pods(pods, app)] == [
+        "demo--nextcloud-abc"
+    ]
+    # instance 不符 → 空清單（不誤選他应用的 pod）
+    ghost = _app(app_id="app-2", name="ghost")
+    ghost.tenant = Tenant(id="t-demo", username="demo", namespace="t-demo")
+    assert filter_app_pods(pods, ghost) == []
+
+
+def test_find_deployment_instance_label_fallback():
+    """BR1：ArgoCD／Helm Deployment（無 app-id label、名稱不符）→ instance label fallback。"""
+    from app.models import Tenant
+
+    app = _app(app_id="app-1", name="nextcloud")
+    app.tenant = Tenant(id="t-demo", username="demo", namespace="t-demo")
+    dep = {
+        "metadata": {
+            "name": "demo--nextcloud",
+            "labels": {"app.kubernetes.io/instance": "demo--nextcloud"},
+        }
+    }
+    assert find_deployment({"items": [dep]}, app) is dep
+    ghost = _app(app_id="app-2", name="ghost")
+    ghost.tenant = Tenant(id="t-demo", username="demo", namespace="t-demo")
+    assert find_deployment({"items": [dep]}, ghost) is None
+
+
 def test_pod_refs_owner_and_uid():
     refs = pod_refs([_pod(uid="u1"), _pod(name="p2", uid="u2", owned=False)])
     assert refs[0].uid == "u1" and refs[0].owned is True
@@ -501,10 +544,16 @@ class FakeRealOps:
         self._job_payload = job_payload
         self.created_jobs: list[dict] = []
 
-    def restart(self, app, namespace, timeout_s=90, sleep=None):
+    def trigger_restart(self, app, namespace, timeout_s=90, sleep=None):
         if self._restart_error:
             raise self._restart_error
         self.last_restart = (app.id, namespace, timeout_s)
+        trig = dict(self._restart_result)
+        trig["pods_after"] = []
+        trig["pending"] = True
+        return trig
+
+    def await_restart(self, app, namespace, trigger, timeout_s=90, sleep=None):
         return self._restart_result
 
     def create_job(self, app, namespace, job_name, image, command=None):
@@ -527,19 +576,39 @@ def test_restart_mock_backend_keeps_skeleton(client, monkeypatch, tenant):
     assert body["restart_count"] == 1
 
 
-def test_restart_real_backend_returns_cluster_uid_change(client, monkeypatch, tenant):
+def test_restart_real_backend_returns_202_pending_and_worker_verifies(client, monkeypatch, tenant, db_session):
+    """CH1：真集群重啟回 202 快速返回（不同步等 rollout）；背景 worker（monkeypatch
+    同步執行＋注入测试 DB）验证 UID 并写 app.restart_verified＋app.restarted。"""
+    import app.routers.apps as apps_router
+    from app.models import AuditLog
+    from app.services.events import bus
+
     fake = FakeRealOps()
     monkeypatch.setattr(k8s_app_ops, "get_app_ops", lambda: fake)
+    spawned = []
+    monkeypatch.setattr(apps_router, "_spawn_background", lambda fn, *args: spawned.append((fn, args)))
     app_id = _create_app(client)
     resp = client.post(f"/v1/apps/{app_id}:restart", headers=HDRS)
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 202, resp.text
     body = resp.json()
-    assert body["cluster"]["method"] == "rollout-restart"
-    assert body["cluster"]["pods_after"][0]["uid"] == "new"
+    assert body["pending"] is True
+    assert body["cluster"]["pending"] is True
+    assert body["cluster"]["pods_after"] == []
     assert body["restart_count"] == 1
-    # namespace 来自 tenant（resolve_namespace）
+    # namespace 来自租户（resolve_namespace）
     assert fake.last_restart[0] == app_id
     assert fake.last_restart[1].startswith("t-")
+    assert len(spawned) == 1
+    # 同步执行背景 worker：验证证据＋事件＋audit
+    fn, args = spawned[0]
+    fn(*args, session_factory=lambda: db_session)
+    audits = [a.action for a in db_session.query(AuditLog).filter(AuditLog.target == app_id).all()]
+    assert "app.restart" in audits
+    assert "app.restart_verified" in audits
+    types = [e.type for e in bus.history]
+    assert "app.restart_started" in types
+    assert "app.restarted" in types
+
 
 
 def test_restart_real_backend_error_502_no_db_change(client, monkeypatch, tenant):
@@ -706,7 +775,8 @@ def test_terminal_hello_mock_backend(client, monkeypatch, tenant):
         ws.send_json({"type": "close"})
 
 
-def test_terminal_hello_real_backend_open_error_falls_back(client, monkeypatch, tenant):
+def test_terminal_hello_real_backend_open_error_no_mock_fallback(client, monkeypatch, tenant):
+    """CE1：real backend 開啟失敗 → error 幀＋close（不再 fallback mock echo）。"""
     from app.services import k8s_exec
 
     monkeypatch.setattr(
@@ -716,12 +786,35 @@ def test_terminal_hello_real_backend_open_error_falls_back(client, monkeypatch, 
     )
     app_id = _create_app(client)
     with client.websocket_connect(f"/v1/apps/{app_id}/terminal", headers=HDRS) as ws:
-        hello = ws.receive_json()
-        assert hello["exec"] == "mock"
-        assert "no Running Pod" in hello["error"]
-        # fallback 後仍可用 mock echo
-        ws.send_json({"type": "stdin", "data": "x\n"})
-        out = ws.receive_json()
-        assert out["type"] == "output"
-        assert "[mock] echo: x" in out["data"]
-        ws.send_json({"type": "close"})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert "no Running Pod" in err["detail"]
+
+
+def test_terminal_production_rejects_mock_backend(client, monkeypatch, tenant):
+    """CE1：production 環境 mock backend → error 幀＋close，無模擬分支。
+
+    production 會拒絕 X-Test-Sub（BZ2），故直接 mock ``_authorize`` 隔離
+    身分層，只測 production 的 mock 閘門本身。
+    """
+    from types import SimpleNamespace
+
+    from app.routers import streams
+    from app.schemas import Principal
+    from app.services import k8s_exec
+
+    async def _fake_authorize(websocket, db, app_id):
+        return (
+            Principal(sub="test-sub-alice", username="alice", groups=[]),
+            SimpleNamespace(id=app_id, tenant_id="t-1"),
+        )
+
+    monkeypatch.setattr(streams, "_authorize", _fake_authorize)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(
+        k8s_exec, "get_exec_client", lambda: k8s_exec.NotImplementedExecClient()
+    )
+    with client.websocket_connect("/v1/apps/app-1/terminal", headers=HDRS) as ws:
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert "production" in err["detail"]

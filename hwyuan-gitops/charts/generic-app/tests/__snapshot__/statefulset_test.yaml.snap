@@ -1,0 +1,83 @@
+渲染 StatefulSet 並含 volumeClaimTemplates:
+  1: |
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      labels:
+        app.kubernetes.io/instance: test-app
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: test-app
+        app.kubernetes.io/version: 1.0.0
+        helm.sh/chart: generic-app-0.1.0
+      name: test-app
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/instance: test-app
+          app.kubernetes.io/name: test-app
+      serviceName: test-app-headless
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/instance: test-app
+            app.kubernetes.io/name: test-app
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - image: registry.example.com/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              name: app
+              resources:
+                limits:
+                  cpu: "1"
+                  ephemeral-storage: 4Gi
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  ephemeral-storage: 1Gi
+                  memory: 256Mi
+              volumeMounts:
+                - mountPath: /var/lib/postgresql/data
+                  name: var-lib-postgresql-data
+          enableServiceLinks: false
+          initContainers:
+            - command:
+                - /bin/sh
+                - -c
+                - |
+                  if [ -d /var/lib/postgresql/data ]; then
+                    cp -a /var/lib/postgresql/data/. /seed-target/ || exit 1
+                  fi
+                  if [ -d /seed-target/lost+found ] && [ -z "$(ls -A /seed-target | grep -vx lost+found)" ]; then
+                    rm -rf /seed-target/lost+found
+                  fi
+              image: registry.example.com/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              name: seed-var-lib-postgresql-data
+              securityContext:
+                runAsUser: 0
+              volumeMounts:
+                - mountPath: /seed-target
+                  name: var-lib-postgresql-data
+          runtimeClassName: kata
+          terminationGracePeriodSeconds: 30
+          topologySpreadConstraints:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: test-app
+                  app.kubernetes.io/name: test-app
+              maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+          volumes: null
+      updateStrategy:
+        type: RollingUpdate
+      volumeClaimTemplates:
+        - metadata:
+            name: var-lib-postgresql-data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 20Gi
+            storageClassName: ebs-gp3

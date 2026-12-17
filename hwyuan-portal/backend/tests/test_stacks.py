@@ -38,7 +38,7 @@ def _stack_payload(name="blog", services=None, volumes=None):
 
 def _create_stack(client, **kwargs):
     resp = client.post("/v1/stacks", json=_stack_payload(**kwargs), headers=HDRS)
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 202, resp.text  # WORKPKG-BZ7：非同步部署契約
     return resp.json()
 
 
@@ -83,7 +83,8 @@ def test_convert_compose_requires_services(client, tenant):
 # ---------- CRUD ----------
 def test_create_and_list_stack(client, tenant, db_session):
     stack = _create_stack(client)
-    assert stack["status"] == "active"
+    # WORKPKG-BZ7：建立後 status=pending（背景 worker 推進到 running／error）。
+    assert stack["status"] == "pending"
     assert stack["tenant_id"] == tenant.id
 
     listing = client.get("/v1/stacks", headers=HDRS)

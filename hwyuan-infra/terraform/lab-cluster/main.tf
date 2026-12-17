@@ -273,7 +273,10 @@ resource "aws_launch_template" "control" {
     }
   }
 
-  # IMDSv2（hop limit 1：節點上脚本需存取 IMDS，但容器不可穿透）
+  # IMDSv2（hop limit 2：WORKPKG-BZ8 註解修正——實際值為 2，因為集群內
+  # ESO／velero／ECR 相關元件（pod 內 via IRSA/node role 路徑）需要穿透
+  # 一層容器網路才能存取 IMDS；hop 1 會讓這些元件拿不到節點角色憑證。
+  # 容器直接存取仍受 IMDSv2（http_tokens=required）防護。）
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 2

@@ -35,7 +35,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.models import App, AuditLog
-from app.services import image_registry
+from app.services import image_registry, image_suggest
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,11 @@ SCHEDULER_OPERATOR = "system"
 _DEFAULT_ECR_HOST = "175827184138.dkr.ecr.us-west-2.amazonaws.com"
 _MIRROR_REPO_PREFIX = "docker-hub"
 _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+# WORKPKG-CF1：buildctl --metadata-file 輸出的 JSON 同時含 containerimage.config
+# （config blob digest）與 containerimage.digest（manifest digest）。必須按鍵名
+# 取值——全域 sha256 regex 會抓到先出現者（實測 config 在前 → 寫回 config
+# digest → ECR 沒有該 digest → 部署必失敗）。同 buildkit_executor.py 模式。
+_META_DIGEST_RE = re.compile(r'"containerimage\.digest"\s*:\s*"(sha256:[0-9a-f]{64})"')
 _REF_RE = re.compile(r"^[A-Za-z0-9._@:/+-]{1,300}$")
 
 
@@ -159,22 +164,39 @@ def _mirror_via_buildkit(
         raise ImageUnavailableError(
             f"buildkit 鏡像失敗（rc={rc}）：{(err or out).strip()[:300]}"
         )
-    match = _DIGEST_RE.search(out or "")
+    match = _META_DIGEST_RE.search(out or "")
     if not match:
         raise ImageUnavailableError(
             f"無法從 buildctl 輸出解析 containerimage.digest：{(out or err).strip()[:200]}"
         )
-    return match.group(0)
+    return match.group(1)
 
 
-def ensure_ecr_image(db: Session, app: App, *, runner=None) -> bool:
-    """驗證＋鏡像＋EXPOSE ports 回填；回傳是否有修改 DB。
+def ensure_ecr_image_for(
+    db: Session,
+    tenant_id: str,
+    image: str,
+    *,
+    audit_target: str,
+    audit_action: str = "app.image_mirrored",
+    runner=None,
+) -> tuple[str, dict]:
+    """通用映像合規（WORKPKG-BZ7）：任意映像 → ECR digest 引用。
 
-    失败抛 ``ImageUnavailableError``（呼叫端寫 ``app.status=ERROR``＋audit）。
+    與 ``ensure_ecr_image``（寫回 App 記錄）不同，本函式不改動任何
+    app／stack 記錄——只回傳最終引用，由呼叫端（stack 部署 worker）
+    自行寫回 definition；audit action／target 由呼叫端指定。
+
+    回傳 ``(final_image, exposed_ports)``：
+    - 已是 ECR digest 引用 → ``(image, {})``（no-op，無網路）。
+    - 否則驗證＋解析 digest；``APP_IMAGE_MIRROR_ENABLED`` 開啟時經
+      buildkitd 鏡像到 ECR 並寫 audit。
+
+    失敗抛 ``ImageUnavailableError``（呼叫端標記 status ERROR）。
     """
-    image = (app.image or "").strip()
+    image = (image or "").strip()
     if is_ecr_digest_ref(image):
-        return False  # 已是合規 ECR digest 引用：no-op
+        return image, {}  # 已是合規 ECR digest 引用：no-op
     # 1) 驗證＋解析（固定 linux/amd64；404／401／網路等全轉成明確錯誤）
     try:
         info = image_registry.inspect_image(
@@ -182,7 +204,12 @@ def ensure_ecr_image(db: Session, app: App, *, runner=None) -> bool:
             timeout_s=float(os.environ.get("APP_IMAGE_INSPECT_TIMEOUT_SECONDS", "20")),
         )
     except Exception as exc:  # noqa: BLE001 - RegistryUpstreamError／404／網路等
-        raise ImageUnavailableError(f"映像 {image} 無法解析：{str(exc)[:300]}") from exc
+        # WORKPKG-CF1：短名不存在時附 Docker Hub 同名查詢建議（例 n8n →
+        # n8nio/n8n）；查詢失敗回空字串、不影響主錯誤路徑。
+        hint = image_suggest.suggestion_hint(image)
+        suffix = f"（{hint}）" if hint else ""
+        raise ImageUnavailableError(
+            f"映像 {image} 無法解析：{str(exc)[:300]}{suffix}") from exc
     digest = str(info.get("digest") or "")
     if not _DIGEST_RE.fullmatch(digest):
         raise ImageUnavailableError(
@@ -203,22 +230,39 @@ def ensure_ecr_image(db: Session, app: App, *, runner=None) -> bool:
         pinned, f"{repo_path}:{tag}", runner=runner, timeout_s=timeout_s
     )
     new_image = f"{repo_path}@{new_digest}"
-    changed = False
-    if app.image != new_image:
-        old = app.image
-        app.image = new_image
-        changed = True
+    if new_image != image:
         db.add(
             AuditLog(
-                tenant_id=app.tenant_id,
+                tenant_id=tenant_id,
                 actor=SCHEDULER_OPERATOR,
-                action="app.image_mirrored",
-                target=app.id,
-                detail={"from": old, "to": new_image},
+                action=audit_action,
+                target=audit_target,
+                detail={"from": image, "to": new_image},
             )
         )
+        db.commit()
+    return new_image, (info.get("exposed_ports") or {})
+
+
+def ensure_ecr_image(db: Session, app: App, *, runner=None) -> bool:
+    """驗證＋鏡像＋EXPOSE ports 回填；回傳是否有修改 DB。
+
+    失败抛 ``ImageUnavailableError``（呼叫端寫 ``app.status=ERROR``＋audit）。
+    """
+    old_image = (app.image or "").strip()
+    new_image, exposed = ensure_ecr_image_for(
+        db,
+        app.tenant_id,
+        old_image,
+        audit_target=app.id,
+        audit_action="app.image_mirrored",
+        runner=runner,
+    )
+    changed = False
+    if app.image != new_image:
+        app.image = new_image
+        changed = True
     # 3) EXPOSE ports 回填（run_options.ports 为空且是 service 時；n8n=5678 等）
-    exposed = info.get("exposed_ports") or {}
     ports = sorted(
         {
             int(part)

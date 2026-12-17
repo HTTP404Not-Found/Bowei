@@ -44,6 +44,12 @@ class RunOptions(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     volumes: list[str] = Field(default_factory=list)
     command: list[str] | None = None
+    # WORKPKG-CW1: keep terminal（等同 docker run -it）。前端部署精靈的「保持終端」
+    # 開關送出 stdin＋tty 兩值；後端 argocd_kubectl 映射為 chart 的 stdin／tty
+    # （mode: interactive 等價），並使副本固定 1、停用自動擴縮、不自動補 80 埠。
+    stdin: bool = False
+    tty: bool = False
+    args: list[str] | None = None
     # WORKPKG-BQ1: 部署精靈所選主 port（權威來源為 image config ExposedPorts；
     # 通用規則預選，使用者可改）。None＝由後端以通用規則計算（HTTP 候選優先、
     # 不取 SSH）；deploy 端只接受「在 ports 內且非 SSH」的值，否則忽略改走通用規則。
@@ -168,8 +174,9 @@ class BalanceOut(BaseModel):
     low_balance_alert_cents: int
 
 
-class TopupRequest(BaseModel):
-    amount_cents: int = Field(ge=1)
+# WORKPKG-BZ2（P0）：TopupRequest 已随 POST /v1/billing/topup 路由一併删除
+# （原仅限制 amount_cents ≥ 1、無上限——任何租戶可任意金額入帳）。
+# 入帳路徑：checkout（CheckoutRequest）→ webhook（服務商驗章）。
 
 
 # ---------- abuse ----------
@@ -387,9 +394,13 @@ class StackServiceIn(BaseModel):
     replicas: int = Field(default=1, ge=1, le=20)
     cpu_millicores: int = Field(default=250, ge=50, le=32000)
     memory_mb: int = Field(default=256, ge=64, le=131072)
-    command: list[str] | None = None
+    # WORKPKG-BZ7：compose 的 command 可為字串或串列（definition 原樣保留）。
+    command: list[str] | str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     depends_on: list[str] = Field(default_factory=list)
+    # WORKPKG-BZ7：容器埠（compose ports 尾段），部署 worker 據此渲染
+    # Service／IngressRoute（空時以映像 EXPOSE 補）。
+    container_ports: list[int] = Field(default_factory=list)
 
 
 class StackVolumeIn(BaseModel):
@@ -400,8 +411,11 @@ class StackVolumeIn(BaseModel):
 
 class StackCreate(BaseModel):
     name: str
-    services: list[StackServiceIn] = Field(min_length=1)
+    # WORKPKG-BZ7：兩種輸入——services（商店式）或 compose（docker-compose
+    # JSON，走 compose_convert 轉換）；至少一種非空（router 驗證，空→400）。
+    services: list[StackServiceIn] = Field(default_factory=list)
     volumes: list[StackVolumeIn] = Field(default_factory=list)
+    compose: dict | None = None
 
 
 class StackUpdate(BaseModel):
@@ -419,6 +433,28 @@ class StackOut(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class StackDeploymentOut(BaseModel):
+    """部署任務（WORKPKG-BZ7）：202 回任務實體，供前端輪詢。"""
+
+    id: str
+    stack_id: str
+    status: str
+    phase: str
+    error: str
+    services: list = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class StackCreateAccepted(StackOut):
+    """POST /v1/stacks（及 :deploy）202 回應：stack＋部署任務 id。"""
+
+    deployment_id: str
 
 
 class StackDiffOut(BaseModel):
@@ -528,8 +564,11 @@ class ComposeConvertOut(BaseModel):
 # ---------- 2.7 git builds ----------
 class BuildCreate(BaseModel):
     repo_url: str
-    repo_ref: str = "main"
-    context: str = "."
+    # 工作包 CQ1：repo_ref／context 改可空——None＝「未指定」，由
+    # services.builds.register_build 從 repo_url 的 /tree/<ref>/<path>
+    # 推導（ref＝URL 分支；context／dockerfile 依子目錄慣例）；明確給值優先。
+    repo_ref: str | None = None
+    context: str | None = None
     dockerfile: str | None = None
     image_name: str = "app"
 
@@ -544,6 +583,9 @@ class BuildOut(BaseModel):
     image_name: str
     status: str
     image_digest: str | None = None
+    # 工作包 CU1：成功建置的完整 ECR 映像引用（``<registry>/tenants/<ns>/<image>@<digest>``），
+    # 前端「以此映像部署」直接带此值连到 /deploy?image=…（digest 已锁定）。
+    image_uri: str | None = None
     error_message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -708,7 +750,17 @@ class AppRestartOut(BaseModel):
     restarted_at: datetime
     synced: bool
     cluster: dict | None = None
+    pending: bool = False  # CH1：真集群重啟改 202 快速返回；背景 worker 完成後寫結果
 
+
+
+class AppEventOut(BaseModel):
+    """CH1：應用事件 history 列（AuditLog 映射；前端事件區 seeding 用）。"""
+
+    id: str
+    time: str
+    type: str
+    detail: str = ""
 
 class RunJobRequest(BaseModel):
     """``POST /v1/apps/{id}:run-job`` 的可選请求_body（工作包 V4）。

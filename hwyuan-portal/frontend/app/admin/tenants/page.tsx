@@ -1,38 +1,31 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtDateTime } from '@/components/AdminStates';
-import {
-  fetchTenantList,
-  fetchTenantByUsername,
-  ApiError,
-  type ApiAdminTenant,
-} from '@/lib/api';
+import { KV, Notice, PageHead, Section, Status } from '@/components/ui';
+import { fetchTenantList, fetchTenantByUsername, type ApiAdminTenant } from '@/lib/api';
 
 /**
- * 租戶頁 `/admin/tenants`（WORKPKG-UA10 第二期拆路由；WORKPKG-V3 接真端點）。
- *
- * 資料來源（WORKPKG-V3，UA10-B6 已補）：
- * - 租戶清單：GET /v1/admin/tenants（require_operator，回傳 TenantOut 清單）。
- *   空清單顯示空狀態；錯誤如實顯示＋重試。無 mock fallback。
- * - 「依 username 查詢」：GET /v1/tenants/{username}（deployed v10 已存在）→
- *   顯示 TenantOut；404 → 如實顯示「租戶不存在」。
- *
- * **無 mock fallback**：所有數字來自 API。
+ * 租戶：清單 GET /v1/admin/tenants；清單裡找不到時可用 GET /v1/tenants/{username} 直接查詢。
  */
 
 type ListState =
   | { kind: 'loading' }
-  | { kind: 'error'; message: string; status: number | null }
+  | { kind: 'error'; message: string }
   | { kind: 'ok'; tenants: ApiAdminTenant[] };
+
+const TRUST: Record<string, { label: string; tone: 'on' | 'busy' | 'warn' }> = {
+  new: { label: '新帳號', tone: 'warn' },
+  standard: { label: '標準', tone: 'busy' },
+  trusted: { label: '可信賴', tone: 'on' },
+};
 
 export default function AdminTenantsPage() {
   const [listState, setListState] = useState<ListState>({ kind: 'loading' });
   const [reloadTick, setReloadTick] = useState(0);
+  const [query, setQuery] = useState('');
 
-  // 單一租戶查詢（GET /v1/tenants/{username}）
-  const [username, setUsername] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupResult, setLookupResult] = useState<ApiAdminTenant | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -45,12 +38,7 @@ export default function AdminTenantsPage() {
         const tenants = await fetchTenantList();
         if (!cancelled) setListState({ kind: 'ok', tenants });
       } catch (e) {
-        if (cancelled) return;
-        setListState({
-          kind: 'error',
-          message: e instanceof ApiError ? e.message : '未知錯誤',
-          status: e instanceof ApiError ? e.status : null,
-        });
+        if (!cancelled) setListState({ kind: 'error', message: e instanceof Error ? e.message : '發生錯誤。' });
       }
     })();
     return () => {
@@ -58,20 +46,22 @@ export default function AdminTenantsPage() {
     };
   }, [reloadTick]);
 
+  const visible = useMemo(() => {
+    if (listState.kind !== 'ok') return [];
+    const q = query.trim().toLowerCase();
+    return q ? listState.tenants.filter((t) => `${t.username} ${t.namespace}`.toLowerCase().includes(q)) : listState.tenants;
+  }, [listState, query]);
+
   async function lookup() {
-    const name = username.trim();
-    if (!name) {
-      setLookupError('請輸入 username');
-      return;
-    }
+    const name = query.trim();
+    if (!name) return;
     setLookupBusy(true);
     setLookupError(null);
     setLookupResult(null);
     try {
-      const t = await fetchTenantByUsername(name);
-      setLookupResult(t);
+      setLookupResult(await fetchTenantByUsername(name));
     } catch (e) {
-      setLookupError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setLookupError(e instanceof Error ? e.message : '查詢失敗。');
     } finally {
       setLookupBusy(false);
     }
@@ -79,68 +69,98 @@ export default function AdminTenantsPage() {
 
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>租戶</h1>
-        <span>
-          <button onClick={() => setReloadTick((t) => t + 1)} disabled={listState.kind === 'loading'} title="重新載入租戶清單">
-            重新載入
+      <PageHead
+        title="租戶"
+        lead={listState.kind === 'ok' ? `共 ${listState.tenants.length} 個租戶。` : '所有租戶的帳號等級與配額。'}
+        actions={
+          <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)} disabled={listState.kind === 'loading'}>
+            重新整理
           </button>
-        </span>
+        }
+      />
+
+      <div className="row">
+        <input
+          type="search"
+          className="grow"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setLookupResult(null);
+            setLookupError(null);
+          }}
+          placeholder="搜尋帳號名稱或 namespace"
+          aria-label="搜尋租戶"
+        />
       </div>
 
-      <h2 style={{ marginTop: 16 }}>租戶清單</h2>
-      {listState.kind === 'loading' && <LoadingBox text="載入租戶清單（GET /v1/admin/tenants）…" />}
-      {listState.kind === 'error' && (
-        <ErrorBox
-          message={`GET /v1/admin/tenants 失敗：${listState.message}${listState.status !== null ? `（HTTP ${listState.status}）` : ''}`}
-          onRetry={() => setReloadTick((t) => t + 1)}
-          testId="tenants-list-error"
-        />
-      )}
-      {listState.kind === 'ok' &&
-        (listState.tenants.length === 0 ? (
-          <EmptyBox text="尚無租戶（GET /v1/admin/tenants 回傳空清單）。" testId="tenants-empty" />
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                <th style={{ padding: 6 }}>username</th><th style={{ padding: 6 }}>namespace</th><th style={{ padding: 6 }}>信任等級</th><th style={{ padding: 6 }}>配額（apps/CPU/MEM）</th><th style={{ padding: 6 }}>建立時間</th>
-              </tr>
-            </thead>
-            <tbody>
-              {listState.tenants.map((t) => (
-                <tr key={t.id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="tenant-row">
-                  <td style={{ padding: 6 }}>{t.username}</td>
-                  <td style={{ padding: 6 }}>{t.namespace}</td>
-                  <td style={{ padding: 6 }}>{t.trust_level}</td>
-                  <td style={{ padding: 6 }}>{t.quota_apps} ／ {t.quota_cpu} ／ {t.quota_memory_mb} MB</td>
-                  <td style={{ padding: 6 }}>{fmtDateTime(t.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ))}
-
-      <section style={{ background: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 16, marginTop: 16 }}>
-        <h2 style={{ marginTop: 0 }}>依 username 查詢</h2>
-        <p style={{ fontSize: 13 }}>
-          username：<input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="例：demo" aria-label="租戶 username" style={{ width: 180, padding: 4 }} />{' '}
-          <button onClick={lookup} disabled={lookupBusy}>{lookupBusy ? '處理中…' : '查詢'}</button>
-          <span style={{ color: 'var(--muted)', marginLeft: 8 }}>（GET /v1/tenants/{'{username}'}；不存在回 404）</span>
-        </p>
-        {lookupError && <p style={{ color: 'var(--ink)', fontSize: 13 }} data-testid="tenant-lookup-error">{lookupError}</p>}
-        {lookupResult && (
-          <div data-testid="tenant-lookup-result">
-            <p style={{ fontSize: 13 }}>
-              <strong>{lookupResult.username}</strong>　namespace：{lookupResult.namespace}　信任等級：{lookupResult.trust_level}
-            </p>
-            <p style={{ fontSize: 13 }}>
-              配額：apps {lookupResult.quota_apps} ／ CPU {lookupResult.quota_cpu} ／ 記憶體 {lookupResult.quota_memory_mb} MB　建立時間：{fmtDateTime(lookupResult.created_at)}
-            </p>
-            <p style={{ color: 'var(--muted)', fontSize: 12 }}>id：{lookupResult.id}　來源：GET /v1/tenants/{lookupResult.username}</p>
-          </div>
-        )}
-      </section>
+      <Section flush>
+        <div className="mt">
+          {listState.kind === 'loading' && <LoadingBox />}
+          {listState.kind === 'error' && (
+            <ErrorBox message={listState.message} onRetry={() => setReloadTick((t) => t + 1)} testId="tenants-list-error" />
+          )}
+          {listState.kind === 'ok' && listState.tenants.length === 0 && <EmptyBox text="還沒有租戶" testId="tenants-empty" />}
+          {listState.kind === 'ok' && listState.tenants.length > 0 && visible.length === 0 && (
+            <div className="empty">
+              <h3>清單中沒有「{query}」</h3>
+              <button type="button" className="btn btn--ghost" onClick={lookup} disabled={lookupBusy}>
+                {lookupBusy ? '查詢中…' : '直接向伺服器查詢'}
+              </button>
+            </div>
+          )}
+          {visible.length > 0 && (
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>帳號</th>
+                    <th>Namespace</th>
+                    <th>等級</th>
+                    <th className="num">應用上限</th>
+                    <th className="num">CPU 上限</th>
+                    <th className="num">記憶體上限</th>
+                    <th>建立時間</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((t) => {
+                    const tr = TRUST[t.trust_level] ?? { label: t.trust_level, tone: 'busy' as const };
+                    return (
+                      <tr key={t.id} data-testid="tenant-row">
+                        <td className="mono strong">{t.username}</td>
+                        <td className="mono">{t.namespace}</td>
+                        <td>
+                          <Status tone={tr.tone}>{tr.label}</Status>
+                        </td>
+                        <td className="num">{t.quota_apps}</td>
+                        <td className="num">{t.quota_cpu / 1000} vCPU</td>
+                        <td className="num">{t.quota_memory_mb} MB</td>
+                        <td className="nowrap tnum">{fmtDateTime(t.created_at)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {lookupError && <Notice tone="err" testId="tenant-lookup-error">{lookupError}</Notice>}
+          {lookupResult && (
+            <div className="panel" data-testid="tenant-lookup-result">
+              <KV
+                rows={[
+                  ['帳號', <span key="u" className="mono">{lookupResult.username}</span>],
+                  ['Namespace', <span key="n" className="mono">{lookupResult.namespace}</span>],
+                  ['等級', TRUST[lookupResult.trust_level]?.label ?? lookupResult.trust_level],
+                  ['配額', `${lookupResult.quota_apps} 個應用 · ${lookupResult.quota_cpu / 1000} vCPU · ${lookupResult.quota_memory_mb} MB`],
+                  ['建立時間', fmtDateTime(lookupResult.created_at)],
+                  ['ID', <span key="i" className="mono">{lookupResult.id}</span>],
+                ]}
+              />
+            </div>
+          )}
+        </div>
+      </Section>
     </AdminShell>
   );
 }

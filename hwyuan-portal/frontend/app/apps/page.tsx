@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
-import StatusBadge from '@/components/StatusBadge';
+import AppState from '@/components/AppState';
 import TenantSetup from '@/components/TenantSetup';
+import { Empty, Loading, PageHead, Stats } from '@/components/ui';
 import {
   fetchApps,
   fetchUsageSummary,
@@ -12,26 +13,12 @@ import {
   ApiError,
   getAuthToken,
   type ApiApp,
-  type BackendAppStatus,
 } from '@/lib/api';
 
 /**
- * 我的應用（WORKPKG-RB2 重設計）：全部接真 API（GET /v1/apps＋/v1/usage/summary）。
- * 不再 fallback mock——未登入（401）顯示登入提示、無资料显示空狀態、
- * 其他錯誤顯示錯誤訊息。
- *
- * WORKPKG-RN：後端以 JWT sub 歸屬租戶，DB 無租戶時 GET /v1/apps 回
- * 404「租戶尚未建立」——此狀態改顯示 TenantSetup 一鍵建租戶引导頁
- * （建完自動 reload → 空清單 200 []），不再顯示一般錯誤。
+ * 我的應用：GET /v1/apps＋本月費用 GET /v1/usage/summary。
+ * 未登入顯示登入提示；後端回 404「租戶尚未建立」時顯示建立租戶表單。
  */
-
-const STATUS_LABEL: Record<BackendAppStatus, string> = {
-  creating: '部署中',
-  running: '執行中',
-  stopped: '已停止',
-  error: '失敗',
-  deleting: '刪除中',
-};
 
 export default function AppsPage() {
   const [apps, setApps] = useState<ApiApp[]>([]);
@@ -39,6 +26,7 @@ export default function AppsPage() {
   const [apiError, setApiError] = useState<string | null>(null);
   // 當月費用（GET /v1/usage/summary）：app_id → cost_cents；無資料顯示「—」
   const [monthlyCostCents, setMonthlyCostCents] = useState<Record<string, number>>({});
+  const [monthTotalCents, setMonthTotalCents] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,7 +34,7 @@ export default function AppsPage() {
     // 後端對無 token 的 /v1/apps 回 401，但預检查避免多一次往返，且確保
     // 「未登入」態不依賴 fetch 成功完成（fetch 卡住时永遠停在載入中的根因之一）。
     if (!getAuthToken()) {
-      setApiError('未偵測到登入 token');
+      setApiError(null);
       setSource('unauthorized');
       return;
     }
@@ -61,13 +49,14 @@ export default function AppsPage() {
           .then((s) => {
             if (cancelled) return;
             setMonthlyCostCents(Object.fromEntries(s.apps.map((a) => [a.app_id, a.cost_cents])));
+            setMonthTotalCents(s.totals.cost_cents);
           })
           .catch(() => {
             /* 無用量資料時顯示「—」 */
           });
       } catch (e) {
         if (cancelled) return;
-        const msg = e instanceof ApiError ? e.message : '未知錯誤';
+        const msg = e instanceof Error ? e.message : '無法載入應用清單。';
         setApiError(msg);
         if (e instanceof ApiError && e.status === 401) {
           setSource('unauthorized');
@@ -84,93 +73,126 @@ export default function AppsPage() {
     };
   }, []);
 
+  const running = apps.filter((a) => a.status === 'running').length;
+  const listedCost = apps.reduce((sum, a) => sum + (monthlyCostCents[a.id] ?? 0), 0);
+  const costNote =
+    monthTotalCents === null
+      ? '尚無用量紀錄'
+      : monthTotalCents > listedCost
+        ? '含已刪除應用或方案月費'
+        : '依實際用量累計';
+
   return (
     <AppShell>
-      <div className="pagehead">
-        <div className="pagehead__row">
-          <h1>我的應用</h1>
-          <Link href="/deploy" className="btn btn--small">從商店部署</Link>
-        </div>
-        <p className="pagehead__lead">
-          來源：GET /v1/apps；本月費用來自 GET /v1/usage/summary。
-        </p>
-      </div>
+      <PageHead
+        title="我的應用"
+        lead="所有部署中的應用、它們的網址與本月費用。"
+        actions={
+          source === 'api' && apps.length > 0 ? (
+            <Link href="/deploy" className="btn">
+              部署新應用
+            </Link>
+          ) : undefined
+        }
+      />
 
-      {source === 'loading' && <p style={{ color: 'var(--muted)' }}>載入中…</p>}
+      {source === 'loading' && <Loading />}
 
       {source === 'unauthorized' && (
-        <div className="empty">
-          <h3>尚未登入</h3>
-          <p>登入後即可看到你的應用即時狀態。（{apiError}）</p>
-          <Link href="/login" className="btn">前往登入</Link>
-        </div>
+        <Empty
+          title="登入後查看你的應用"
+          action={
+            <Link href="/login" className="btn">
+              登入
+            </Link>
+          }
+        >
+          {apiError ?? '登入後就能看到應用的即時狀態。'}
+        </Empty>
       )}
 
       {source === 'no-tenant' && <TenantSetup />}
 
       {source === 'error' && (
-        <div className="empty">
-          <h3>無法載入應用清單</h3>
-          <p>{apiError}</p>
-          <Link href="/apps" className="btn btn--ghost">重試</Link>
-        </div>
+        <Empty
+          title="無法載入應用清單"
+          action={
+            <Link href="/apps" className="btn btn--ghost">
+              重試
+            </Link>
+          }
+        >
+          {apiError}
+        </Empty>
       )}
 
       {source === 'api' && apps.length === 0 && (
-        <div className="empty">
-          <h3>還沒有任何應用</h3>
-          <p>從商店選一個範本，或貼上映像位址開始部署。</p>
-          <Link href="/deploy" className="btn">開始部署</Link>
-        </div>
+        <Empty
+          title="還沒有任何應用"
+          action={
+            <Link href="/" className="btn">
+              到商店挑一個
+            </Link>
+          }
+        >
+          從商店選一個範本，或貼上映像位址開始部署。部署完成後，每個應用都有自己的 https 網址。
+        </Empty>
       )}
 
       {source === 'api' && apps.length > 0 && (
-        <div className="table-scroll">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>名稱</th>
-                <th>狀態</th>
-                <th>副本</th>
-                <th>資源</th>
-                <th>本月費用</th>
-                <th>網址</th>
-              </tr>
-            </thead>
-            <tbody>
-              {apps.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <Link href={`/apps/${a.id}`}><strong>{a.name}</strong></Link>
-                    <div className="mono" style={{ color: 'var(--muted)', fontSize: 'var(--step-caption)' }}>
-                      {a.image}
-                    </div>
-                  </td>
-                  <td>
-                    <span className={`status${a.status === 'running' ? ' status--running' : ''}`}>
-                      <span
-                        className={
-                          a.status === 'running' ? 'dot'
-                          : a.status === 'error' || a.status === 'stopped' ? 'dot dot--warn'
-                          : 'dot dot--off'
-                        }
-                        aria-hidden="true"
-                      />
-                      {STATUS_LABEL[a.status] ?? a.status}
-                    </span>
-                  </td>
-                  <td>{a.replicas}</td>
-                  <td className="mono">{a.cpu_millicores / 1000} vCPU / {a.memory_mb} MiB</td>
-                  <td>
-                    {monthlyCostCents[a.id] !== undefined ? formatDollars(monthlyCostCents[a.id]) : '—'}
-                  </td>
-                  <td className="mono" style={{ fontSize: 'var(--step-caption)' }}>
-                    {a.subdomain ?? '—（不對外）'}
-                  </td>
+        <div className="stack">
+          <Stats
+            items={[
+              { label: '應用', value: apps.length },
+              { label: '執行中', value: running, note: running < apps.length ? `${apps.length - running} 個未在執行` : '全部正常' },
+              { label: '本月費用', value: monthTotalCents === null ? '—' : formatDollars(monthTotalCents), note: costNote },
+            ]}
+          />
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>應用</th>
+                  <th>狀態</th>
+                  <th>網址</th>
+                  <th className="num">副本</th>
+                  <th>每個副本</th>
+                  <th className="num">本月費用</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {apps.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      <Link href={`/apps/${a.id}`} className="table__main">
+                        {a.name}
+                      </Link>
+                      <span className="table__sub mono">{a.image}</span>
+                    </td>
+                    <td>
+                      <AppState status={a.status} />
+                    </td>
+                    <td>
+                      {a.subdomain ? (
+                        <a href={`https://${a.subdomain}`} target="_blank" rel="noreferrer" className="mono">
+                          {a.subdomain}
+                        </a>
+                      ) : (
+                        <span className="muted">不對外</span>
+                      )}
+                    </td>
+                    <td className="num">{a.replicas}</td>
+                    <td className="nowrap">
+                      {a.cpu_millicores / 1000} vCPU · {a.memory_mb} MiB
+                    </td>
+                    <td className="num">
+                      {monthlyCostCents[a.id] !== undefined ? formatDollars(monthlyCostCents[a.id]) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </AppShell>

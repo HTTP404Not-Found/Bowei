@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import { Empty, Notice, PageHead, Section, Stats } from '@/components/ui';
 import {
   fetchBalance,
   fetchUsageSummary,
-  topupBalance,
   formatDollars,
   ApiError,
   getAuthToken,
@@ -14,19 +15,14 @@ import {
 } from '@/lib/api';
 
 /**
- * 帳單與用量頁（任務 1.43b；WORKPKG-RB2 去 mock）。
+ * 帳單：餘額與低餘額門檻 GET /v1/billing/balance；本月用量 GET /v1/usage/summary；CSV 由前端組裝。
+ * 線上儲值依決策 A14（BZ1，2026-12-17）在 Demo 階段標示「尚未開放」，不呼叫任何儲值端點。
  *
- * 已接後端：
- * - 餘額／低額警示門檻：GET /v1/billing/balance（未登入或錯誤時顯示「—」，不用示意值）。
- * - 本月已用／預估月底／依應用費用表：GET /v1/usage/summary
- *   （totals.cost_cents、estimated_total_cents、apps[]，任務 2.5）。
- * - 儲值：POST /v1/billing/topup。
- * - 匯出 CSV：前端把「依應用費用表＋總計」組成 CSV 下載（後端無 CSV 端點）。
- *
- * 後端無端點（明確標示「尚未支援」）：
- * - 每日費用圖：usage_records 僅有當月聚合，無逐日明細端點。
- * - 交易紀錄：無帳單明細／交易端點（金流 1.47 待確認服務商）。
- * - 低餘額提醒設定：balance API 僅回讀 low_balance_alert_cents，無 PATCH 端點。
+ * 保留自既有實作的事實註記（WORKPKG-BZ1）：
+ * - 每日費用圖：後端只有當月匯總（usage_records 只有當月），沒有 daily 明細端點，不畫假圖。
+ * - 交易明細：後端沒有帳單明細／交易端點（付款 1.47、金流待選型）；CSV 由當月 usage_records 前端組裝。
+ * - 低餘額提醒設定：balance API 僅回讀 low_balance_alert_cents，無 PATCH 端點（門檻唯讀）。
+ * - 金流服務商待營運主體決定後另行評估（A14）。
  */
 
 type Source = 'loading' | 'api' | 'unauthorized' | 'error';
@@ -42,7 +38,6 @@ export default function BillingPage() {
     let cancelled = false;
     // WORKPKG-BE1：未登入（無 token）→ 直接顯示登入提示，不出請求
     if (!getAuthToken()) {
-      setApiError('未偵測到登入 token');
       setSource('unauthorized');
       return;
     }
@@ -55,7 +50,7 @@ export default function BillingPage() {
         setSource('api');
       } catch (e) {
         if (cancelled) return;
-        setApiError(e instanceof ApiError ? e.message : '未知錯誤');
+        setApiError(e instanceof Error ? e.message : '無法載入帳單。');
         // 去 mock：保持 null，畫面顯示「—」＋登入提示
         setBalance(null);
         setLowBalanceAlert(null);
@@ -79,37 +74,6 @@ export default function BillingPage() {
   const alertText = lowBalanceAlert === null ? '—' : formatDollars(Math.round(lowBalanceAlert * 100));
   const monthUsedText = usage ? formatDollars(usage.totals.cost_cents) : '—';
   const monthEndText = usage && usage.estimated_total_cents ? formatDollars(usage.estimated_total_cents) : '—';
-
-  // ---------- 儲值（POST /v1/billing/topup） ----------
-  const [topupDollars, setTopupDollars] = useState('50');
-  const [topupBusy, setTopupBusy] = useState(false);
-  const [topupMsg, setTopupMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  async function handleTopup() {
-    const dollars = Number.parseFloat(topupDollars);
-    if (!Number.isFinite(dollars) || dollars <= 0) {
-      setTopupMsg({ ok: false, text: '請輸入有效的儲值金額' });
-      return;
-    }
-    setTopupBusy(true);
-    setTopupMsg(null);
-    try {
-      const b = await topupBalance(Math.round(dollars * 100));
-      setBalance(b.balance_cents / 100);
-      setLowBalanceAlert(b.low_balance_alert_cents / 100);
-      setTopupMsg({ ok: true, text: `✓ 已儲值 ${formatDollars(Math.round(dollars * 100))}，目前餘額 ${formatDollars(b.balance_cents)}` });
-    } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '未知錯誤';
-      setTopupMsg({
-        ok: false,
-        text: e instanceof ApiError && e.status === 401
-          ? '儲值失敗：未登入或 token 失效（HTTP 401）。'
-          : `儲值失敗：${msg}`,
-      });
-    } finally {
-      setTopupBusy(false);
-    }
-  }
 
   // ---------- 匯出 CSV（前端組檔下載；API 模式用真實資料） ----------
   function exportCsv() {
@@ -139,7 +103,7 @@ export default function BillingPage() {
       ]);
       if (usage.plan_code) rows.push(['方案', usage.plan_code, '', '', '', '', '']);
     } else {
-      rows.push(['说明', '後端 usage/summary 不可用（未登入或 API 錯誤）；無資料可匯出', '', '', '', '', '']);
+      rows.push(['說明', '目前沒有用量資料', '', '', '', '', '']);
     }
     const csv = rows
       .map((r) => r.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(','))
@@ -153,109 +117,107 @@ export default function BillingPage() {
     URL.revokeObjectURL(url);
   }
 
+  const unassigned = usage && usage.apps.length === 0 && usage.totals.cost_cents > 0;
+  const periodText = usage ? `${usage.period_start?.slice(0, 10)} 至 ${usage.period_end?.slice(0, 10)}` : null;
+
+  if (source === 'unauthorized') {
+    return (
+      <AppShell>
+        <PageHead title="帳單" />
+        <Empty title="登入後查看餘額與帳單" action={<Link href="/login" className="btn">登入</Link>} />
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
-      <h1>帳單與用量</h1>
-      {source === 'unauthorized' && (
-        <p className="notice">
-          尚未登入或登入已過期（{apiError}）。<a href="/login">前往登入</a>後即顯示即時餘額與用量。
-        </p>
-      )}
-      {source === 'error' && (
-        <p className="notice notice--err">後端 API 無法使用（{apiError}）。稍後重新整理。</p>
-      )}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 24 }}>
-        {[
-          { label: '餘額', value: balanceText, sub: source === 'api' ? '（即時：/v1/billing/balance）' : '（需登入）' },
-          { label: '本月已用', value: monthUsedText, sub: usage ? `期間 ${usage.period_start?.slice(0, 10)} ～ ${usage.period_end?.slice(0, 10)}` : '（需登入：/v1/usage/summary）' },
-          { label: '預估月底', value: monthEndText, sub: usage ? '（estimated_total_cents）' : '—' },
-          { label: '方案', value: usage?.plan_code ?? '—', sub: usage?.plan_base_price_cents ? `基礎月費 ${formatDollars(usage.plan_base_price_cents)}` : '（需登入）' },
-        ].map((c) => (
-          <div key={c.label} style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-            <div style={{ color: 'var(--muted)', fontSize: 13 }}>{c.label}</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{c.value}</div>
-            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{c.sub}</div>
-          </div>
-        ))}
-      </div>
+      <PageHead
+        title="帳單"
+        lead={periodText ? `本期 ${periodText}。費用依實際用量累計，從餘額扣除。` : '費用依實際用量累計，從餘額扣除。'}
+        actions={
+          <>
+            <Link href="/usage" className="btn btn--quiet">
+              用量趨勢
+            </Link>
+            <button type="button" className="btn btn--quiet" onClick={exportCsv} disabled={!usage}>
+              匯出 CSV
+            </button>
+          </>
+        }
+      />
 
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0 }}>依應用費用（當月）</h2>
-          <button onClick={exportCsv}>匯出 CSV</button>
-        </div>
+      {source === 'error' && <Notice tone="err">{apiError}</Notice>}
+
+      <Stats
+        items={[
+          { label: '餘額', value: balanceText, note: lowBalanceAlert !== null ? `低於 ${alertText} 時寄 Email 提醒` : undefined },
+          { label: '本期已用', value: monthUsedText },
+          { label: '預估本期總額', value: monthEndText },
+          {
+            label: '方案',
+            value: usage?.plan_code ?? '—',
+            note: usage?.plan_code ? (usage.plan_base_price_cents ? `月費 ${formatDollars(usage.plan_base_price_cents)}` : '價格尚未公布') : usage ? '尚未選擇方案' : undefined,
+          },
+        ]}
+      />
+
+      <Section title="各應用費用">
         {!usage ? (
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （需登入：GET /v1/usage/summary 提供當月聚合；未登入或 API 錯誤時無資料）
-          </p>
+          <p className="caption muted">{source === 'loading' ? '載入中…' : '目前讀不到用量資料。'}</p>
         ) : usage.apps.length === 0 ? (
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>當月尚無用量記錄。</p>
+          <Empty title="本期還沒有應用用量">
+            {unassigned
+              ? `本期 ${formatDollars(usage.totals.cost_cents)} 的費用不屬於目前的任何應用，可能來自已刪除的應用或方案月費。`
+              : '部署應用後，費用會依實際用量出現在這裡。'}
+          </Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
-                <th style={{ padding: 6 }}>應用</th>
-                <th style={{ padding: 6 }}>CPU 時</th>
-                <th style={{ padding: 6 }}>記憶體 GiB 時</th>
-                <th style={{ padding: 6 }}>儲存 GiB 時</th>
-                <th style={{ padding: 6 }}>流量 GB</th>
-                <th style={{ padding: 6 }}>本月</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.apps.map((a) => (
-                <tr key={a.app_id} style={{ borderBottom: '1px solid var(--mist)' }}>
-                  <td style={{ padding: 6 }}>{a.app_name}</td>
-                  <td style={{ padding: 6 }}>{a.cpu_core_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.memory_gb_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.storage_gb_hours.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{a.network_gb.toFixed(1)}</td>
-                  <td style={{ padding: 6 }}>{formatDollars(a.cost_cents)}</td>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>應用</th>
+                  <th className="num">CPU 核心小時</th>
+                  <th className="num">記憶體 GB 小時</th>
+                  <th className="num">儲存 GB 小時</th>
+                  <th className="num">流量 GB</th>
+                  <th className="num">費用</th>
                 </tr>
-              ))}
-              <tr style={{ borderTop: '2px solid var(--rule)', fontWeight: 600 }}>
-                <td style={{ padding: 6 }}>總計</td>
-                <td style={{ padding: 6 }}>{usage.totals.cpu_core_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage.totals.memory_gb_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage.totals.storage_gb_hours.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{usage.totals.network_gb.toFixed(1)}</td>
-                <td style={{ padding: 6 }}>{formatDollars(usage.totals.cost_cents)}</td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {usage.apps.map((a) => (
+                  <tr key={a.app_id}>
+                    <td>
+                      <Link href={`/apps/${a.app_id}`} className="table__main">
+                        {a.app_name}
+                      </Link>
+                    </td>
+                    <td className="num">{a.cpu_core_hours.toFixed(1)}</td>
+                    <td className="num">{a.memory_gb_hours.toFixed(1)}</td>
+                    <td className="num">{a.storage_gb_hours.toFixed(1)}</td>
+                    <td className="num">{a.network_gb.toFixed(1)}</td>
+                    <td className="num">{formatDollars(a.cost_cents)}</td>
+                  </tr>
+                ))}
+                <tr className="strong">
+                  <td>合計</td>
+                  <td className="num">{usage.totals.cpu_core_hours.toFixed(1)}</td>
+                  <td className="num">{usage.totals.memory_gb_hours.toFixed(1)}</td>
+                  <td className="num">{usage.totals.storage_gb_hours.toFixed(1)}</td>
+                  <td className="num">{usage.totals.network_gb.toFixed(1)}</td>
+                  <td className="num">{formatDollars(usage.totals.cost_cents)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         )}
-        <p style={{ color: 'var(--muted)', fontSize: 12 }}>（來源：GET /v1/usage/summary；CSV 為前端組檔下載）</p>
-      </section>
+      </Section>
 
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 24 }}>
-        <h2>每日費用圖・交易紀錄</h2>
-        <p style={{ color: 'var(--ink)', fontSize: 13, background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10 }}>
-          尚未支援：後端無逐日費用明細端點（usage_records 僅當月聚合）與交易紀錄端點
-          （金流串接任務 1.47 待確認服務商）。billing-worker 每 5 分鐘預估扣款、每小時 OpenCost
-          對帳的明細需待後端提供查詢端點。
-        </p>
-      </section>
-
-      <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
-        <h2>提醒</h2>
-        <p>
-          餘額低於 {alertText} 時寄 Email　欠費寬限期 [待確認]
-          {source === 'api' && <span style={{ color: 'var(--muted)', fontSize: 12 }}>（門檻來自 /v1/billing/balance 的 low_balance_alert_cents）</span>}
-        </p>
-        <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-          低餘額提醒門檻目前為唯讀（後端無 PATCH 端點）；修改需待後端支援。
-        </p>
-        <hr style={{ border: 'none', borderTop: '1px solid var(--rule)', margin: '12px 0' }} />
-        <h3>儲值</h3>
-        <p>
-          金額（USD）：<input type="number" min="1" step="1" value={topupDollars} onChange={(e) => setTopupDollars(e.target.value)} style={{ width: 90, padding: 6 }} />{' '}
-          <button onClick={handleTopup} disabled={topupBusy}>{topupBusy ? '處理中…' : '儲值'}</button>
-        </p>
-        {topupMsg && (
-          <p style={{ fontSize: 13, color: topupMsg.ok ? 'var(--ok)' : 'var(--ink)' }}>{topupMsg.text}</p>
-        )}
-        <p style={{ color: 'var(--muted)', fontSize: 13 }}>（送出 POST /v1/billing/topup；需要已登入的 id token）</p>
-      </section>
+      <Section title="儲值">
+        <div className="panel">
+          <p className="strong">線上儲值尚未開放。</p>
+          <p className="caption muted">目前是展示階段，餘額由營運人員設定。需要調整請聯絡營運人員。</p>
+        </div>
+      </Section>
     </AppShell>
   );
 }

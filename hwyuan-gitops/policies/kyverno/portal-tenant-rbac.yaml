@@ -1,0 +1,133 @@
+# 工作包 BZ5：每租戶 ns 的 portal backend RBAC 下發（GeneratingPolicy）。
+#
+# 背景：BZ5 把 portal backend SA（hwyuan-portal/backend）從全叢集權限收窄——
+#   租戶 ns 操作（pods log/exec/attach/delete、deployments、replicasets、
+#   jobs、services、ingressroutes）下放至「每個租戶 ns 的 Role＋RoleBinding」。
+#   本政策即該 Role 的下發機制：带 platform.hwyuan.uk/tenant 標籤的 ns
+#   （direct_deploy._ensure_namespace 建立時即打此標籤）觸發，Kyverno 在該 ns
+#   自動生成 Role hwyuan-portal-backend ＋ RoleBinding（绑 SA
+#   hwyuan-portal/backend）。
+#
+# 設計要点：
+#   - Trigger：namespaces CREATE/UPDATE；matchConditions 以 tenant 標籤過濾
+#     （kube-system/kyverno/default 等非租戶 ns 不受影響）。GP 的 CEL 內容
+#     慣例為 object（官方範例 object.metadata.name），非 admission 型的
+#     request.object。
+#   - generateExisting：首次部署回填既有 14 個租戶 ns（官方
+#     Generating for Existing Resources 機制）。
+#   - synchronize：生成物件與模板 drift（人工誤改／誤刪）→ Kyverno 自動
+#     還原。此二物件不由 ArgoCD 管理（Kyverno 生成），無 sync 衝突。
+#   - 模板為雙文件（Role＋RoleBinding，官方支援 --- 多文件、各文件以自身
+#     metadata.namespace 為目標），interpolate: cel 注入
+#     (( object.metadata.name ))。
+#   - Role 規則＝backend 程式碼路徑逐一對照的租戶級白名單（詳見
+#     platform/portal/rbac.yaml 头部「功能對照」註解）；pods/exec 為
+#     get+create（V4 實測：exec upgrade 以 verb=get 校驗，僅 create 時
+#     403 cannot get pods/exec）。
+#   - 節點操作（nodes patch/update、policy evictions、PDB）不在本政策——
+#     拆至 ClusterRole hwyuan-portal-nodeops（刻意不绑定 backend SA），
+#     見 platform/portal/rbac.yaml。
+#
+# 已知竞态：_ensure_namespace 建 ns 後立即 apply Deployment，Role 下發為
+#   非同步（實測通常 <1s）。若首次 apply 撞 RBAC 403，重試即成功（Role
+#   已生成）；徹底解法為 backend 建 ns 後等待 RoleBinding 就緒（portal
+#   程式碼改動，屬後續工作包，非 BZ5 範圍）。
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: portal-tenant-rbac
+  annotations:
+    hwyuan.uk/workpkg: BZ5
+    policies.kyverno.io/title: Portal backend 每租戶 ns RBAC 下發
+    policies.kyverno.io/subject: Namespace
+    policies.kyverno.io/description: >-
+      對带 platform.hwyuan.uk/tenant 標籤的 namespace 生成
+      Role hwyuan-portal-backend ＋ RoleBinding（绑 SA
+      hwyuan-portal/backend），將 portal backend 的租戶級操作（pods
+      log/exec/attach/delete、deployments、replicasets、jobs、services、
+      ingressroutes）自原全叢集 ClusterRole 下放為每 ns 最小權限。
+spec:
+  evaluation:
+    # 首次部署回填既有租戶 ns（官方 generateExisting one-time scan）。
+    generateExisting:
+      enabled: true
+    # 生成物件 drift 自動還原（与 ArgoCD selfHeal 同語義，但這些物件由
+    # Kyverno 管理、不在 ArgoCD 內）。
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    # 只對租戶 ns 生成。GP CEL 慣例用 object（非 request.object）。
+    - name: tenant-labeled
+      expression: >-
+        has(object.metadata.labels) &&
+        'platform.hwyuan.uk/tenant' in object.metadata.labels
+  generate:
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: hwyuan-portal-backend
+            namespace: (( object.metadata.name ))
+            labels:
+              hwyuan.uk/workpkg: BZ5
+              hwyuan.uk/managed-by: portal-tenant-rbac
+          rules:
+            # :restart 退路（delete pod）＋ pod 查詢（exec/logs 前置）
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list", "watch", "delete"]
+            # logs（kubectl logs / read_namespaced_pod_log）
+            - apiGroups: [""]
+              resources: ["pods/log"]
+              verbs: ["get"]
+            # terminal（exec upgrade 以 verb=get 校驗；kubectl POST 用 create）
+            - apiGroups: [""]
+              resources: ["pods/exec"]
+              verbs: ["get", "create"]
+            - apiGroups: [""]
+              resources: ["pods/attach"]
+              verbs: ["get", "create"]
+            # :restart rollout restart／status；direct_deploy apply/delete
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+            - apiGroups: ["apps"]
+              resources: ["replicasets"]
+              verbs: ["get", "list", "watch"]
+            # :run-job
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "watch", "create", "patch", "update"]
+            # direct_deploy Service
+            - apiGroups: [""]
+              resources: ["services"]
+              verbs: ["get", "list", "create", "update", "patch", "delete"]
+            # direct_deploy IngressRoute（traefik）
+            - apiGroups: ["traefik.io"]
+              resources: ["ingressroutes"]
+              verbs: ["get", "list", "create", "update", "patch", "delete"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: hwyuan-portal-backend
+            namespace: (( object.metadata.name ))
+            labels:
+              hwyuan.uk/workpkg: BZ5
+              hwyuan.uk/managed-by: portal-tenant-rbac
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: hwyuan-portal-backend
+          subjects:
+            - kind: ServiceAccount
+              name: backend
+              namespace: hwyuan-portal

@@ -112,8 +112,9 @@ def test_helm_parameters_full_mapping():
     assert params["ports[0].expose"] == "http"
     # BD1 曾手動補的三件套：entrypoint／TLS／imagePullSecrets
     assert params["ingressRoute.entryPoints[0]"] == "websecure"
-    assert params["ingressRoute.tls.secretName"] == "***"
-    assert params["imagePullSecrets[0].name"] == "***"
+    # WORKPKG-BY1：預設值為集群實態（不再是脱敏佔位符「***」）
+    assert params["ingressRoute.tls.secretName"] == "apps-hwyuan-uk-tls"
+    assert params["imagePullSecrets[0].name"] == "ecr-pull"
 
 
 def test_helm_parameters_ecr_digest_ref():

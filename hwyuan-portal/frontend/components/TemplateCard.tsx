@@ -1,11 +1,7 @@
 import Link from 'next/link';
 import type { AppTemplate } from '@/lib/types';
 
-/**
- * 精選範本卡（WORKPKG-RB2 重設計）：細分隔線＋淺灰藍底，无陰影、圓角 6px。
- * 「詳情」（WORKPKG-MV）：提供 onDetails 時開啟商店頁的映像詳情檢視；
- * 未提供時退回導向 /deploy。「部署」進精靈步驟 2。
- */
+/** 商店項目：字母標記＋名稱＋一行說明＋架構與連接埠；上方細線分隔，不做卡片牆。 */
 export default function TemplateCard({
   template,
   onDetails,
@@ -13,55 +9,33 @@ export default function TemplateCard({
   template: AppTemplate;
   onDetails?: () => void;
 }) {
+  const mark = template.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || template.name.slice(0, 1);
   return (
-    <div
-      style={{
-        border: '1px solid var(--rule)',
-        borderRadius: 'var(--radius)',
-        padding: '1.1rem 1.25rem',
-        background: 'var(--paper)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-        <strong style={{ fontSize: 'var(--step-0)' }}>{template.name}</strong>
-        {template.official && (
-          <span style={{ fontSize: 'var(--step-caption)', color: 'var(--muted)' }}>[官方]</span>
-        )}
+    <article className="item">
+      <span className="item__mark" aria-hidden="true">
+        {mark}
+      </span>
+      <div>
+        <div className="row row--tight">
+          <h3 className="item__name">{template.name}</h3>
+          {template.official && <span className="tag">官方</span>}
+        </div>
+        <p className="item__desc">{template.description}</p>
+        <p className="item__meta">
+          {template.archs.join(' · ')}
+          {template.portLabel ? ` · ${template.portLabel}` : ''}
+        </p>
+        <div className="item__actions">
+          <Link href={`/deploy?image=${template.id}&step=2`}>部署</Link>
+          {onDetails ? (
+            <button type="button" className="linkbtn" onClick={onDetails}>
+              詳情
+            </button>
+          ) : (
+            <Link href={`/deploy?image=${template.id}`}>詳情</Link>
+          )}
+        </div>
       </div>
-      <div style={{ color: 'var(--muted)', fontSize: 'var(--step-caption)' }}>{template.description}</div>
-      <div style={{ color: 'var(--muted)', fontSize: 'var(--step-caption)' }} className="mono">
-        {template.archs.join(' ')}　{template.portLabel}
-      </div>
-      <div style={{ fontSize: 'var(--step-caption)' }}>建議：{template.suggestedPlan}</div>
-      <div style={{ display: 'flex', gap: 16, marginTop: 6 }}>
-        {onDetails ? (
-          <button
-            onClick={onDetails}
-            style={{
-              color: 'var(--link)',
-              background: 'none',
-              border: 'none',
-              padding: 0,
-              cursor: 'pointer',
-              fontSize: 'var(--step-caption)',
-              textDecoration: 'underline',
-              textUnderlineOffset: '0.2em',
-            }}
-          >
-            詳情
-          </button>
-        ) : (
-          <Link href={`/deploy?image=${template.id}`} style={{ fontSize: 'var(--step-caption)' }}>
-            詳情
-          </Link>
-        )}
-        <Link href={`/deploy?image=${template.id}&step=2`} style={{ fontSize: 'var(--step-caption)' }}>
-          部署
-        </Link>
-      </div>
-    </div>
+    </article>
   );
 }

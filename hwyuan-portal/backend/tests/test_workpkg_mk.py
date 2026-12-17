@@ -228,6 +228,40 @@ def test_resolve_namespace_tenant_load_error_falls_back():
     assert resolve_namespace(_app(raise_tenant=True)) == "tenant-tid-1"
 
 
+def test_select_pod_argocd_instance_label_fallback():
+    """BR1：ArgoCD／Helm 部署（無 app-id label、名稱不符）→ instance label fallback。"""
+    app = _app(app_id="app-1", name="nextcloud")
+    app.tenant = SimpleNamespace(namespace="t-demo", username="demo")
+    pods = [
+        _pod(
+            "demo--nextcloud-7d9f8b6c5-x1y2z",
+            {"app.kubernetes.io/instance": "demo--nextcloud"},
+        ),
+        _pod("other", {"app.kubernetes.io/instance": "demo--nginx"}),
+    ]
+    selected = select_pod(pods, app)
+    assert selected is not None
+    assert selected.name == "demo--nextcloud-7d9f8b6c5-x1y2z"
+    # instance 不符 → None（不誤選他应用的 pod）
+    ghost = _app(app_id="app-2", name="ghost")
+    ghost.tenant = SimpleNamespace(namespace="t-demo", username="demo")
+    assert select_pod(pods, ghost) is None
+
+
+def test_resolve_app_pod_uses_select_pod_rules():
+    """BR1：resolve_app_pod 回傳 select_pod 選出的 pod 名稱（日誌以名稱定位用）。"""
+    app = _app(app_id="app-1", name="nextcloud", tenant_ns="t-demo")
+    app.tenant = SimpleNamespace(namespace="t-demo", username="demo")
+    pods = [
+        _pod(
+            "demo--nextcloud-abc",
+            {"app.kubernetes.io/instance": "demo--nextcloud"},
+        ),
+    ]
+    client, _calls = _seam_client(pods)
+    assert asyncio.run(client.resolve_app_pod(app)) == "demo--nextcloud-abc"
+
+
 def test_select_pod_label_beats_name():
     pods = [
         _pod("zzz", {"hwyuan.uk/app-id": "app-1"}),

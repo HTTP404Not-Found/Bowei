@@ -50,7 +50,7 @@
 | ECR | 平台映像、RKE2 系統映像、generic-app chart（OCI）、pull-through cache、`mirror-public/*`、`tenants/<租戶>/*`；repository creation template 設 lifecycle | Terraform |
 | RDS PostgreSQL（Multi-AZ） | 租戶、應用、方案、用量、帳務、稽核紀錄 | Terraform |
 | S3 | etcd 快照（每小時）、Loki、Terraform state、VPC Flow Logs、IRSA OIDC discovery 文件 | Terraform |
-| Cognito | 兩個帳號池：**租戶**（註冊、登入、Email 驗證；Google 聯合登入 `[待確認]`）與**營運者**（不開放註冊、強制 MFA，供 ALB 驗證 admin 主機） | Terraform |
+| Cognito | 兩個帳號池：**租戶**（自助註冊限 @asia.edu.tw／@live.asia.edu.tw 網域——Cognito PreSignUp Lambda 白名單，其他網域一律拒；登入、Email 驗證；Google 聯合登入 `[待確認]`）與**營運者**（不開放註冊、由營運側以 AdminCreateUser／`POST /v1/admin/invites` 建立、強制 MFA，供 ALB 驗證 admin 主機） | Terraform |
 | Secrets Manager | server token、agent token、PTC 上游憑證（`ecr-pullthroughcache/` 前綴）、租戶 registry 憑證、金流金鑰 | Terraform＋ESO |
 | SSM | Session Manager（**kubectl 與緊急維護的通道**：port forwarding 到控制節點）、Run Command（交付專屬節點 bootstrap token）、初始化旗標 | Terraform |
 | EC2 Image Builder | 烘焙 Linux／Windows AMI（RKE2、airgap 映像、Kata、credential provider、GuardDuty agent） | Terraform |

@@ -19,7 +19,7 @@ spec:
         - name: ecr-pull
       containers:
         - name: frontend
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-frontend@sha256:72a81c07a5ce6a048cf8e4f1c609a16b605d146cb39fb801368c14996bc25a18
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-frontend:bw1-20261217  # BZ4: synced file to live (BW1 build); was stale digest sha256:72a81c07
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -59,11 +59,10 @@ metadata:
   labels:
     app: frontend
 spec:
-  type: NodePort
+  type: ClusterIP  # BZ4: was NodePort 30090 — only reachable via Traefik (websecure 30091) + ALB HTTPS
   selector:
     app: frontend
   ports:
     - name: http
       port: 3000
       targetPort: http
-      nodePort: 30090

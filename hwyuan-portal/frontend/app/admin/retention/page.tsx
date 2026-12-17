@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtDateTime } from '@/components/AdminStates';
+import { Notice, PageHead, Section, Status } from '@/components/ui';
 import {
   ApiError,
   exportAuditLogs,
@@ -17,17 +18,9 @@ import {
 } from '@/lib/api';
 
 /**
- * 保留政策頁 `/admin/retention`（WORKPKG-BK1，2026-12-17）。
- *
- * 接線（backend/app/routers/retention.py，全部 require_operator）：
- * - GET   /v1/admin/retention                 目前保留政策（含最後 purge 資訊）。
- * - POST  /v1/admin/retention/policies        建立／修改政策（依 category upsert，寫 audit_logs）。
- * - PATCH /v1/admin/retention/policies/{cat}  部分修改（含類別層 legal_hold／hold_case）。
- * - POST  /v1/admin/retention/purge           手動 purge（預設 dry_run=true，只回筆數）。
- * - GET   /v1/admin/audit-logs/export         依條件匯出稽核日誌（JSON／CSV 下載）。
- *
- * **無 mock fallback**：空政策顯示空狀態（後端 GET 時會自動建預設政策，
- * 正常情況不會空；空清單如實顯示）。purge 明確區分 dry-run 與實際刪除。
+ * 保留政策：GET /v1/admin/retention；建立或修改 POST /v1/admin/retention/policies（依類別 upsert）；
+ * 類別層暫停刪除 PATCH /v1/admin/retention/policies/{category}；
+ * 手動清理 POST /v1/admin/retention/purge（預設只試算）；稽核匯出 GET /v1/admin/audit-logs/export（JSON／CSV）。
  */
 
 type RetentionState =
@@ -77,7 +70,7 @@ export default function AdminRetentionPage() {
       const out = await fetchRetention();
       setState({ kind: 'ok', policies: out.policies });
     } catch (e) {
-      setState({ kind: 'error', message: e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤' });
+      setState({ kind: 'error', message: e instanceof ApiError ? e.message : '發生錯誤。' });
     }
   }, []);
 
@@ -108,7 +101,7 @@ export default function AdminRetentionPage() {
       setCatNote('');
       setReloadTick((t) => t + 1);
     } catch (e) {
-      setCatError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setCatError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setCatBusy(false);
     }
@@ -124,7 +117,7 @@ export default function AdminRetentionPage() {
       });
       setReloadTick((t) => t + 1);
     } catch (e) {
-      setPatchError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setPatchError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setPatchBusy(false);
     }
@@ -139,7 +132,7 @@ export default function AdminRetentionPage() {
       setPurgeResult(result);
       setReloadTick((t) => t + 1); // last_purge 更新
     } catch (e) {
-      setPurgeError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setPurgeError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setPurgeBusy(false);
     }
@@ -175,7 +168,7 @@ export default function AdminRetentionPage() {
         URL.revokeObjectURL(url);
       }
     } catch (e) {
-      setExpError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setExpError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setExpBusy(false);
     }
@@ -183,203 +176,248 @@ export default function AdminRetentionPage() {
 
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>保留政策與稽核匯出</h1>
-        <button onClick={() => setReloadTick((t) => t + 1)} disabled={state.kind === 'loading'} title="重新載入">
-          重新載入
-        </button>
-      </div>
+      <PageHead
+        title="保留政策"
+        lead="每類資料保留多久、何時刪除，以及匯出稽核紀錄給外部單位。"
+        actions={
+          <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)} disabled={state.kind === 'loading'}>
+            重新整理
+          </button>
+        }
+      />
 
-      <h2 style={{ marginTop: 16 }}>保留政策（GET /v1/admin/retention）</h2>
-      {state.kind === 'loading' && <LoadingBox text="載入保留政策…" />}
-      {state.kind === 'error' && (
-        <ErrorBox message={state.message} onRetry={() => setReloadTick((t) => t + 1)} testId="retention-error" />
-      )}
-      {state.kind === 'ok' &&
-        (state.policies.length === 0 ? (
-          <EmptyBox text="尚無保留政策（GET /v1/admin/retention 回傳空清單）。" testId="retention-empty" />
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                <th style={{ padding: 6 }}>類別</th>
-                <th style={{ padding: 6 }}>保留天數</th>
-                <th style={{ padding: 6 }}>刪除方式</th>
-                <th style={{ padding: 6 }}>legal hold</th>
-                <th style={{ padding: 6 }}>最後 purge</th>
-                <th style={{ padding: 6 }}>更新</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.policies.map((p) => (
-                <tr key={p.id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="retention-row">
-                  <td style={{ padding: 6 }}>{p.category}</td>
-                  <td style={{ padding: 6 }}>{p.retention_days === null ? '—（不自動刪除）' : `${p.retention_days} 天`}</td>
-                  <td style={{ padding: 6, fontSize: 12 }}>{p.delete_method}</td>
-                  <td style={{ padding: 6, fontSize: 12 }}>
-                    {p.legal_hold ? `生效中${p.hold_case ? `（案號：${p.hold_case}）` : ''}` : '—'}
-                  </td>
-                  <td style={{ padding: 6, fontSize: 12 }}>
-                    {p.last_purge
-                      ? `${fmtDateTime(p.last_purge.started_at)}${p.last_purge.dry_run ? '（dry-run）' : ''}，${p.last_purge.deleted_rows} 筆`
-                      : '未曾 purge'}
-                  </td>
-                  <td style={{ padding: 6, fontSize: 12 }}>
-                    {p.updated_by}　{fmtDateTime(p.updated_at)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ))}
-
-      <h2 style={{ marginTop: 24 }}>建立／修改政策（POST /v1/admin/retention/policies）</h2>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          類別＊（如 audit_logs）
-          <input value={catCategory} onChange={(e) => setCatCategory(e.target.value)} style={{ display: 'block', padding: 4 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          保留天數（空＝不自動刪除）
-          <input value={catDays} onChange={(e) => setCatDays(e.target.value)} inputMode="numeric" style={{ display: 'block', padding: 4, width: 120 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          刪除方式
-          <select value={catMethod} onChange={(e) => setCatMethod(e.target.value)} style={{ display: 'block', padding: 4 }}>
-            <option value="manual">manual</option>
-            <option value="purge_job">purge_job</option>
-          </select>
-        </label>
-        <label style={{ fontSize: 13 }}>
-          備註
-          <input value={catNote} onChange={(e) => setCatNote(e.target.value)} style={{ display: 'block', padding: 4, width: 160 }} />
-        </label>
-        <button type="button" onClick={submitPolicy} disabled={catBusy || !catCategory.trim()} data-testid="retention-policy-btn">
-          {catBusy ? '送出中…' : 'Upsert 政策'}
-        </button>
-      </div>
-      {catError && <ErrorBox message={`POST /v1/admin/retention/policies 失敗：${catError}`} testId="retention-policy-error" />}
-
-      <h2 style={{ marginTop: 24 }}>類別層 legal hold（PATCH /v1/admin/retention/policies/&#123;category&#125;）</h2>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          類別＊
-          <input value={patchCategory} onChange={(e) => setPatchCategory(e.target.value)} style={{ display: 'block', padding: 4 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          legal hold
-          <select value={patchHold} onChange={(e) => setPatchHold(e.target.value as 'on' | 'off')} style={{ display: 'block', padding: 4 }}>
-            <option value="on">開啟（暂停自動刪除）</option>
-            <option value="off">關閉</option>
-          </select>
-        </label>
-        <label style={{ fontSize: 13 }}>
-          案號（選填）
-          <input value={patchCase} onChange={(e) => setPatchCase(e.target.value)} style={{ display: 'block', padding: 4, width: 160 }} />
-        </label>
-        <button type="button" onClick={submitPatch} disabled={patchBusy || !patchCategory.trim()} data-testid="retention-patch-btn">
-          {patchBusy ? '送出中…' : '套用'}
-        </button>
-      </div>
-      {patchError && <ErrorBox message={`PATCH /v1/admin/retention/policies 失敗：${patchError}`} testId="retention-patch-error" />}
-
-      <h2 style={{ marginTop: 24 }}>手動 purge（POST /v1/admin/retention/purge）</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        預設 dry-run：只回將刪除的筆數與範圍，不實際刪除。僅 delete_method=purge_job 的類別可由此 purge。
-      </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          類別
-          <input value={purgeCategory} onChange={(e) => setPurgeCategory(e.target.value)} style={{ display: 'block', padding: 4 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          <input type="checkbox" checked={purgeDryRun} onChange={(e) => setPurgeDryRun(e.target.checked)} /> dry-run（只算不刪）
-        </label>
-        <button type="button" onClick={submitPurge} disabled={purgeBusy} data-testid="retention-purge-btn">
-          {purgeBusy ? '執行中…' : '執行 purge'}
-        </button>
-      </div>
-      {purgeError && <ErrorBox message={`POST /v1/admin/retention/purge 失敗：${purgeError}`} testId="retention-purge-error" />}
-      {purgeResult && (
-        <div style={{ border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 12, margin: '12px 0' }} data-testid="retention-purge-result">
-          <p style={{ margin: 0, fontSize: 13 }}>
-            <strong>{purgeResult.dry_run ? 'Dry-run 結果' : 'Purge 結果'}：</strong>
-            類別 {purgeResult.category}，{purgeResult.deleted_rows} 筆符合刪除條件
-            （cutoff {fmtDateTime(purgeResult.cutoff)}，排除 hold 租戶 {purgeResult.held_tenants_excluded} 個，
-            保留政策 {purgeResult.policy_retention_days ?? '—'} 天）
-          </p>
-        </div>
-      )}
-
-      <h2 style={{ marginTop: 24 }}>稽核日誌匯出（GET /v1/admin/audit-logs/export）</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        依條件（時間範圍、租戶、action、actor）匯出，供法律程序與外部稽核；CSV 直接下載。
-      </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 13 }}>
-          租戶 ID
-          <input value={expTenant} onChange={(e) => setExpTenant(e.target.value)} style={{ display: 'block', padding: 4, width: 140 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          action
-          <input value={expAction} onChange={(e) => setExpAction(e.target.value)} style={{ display: 'block', padding: 4, width: 140 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          actor
-          <input value={expActor} onChange={(e) => setExpActor(e.target.value)} style={{ display: 'block', padding: 4, width: 140 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          since（ISO）
-          <input value={expSince} onChange={(e) => setExpSince(e.target.value)} placeholder="2026-01-01" style={{ display: 'block', padding: 4, width: 120 }} />
-        </label>
-        <label style={{ fontSize: 13 }}>
-          until（ISO）
-          <input value={expUntil} onChange={(e) => setExpUntil(e.target.value)} placeholder="2026-12-31" style={{ display: 'block', padding: 4, width: 120 }} />
-        </label>
-        <button type="button" onClick={() => submitExport('json')} disabled={expBusy} data-testid="retention-export-json-btn">
-          {expBusy ? '匯出中…' : '匯出 JSON（預覽）'}
-        </button>
-        <button type="button" onClick={() => submitExport('csv')} disabled={expBusy} data-testid="retention-export-csv-btn">
-          下載 CSV
-        </button>
-      </div>
-      {expError && <ErrorBox message={`GET /v1/admin/audit-logs/export 失敗：${expError}`} testId="retention-export-error" />}
-      {expResult && (
-        <div style={{ marginTop: 12 }} data-testid="retention-export-result">
-          <p style={{ fontSize: 13 }}>匯出 {expResult.count} 筆（最新在前）：</p>
-          {expResult.count === 0 ? (
-            <EmptyBox text="符合條件的稽核日誌為 0 筆。" testId="retention-export-empty" />
-          ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <Section flush>
+        {state.kind === 'loading' && <LoadingBox />}
+        {state.kind === 'error' && <ErrorBox message={state.message} onRetry={() => setReloadTick((t) => t + 1)} testId="retention-error" />}
+        {state.kind === 'ok' && state.policies.length === 0 && <EmptyBox text="還沒有保留政策" testId="retention-empty" />}
+        {state.kind === 'ok' && state.policies.length > 0 && (
+          <div className="table-scroll">
+            <table className="table">
               <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                  <th style={{ padding: 6 }}>時間</th>
-                  <th style={{ padding: 6 }}>actor</th>
-                  <th style={{ padding: 6 }}>action</th>
-                  <th style={{ padding: 6 }}>target</th>
-                  <th style={{ padding: 6 }}>detail</th>
+                <tr>
+                  <th>資料類別</th>
+                  <th className="num">保留</th>
+                  <th>刪除方式</th>
+                  <th>暫停刪除</th>
+                  <th>上次清理</th>
+                  <th>最後修改</th>
+                  <th className="actions">
+                    <span className="sr-only">操作</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {expResult.logs.slice(0, 50).map((l) => (
-                  <tr key={l.id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="export-row">
-                    <td style={{ padding: 6, whiteSpace: 'nowrap', fontSize: 12 }}>{fmtDateTime(l.created_at)}</td>
-                    <td style={{ padding: 6, fontSize: 12 }}>{l.actor}</td>
-                    <td style={{ padding: 6, fontSize: 12 }}>{l.action}</td>
-                    <td style={{ padding: 6, fontSize: 12 }}>{l.target ?? '—'}</td>
-                    <td style={{ padding: 6, fontSize: 11, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {JSON.stringify(l.detail)}
+                {state.policies.map((p) => (
+                  <tr key={p.id} data-testid="retention-row">
+                    <td className="mono strong">{p.category}</td>
+                    <td className="num nowrap">{p.retention_days === null ? '永久' : `${p.retention_days} 天`}</td>
+                    <td>{p.delete_method === 'purge_job' ? '自動清理' : '手動'}</td>
+                    <td>{p.legal_hold ? <Status tone="warn">{p.hold_case ? `案號 ${p.hold_case}` : '暫停中'}</Status> : '—'}</td>
+                    <td className="caption">
+                      {p.last_purge ? (
+                        <>
+                          <span className="num">{fmtDateTime(p.last_purge.started_at)}</span>
+                          <span className="table__sub">
+                            {p.last_purge.dry_run ? '試算' : '已刪除'} {p.last_purge.deleted_rows} 筆
+                          </span>
+                        </>
+                      ) : (
+                        '從未清理'
+                      )}
+                    </td>
+                    <td className="caption">
+                      <span className="num">{fmtDateTime(p.updated_at)}</span>
+                      <span className="table__sub mono">{p.updated_by}</span>
+                    </td>
+                    <td className="actions">
+                      <button
+                        type="button"
+                        className="linkbtn"
+                        onClick={() => {
+                          setCatCategory(p.category);
+                          setCatDays(p.retention_days === null ? '' : String(p.retention_days));
+                          setCatMethod(p.delete_method);
+                          setPatchCategory(p.category);
+                          setPatchHold(p.legal_hold ? 'off' : 'on');
+                          setPurgeCategory(p.category);
+                        }}
+                      >
+                        帶入下方表單
+                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-          {expResult.count > 50 && (
-            <p style={{ color: 'var(--muted)', fontSize: 12 }}>（僅預覽前 50 筆；完整匯出請用 CSV 下載）</p>
+          </div>
+        )}
+      </Section>
+
+      <div className="grid-2">
+        <Section title="修改保留期" hint="類別不存在時會新增。保留天數留空表示永久保留。">
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="rp-cat">資料類別</label>
+              <input id="rp-cat" className="mono" value={catCategory} onChange={(e) => setCatCategory(e.target.value)} placeholder="audit_logs" />
+            </div>
+            <div className="field">
+              <label htmlFor="rp-days">保留天數</label>
+              <input id="rp-days" value={catDays} onChange={(e) => setCatDays(e.target.value)} inputMode="numeric" placeholder="永久" />
+            </div>
+            <div className="field">
+              <label htmlFor="rp-method">刪除方式</label>
+              <select id="rp-method" value={catMethod} onChange={(e) => setCatMethod(e.target.value)}>
+                <option value="manual">手動</option>
+                <option value="purge_job">自動清理</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="rp-note">備註</label>
+              <input id="rp-note" value={catNote} onChange={(e) => setCatNote(e.target.value)} />
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={submitPolicy} disabled={catBusy || !catCategory.trim()} data-testid="retention-policy-btn">
+              {catBusy ? '儲存中…' : '儲存'}
+            </button>
+          </div>
+          {catError && <ErrorBox message={catError} testId="retention-policy-error" />}
+        </Section>
+
+        <Section title="暫停某類資料的刪除" hint="整類資料暫停刪除。只針對特定租戶時，請用「法律保留」。">
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="rh-cat">資料類別</label>
+              <input id="rh-cat" className="mono" value={patchCategory} onChange={(e) => setPatchCategory(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="rh-hold">設定</label>
+              <select id="rh-hold" value={patchHold} onChange={(e) => setPatchHold(e.target.value as 'on' | 'off')}>
+                <option value="on">暫停刪除</option>
+                <option value="off">恢復刪除</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="rh-case">案號（選填）</label>
+              <input id="rh-case" value={patchCase} onChange={(e) => setPatchCase(e.target.value)} />
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn btn--ghost" onClick={submitPatch} disabled={patchBusy || !patchCategory.trim()} data-testid="retention-patch-btn">
+              {patchBusy ? '套用中…' : '套用'}
+            </button>
+          </div>
+          {patchError && <ErrorBox message={patchError} testId="retention-patch-error" />}
+        </Section>
+      </div>
+
+      <Section title="手動清理" hint="只有刪除方式為「自動清理」的類別可以在這裡清理。建議先試算，確認筆數再實際刪除。">
+        <div className="row row--top">
+          <div className="field">
+            <label htmlFor="pg-cat">資料類別</label>
+            <input id="pg-cat" className="mono" value={purgeCategory} onChange={(e) => setPurgeCategory(e.target.value)} />
+          </div>
+          <div className="field field--fit">
+            <span className="field__label" aria-hidden="true">&nbsp;</span>
+            <label className="check">
+              <input type="checkbox" checked={purgeDryRun} onChange={(e) => setPurgeDryRun(e.target.checked)} />
+              只試算，不刪除
+            </label>
+          </div>
+          <div className="field">
+            <span className="field__label" aria-hidden="true">&nbsp;</span>
+            <button type="button" className={purgeDryRun ? 'btn btn--ghost' : 'btn btn--danger'} onClick={submitPurge} disabled={purgeBusy} data-testid="retention-purge-btn">
+              {purgeBusy ? '執行中…' : purgeDryRun ? '試算' : '刪除'}
+            </button>
+          </div>
+        </div>
+        <div className="mt">
+          {purgeError && <ErrorBox message={purgeError} testId="retention-purge-error" />}
+          {purgeResult && (
+            <Notice tone={purgeResult.dry_run ? 'info' : 'warn'} testId="retention-purge-result">
+              <p>
+                {purgeResult.dry_run ? '試算：' : '已刪除：'}
+                <span className="mono">{purgeResult.category}</span> 共 {purgeResult.deleted_rows} 筆早於 {fmtDateTime(purgeResult.cutoff)} 的資料
+                {purgeResult.dry_run ? '會被刪除' : ''}。
+              </p>
+              <p className="muted">
+                保留 {purgeResult.policy_retention_days ?? '—'} 天；{purgeResult.held_tenants_excluded} 個租戶因法律保留被排除。
+              </p>
+            </Notice>
           )}
         </div>
-      )}
+      </Section>
+
+      <Section title="匯出稽核紀錄" hint="依條件匯出，提供給法律程序或外部稽核。預覽最多顯示 50 筆，完整資料請下載 CSV。">
+        <div className="grid-3">
+          <div className="field">
+            <label htmlFor="ex-tenant">租戶 ID</label>
+            <input id="ex-tenant" className="mono" value={expTenant} onChange={(e) => setExpTenant(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="ex-action">動作</label>
+            <input id="ex-action" className="mono" value={expAction} onChange={(e) => setExpAction(e.target.value)} placeholder="app.create" />
+          </div>
+          <div className="field">
+            <label htmlFor="ex-actor">操作者</label>
+            <input id="ex-actor" className="mono" value={expActor} onChange={(e) => setExpActor(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="ex-since">開始日期</label>
+            <input id="ex-since" value={expSince} onChange={(e) => setExpSince(e.target.value)} placeholder="2026-01-01" />
+          </div>
+          <div className="field">
+            <label htmlFor="ex-until">結束日期</label>
+            <input id="ex-until" value={expUntil} onChange={(e) => setExpUntil(e.target.value)} placeholder="2026-12-31" />
+          </div>
+        </div>
+        <div className="form-actions">
+          <button type="button" className="btn btn--ghost" onClick={() => submitExport('json')} disabled={expBusy} data-testid="retention-export-json-btn">
+            {expBusy ? '查詢中…' : '預覽'}
+          </button>
+          <button type="button" className="btn" onClick={() => submitExport('csv')} disabled={expBusy} data-testid="retention-export-csv-btn">
+            下載 CSV
+          </button>
+        </div>
+        <div className="mt">
+          {expError && <ErrorBox message={expError} testId="retention-export-error" />}
+          {expResult && (
+            <div data-testid="retention-export-result">
+              {expResult.count === 0 ? (
+                <EmptyBox text="沒有符合條件的紀錄" testId="retention-export-empty" />
+              ) : (
+                <>
+                  <p className="caption muted">共 {expResult.count} 筆{expResult.count > 50 ? '，以下顯示最新 50 筆' : ''}。</p>
+                  <div className="table-scroll">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>時間</th>
+                          <th>動作</th>
+                          <th>對象</th>
+                          <th>操作者</th>
+                          <th>內容</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {expResult.logs.slice(0, 50).map((l) => (
+                          <tr key={l.id} data-testid="export-row">
+                            <td className="nowrap tnum">{fmtDateTime(l.created_at)}</td>
+                            <td className="mono">{l.action}</td>
+                            <td className="mono">{l.target ?? '—'}</td>
+                            <td className="mono muted">{l.actor}</td>
+                            <td className="mono muted caption">{JSON.stringify(l.detail)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </Section>
     </AdminShell>
   );
 }

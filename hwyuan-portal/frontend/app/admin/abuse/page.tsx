@@ -3,10 +3,10 @@
 import { useEffect, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtDateTime } from '@/components/AdminStates';
+import { Notice, PageHead, Section, Status } from '@/components/ui';
 import {
   fetchAdminAbuseReports,
   resolveAdminAbuseReport,
-  // WORKPKG-BK5：dead 函式接回 UI（告警門檻檢制）
   checkAbuseAlerts,
   ApiError,
   type ApiAdminAbuseReport,
@@ -14,21 +14,16 @@ import {
 } from '@/lib/api';
 
 /**
- * 濫用處理頁 `/admin/abuse`（WORKPKG-UA10 第二期拆路由，2026-12-17）。
- *
- * - 清單：GET /v1/admin/abuse-reports（require_operator；status 過濾
- *   open／resolved／dismissed，limit 1–500）→ AdminAbuseReportOut。
- * - 結案：POST /v1/admin/abuse-reports/{id}:resolve（status＝resolved／
- *   dismissed；note 選填）。非 open 檢舉回 409「檢舉已處理」→ 如實顯示。
- *
- * **無 mock fallback**：loading／error／empty／data 四態；錯誤如實顯示＋重試。
+ * 濫用處理：GET /v1/admin/abuse-reports（status 過濾、limit 1–500）；
+ * 結案或駁回 POST /v1/admin/abuse-reports/{id}:resolve（非 open 回 409）；
+ * 告警門檻試算 POST /v1/abuse/alerts/check（egress GiB/h；cpu % 需時長）。
  */
 
 type StatusFilter = '' | 'open' | 'resolved' | 'dismissed';
 
 export default function AdminAbusePage() {
   const [reports, setReports] = useState<ApiAdminAbuseReport[]>([]);
-  const [status, setStatus] = useState<StatusFilter>('');
+  const [status, setStatus] = useState<StatusFilter>('open');
   const [limit, setLimit] = useState('100');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -37,8 +32,8 @@ export default function AdminAbusePage() {
   // 結案操作：忙碌中的檢舉 id＋錯誤（409 等如實顯示）
   const [busyId, setBusyId] = useState<string | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
-  /** 結案備註（選填，套用到下一次結案動作；≤2000 字元）。 */
-  const [note, setNote] = useState('');
+  /** 每筆檢舉各自的處理備註（選填，≤2000 字元）。 */
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   // WORKPKG-BK5：告警門檻檢制（POST /v1/abuse/alerts/check）——營運者手動觸發
   const [alertMetric, setAlertMetric] = useState<'egress' | 'cpu'>('egress');
@@ -61,7 +56,7 @@ export default function AdminAbusePage() {
         if (!cancelled) setReports(list);
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+        setError(e instanceof Error ? e.message : '發生錯誤。');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -75,14 +70,14 @@ export default function AdminAbusePage() {
     setBusyId(report.id);
     setOpError(null);
     try {
-      const updated = await resolveAdminAbuseReport(report.id, decision, note);
+      const updated = await resolveAdminAbuseReport(report.id, decision, notes[report.id] ?? '');
       // 就地更新該列（status／handled_by／resolved_at），不重載整頁
       setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     } catch (e) {
       setOpError(
-        `檢舉 ${report.id.slice(0, 8)}… ${decision === 'resolved' ? '結案' : '駁回'} 失敗：${
-          e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤'
-        }`,
+        e instanceof ApiError && e.status === 409
+          ? '這筆檢舉已經處理過了，請重新整理。'
+          : `${decision === 'resolved' ? '結案' : '駁回'}失敗：${e instanceof Error ? e.message : '請稍後再試'}`,
       );
     } finally {
       setBusyId(null);
@@ -99,7 +94,7 @@ export default function AdminAbusePage() {
     try {
       const value = Number(alertValue);
       if (!Number.isFinite(value)) {
-        setAlertError('請輸入有效的數值');
+        setAlertError('請輸入數值。');
         return;
       }
       const payload: { metric: 'egress' | 'cpu'; value: number; duration_minutes?: number } = {
@@ -109,7 +104,7 @@ export default function AdminAbusePage() {
       if (alertMetric === 'cpu') {
         const dur = Number(alertDuration);
         if (!Number.isFinite(dur) || dur <= 0) {
-          setAlertError('metric=cpu 時 duration_minutes 必填且需大於 0');
+          setAlertError('CPU 需要填持續分鐘數。');
           return;
         }
         payload.duration_minutes = dur;
@@ -117,161 +112,150 @@ export default function AdminAbusePage() {
       const out = await checkAbuseAlerts(payload);
       setAlertResult(out);
     } catch (e) {
-      setAlertError(
-        e instanceof ApiError
-          ? e.status === 401
-            ? '401 未登入或 token 失效'
-            : e.status === 404
-              ? '404 租戶尚未建立'
-              : `（${e.status}）${e.message}`
-          : '未知錯誤',
-      );
+      setAlertError(e instanceof Error ? e.message : '試算失敗。');
     } finally {
       setAlertBusy(false);
     }
   }
 
+  const FILTERS: { value: StatusFilter; label: string }[] = [
+    { value: 'open', label: '待處理' },
+    { value: '', label: '全部' },
+    { value: 'resolved', label: '已結案' },
+    { value: 'dismissed', label: '已駁回' },
+  ];
+  const STATUS_VIEW: Record<string, { label: string; tone: 'warn' | 'on' | 'off' }> = {
+    open: { label: '待處理', tone: 'warn' },
+    resolved: { label: '已結案', tone: 'on' },
+    dismissed: { label: '已駁回', tone: 'off' },
+  };
+
   return (
     <AdminShell>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>濫用處理</h1>
-        <span>
-          狀態過濾：
-          <select value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)} style={{ padding: 4 }} aria-label="檢舉狀態過濾">
-            <option value="">全部</option>
-            <option value="open">open（待處理）</option>
-            <option value="resolved">resolved（已結案）</option>
-            <option value="dismissed">dismissed（已駁回）</option>
-          </select>{' '}
-           limit：
-          <select value={limit} onChange={(e) => setLimit(e.target.value)} style={{ padding: 4 }} aria-label="limit">
-            <option value="20">20</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-            <option value="500">500</option>
-          </select>{' '}
-          <button onClick={() => setReloadTick((t) => t + 1)} disabled={loading} title="重新載入檢舉清單">
-            重新載入
+      <PageHead
+        title="濫用處理"
+        lead="使用者從公開表單送來的檢舉。確認屬實就結案並處置，不成立就駁回。"
+        actions={
+          <button type="button" className="btn btn--quiet" onClick={() => setReloadTick((t) => t + 1)} disabled={loading}>
+            重新整理
           </button>
-        </span>
+        }
+      />
+
+      <div className="row row--between">
+        <div className="chips" role="group" aria-label="狀態">
+          {FILTERS.map((f) => (
+            <button key={f.value || 'all'} type="button" className="chip" aria-pressed={status === f.value} onClick={() => setStatus(f.value)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <select value={limit} onChange={(e) => setLimit(e.target.value)} aria-label="筆數">
+          {['20', '50', '100', '500'].map((n) => (
+            <option key={n} value={n}>
+              最近 {n} 筆
+            </option>
+          ))}
+        </select>
       </div>
 
-      {/* WORKPKG-BK5：告警門檻檢制（POST /v1/abuse/alerts/check；需 Bearer，404＝租戶尚未建立） */}
-      <details style={{ margin: '12px 0', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: '8px 12px' }}>
-        <summary style={{ fontSize: 13, cursor: 'pointer' }}>告警門檻檢制（egress／cpu）</summary>
-        <p style={{ fontSize: 13, marginTop: 8 }}>
-          指標：
-          <select value={alertMetric} onChange={(e) => setAlertMetric(e.target.value as 'egress' | 'cpu')} style={{ padding: 4, marginLeft: 6 }} aria-label="告警指標">
-            <option value="egress">egress（每小時出網流量，GiB）</option>
-            <option value="cpu">cpu（使用率，%）</option>
-          </select>{' '}
-          數值：
-          <input type="number" value={alertValue} onChange={(e) => setAlertValue(e.target.value)} style={{ width: 100, padding: 4, marginLeft: 6 }} aria-label="告警數值" placeholder={alertMetric === 'egress' ? 'GiB/h' : '%'} />{' '}
-          {alertMetric === 'cpu' && (
-            <>
-              時長（分鐘）：
-              <input type="number" value={alertDuration} onChange={(e) => setAlertDuration(e.target.value)} style={{ width: 80, padding: 4, marginLeft: 6 }} aria-label="CPU 時長分鐘" placeholder="必填" />{' '}
-            </>
-          )}
-          <button onClick={runAlertCheck} disabled={alertBusy} style={{ marginLeft: 8 }}>
-            {alertBusy ? '檢制中…' : '執行檢制'}
-          </button>
-        </p>
-        {alertError && (
-          <p style={{ fontSize: 13, color: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 8 }} data-testid="alert-error">
-            告警檢制失敗：{alertError}
-          </p>
-        )}
-        {alertResult && (
-          <div style={{ fontSize: 13, marginTop: 6 }} data-testid="alert-result">
-            {alertResult.alerted ? (
-              <p style={{ color: 'var(--ink)', fontWeight: 600, margin: '0 0 4px' }}>
-                ⚠ 已觸發告警門檻：{alertResult.alert_type}（threshold {alertResult.threshold}，value {alertResult.value}）
-              </p>
-            ) : (
-              <p style={{ color: 'var(--ok)', margin: '0 0 4px' }}>✓ 未達告警門檻（value {alertResult.value}{alertResult.threshold != null ? `／門檻 ${alertResult.threshold}` : ''}）</p>
-            )}
-            <p style={{ color: 'var(--muted)', margin: 0 }}>{alertResult.detail}</p>
-          </div>
-        )}
-      </details>
-
-      {loading && <LoadingBox text="載入檢舉清單（GET /v1/admin/abuse-reports）…" />}
-      {error && !loading && (
-        <ErrorBox message={error} onRetry={() => setReloadTick((t) => t + 1)} testId="abuse-error" />
-      )}
-      {opError && (
-        <p style={{ color: 'var(--ink)', fontSize: 13, border: '1px solid var(--ink)', borderRadius: 'var(--radius)', padding: 10 }} data-testid="abuse-op-error">
-          {opError}
-        </p>
-      )}
-      {!loading && !error && reports.length === 0 && (
-        <EmptyBox
-          text="尚無檢舉（GET /v1/admin/abuse-reports 回傳空清單）。"
-          note="租戶端投訴入口為公開端點 POST /v1/abuse/reports；此頁為營運者檢視與結案（require_operator）。"
-          testId="abuse-empty"
-        />
-      )}
-
-      {!loading && !error && reports.length > 0 && (
-        <>
-          <p style={{ fontSize: 13 }}>
-            結案備註（選填，套用到下一次的「結案／駁回」動作，≤2000 字元）：
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} aria-label="結案備註" style={{ width: 320, padding: 4, marginLeft: 6 }} />
-          </p>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--ink)' }}>
-                <th style={{ padding: 6 }}>時間</th>
-                <th style={{ padding: 6 }}>檢舉人</th>
-                <th style={{ padding: 6 }}>對象</th>
-                <th style={{ padding: 6 }}>理由</th>
-                <th style={{ padding: 6 }}>狀態</th>
-                <th style={{ padding: 6 }}>處理紀錄</th>
-                <th style={{ padding: 6 }}>動作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reports.map((r) => (
-                <tr key={r.id} style={{ borderBottom: '1px solid var(--ink)' }} data-testid="abuse-row">
-                  <td style={{ padding: 6, whiteSpace: 'nowrap' }}>{fmtDateTime(r.created_at)}</td>
-                  <td style={{ padding: 6 }}>{r.reporter ?? '—'}</td>
-                  <td style={{ padding: 6, fontSize: 12 }}>
-                    {r.target_tenant_id ? `租戶：${r.target_tenant_id.slice(0, 8)}…` : ''}
-                    {r.target_app_id ? `${r.target_tenant_id ? '　' : ''}應用：${r.target_app_id.slice(0, 8)}…` : ''}
-                    {!r.target_tenant_id && !r.target_app_id ? '—' : ''}
-                  </td>
-                  <td style={{ padding: 6, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.reason}>
-                    {r.reason}
-                  </td>
-                  <td style={{ padding: 6 }}>{r.status}</td>
-                  <td style={{ padding: 6, fontSize: 12 }}>
-                    {r.handled_by ? `${r.handled_by}${r.resolved_at ? `（${fmtDateTime(r.resolved_at)}）` : ''}` : '—'}
-                  </td>
-                  <td style={{ padding: 6, whiteSpace: 'nowrap' }}>
-                    {r.status === 'open' ? (
-                      <>
-                        <button onClick={() => resolve(r, 'resolved')} disabled={busyId === r.id} style={{ fontSize: 12, marginRight: 6 }}>
-                          結案（resolved）
-                        </button>
-                        <button onClick={() => resolve(r, 'dismissed')} disabled={busyId === r.id} style={{ fontSize: 12 }}>
-                          駁回（dismissed）
-                        </button>
-                        {busyId === r.id && <span style={{ color: 'var(--muted)', fontSize: 12, marginLeft: 6 }}>處理中…</span>}
-                      </>
-                    ) : (
-                      <span style={{ color: 'var(--muted)', fontSize: 12 }}>已處理</span>
+      <div className="mt">
+        {loading && <LoadingBox />}
+        {error && !loading && <ErrorBox message={error} onRetry={() => setReloadTick((t) => t + 1)} testId="abuse-error" />}
+        {opError && <Notice tone="err" testId="abuse-op-error">{opError}</Notice>}
+        {!loading && !error && reports.length === 0 && <EmptyBox text="沒有檢舉" testId="abuse-empty" />}
+        {!loading &&
+          !error &&
+          reports.map((r) => {
+            const sv = STATUS_VIEW[r.status] ?? { label: r.status, tone: 'off' as const };
+            return (
+              <article key={r.id} className="section" data-testid="abuse-row">
+                <div className="section__head">
+                  <div className="row">
+                    <Status tone={sv.tone}>{sv.label}</Status>
+                    <span className="caption muted num">{fmtDateTime(r.created_at)}</span>
+                    {r.target_app_id && (
+                      <span className="caption">
+                        應用 <span className="mono">{r.target_app_id.slice(0, 8)}</span>
+                      </span>
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            （來源：GET /v1/admin/abuse-reports；結案：POST /v1/admin/abuse-reports/&#123;id&#125;:resolve——非 open 檢舉回 409 如實顯示）
-          </p>
-        </>
-      )}
+                    {r.target_tenant_id && (
+                      <span className="caption">
+                        租戶 <span className="mono">{r.target_tenant_id.slice(0, 8)}</span>
+                      </span>
+                    )}
+                  </div>
+                  <span className="caption muted">{r.reporter ?? '匿名'}</span>
+                </div>
+                <p className="report__reason">{r.reason}</p>
+                {r.status === 'open' ? (
+                  <div className="row mt">
+                    <input
+                      className="grow"
+                      value={notes[r.id] ?? ''}
+                      onChange={(e) => setNotes((n) => ({ ...n, [r.id]: e.target.value }))}
+                      maxLength={2000}
+                      placeholder="處理備註（選填）"
+                      aria-label="處理備註"
+                    />
+                    <button type="button" className="btn btn--small" onClick={() => resolve(r, 'resolved')} disabled={busyId === r.id}>
+                      結案
+                    </button>
+                    <button type="button" className="btn btn--small btn--quiet" onClick={() => resolve(r, 'dismissed')} disabled={busyId === r.id}>
+                      駁回
+                    </button>
+                  </div>
+                ) : (
+                  <p className="caption muted mt">
+                    {r.handled_by ? `由 ${r.handled_by} 處理` : '已處理'}
+                    {r.resolved_at ? `，${fmtDateTime(r.resolved_at)}` : ''}
+                  </p>
+                )}
+              </article>
+            );
+          })}
+      </div>
+
+      <Section title="告警門檻試算" hint="輸入一個用量數值，看看是否會觸發自動告警。">
+        <div className="row row--top">
+          <div className="field">
+            <label htmlFor="al-metric">指標</label>
+            <select id="al-metric" value={alertMetric} onChange={(e) => setAlertMetric(e.target.value as 'egress' | 'cpu')}>
+              <option value="egress">對外流量（GiB／小時）</option>
+              <option value="cpu">CPU 使用率（%）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="al-value">數值</label>
+            <input id="al-value" type="number" value={alertValue} onChange={(e) => setAlertValue(e.target.value)} placeholder={alertMetric === 'egress' ? 'GiB/h' : '%'} />
+          </div>
+          {alertMetric === 'cpu' && (
+            <div className="field">
+              <label htmlFor="al-dur">持續（分鐘）</label>
+              <input id="al-dur" type="number" value={alertDuration} onChange={(e) => setAlertDuration(e.target.value)} />
+            </div>
+          )}
+          <div className="field">
+            <span className="field__label" aria-hidden="true">&nbsp;</span>
+            <button type="button" className="btn btn--ghost" onClick={runAlertCheck} disabled={alertBusy}>
+              {alertBusy ? '試算中…' : '試算'}
+            </button>
+          </div>
+        </div>
+        <div className="mt">
+          {alertError && <Notice tone="err" testId="alert-error">{alertError}</Notice>}
+          {alertResult && (
+            <Notice tone={alertResult.alerted ? 'warn' : 'ok'} testId="alert-result">
+              <p>
+                {alertResult.alerted
+                  ? `會觸發告警（門檻 ${alertResult.threshold}，數值 ${alertResult.value}）。`
+                  : `不會觸發告警${alertResult.threshold != null ? `（門檻 ${alertResult.threshold}）` : ''}。`}
+              </p>
+              {alertResult.detail && <p className="muted">{alertResult.detail}</p>}
+            </Notice>
+          )}
+        </div>
+      </Section>
     </AdminShell>
   );
 }

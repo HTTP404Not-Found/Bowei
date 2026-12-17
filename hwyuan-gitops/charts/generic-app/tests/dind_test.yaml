@@ -1,0 +1,136 @@
+suite: "dind sidecar（1.23：runOptions.dockerSocket: true → 注入 dind，socket 走 emptyDir）"
+templates:
+  - templates/deployment.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/docker
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  command:
+    - dockerd
+  runOptions:
+    dockerSocket: true
+  dind:
+    image: registry.example.com/docker
+    tag: "27-dind"
+tests:
+  - it: "注入 dind sidecar 以 unix socket 監聽（無 TCP 埠）"
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 2
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: dind
+      - equal:
+          path: spec.template.spec.containers[1].args[0]
+          value: "--host=unix:///var/run/docker/docker.sock"
+      - equal:
+          path: spec.template.spec.containers[1].securityContext.privileged
+          value: true
+      - isNull:
+          path: spec.template.spec.containers[1].ports
+      - matchSnapshot: {}
+
+  - it: "dind 设 DOCKER_TLS_CERTDIR=\"\"（BUG-IE-5 回規：关闭 docker:dind 映像預設的 tcp://0.0.0.0:2376 TLS 监听，符合 DoD「ss -lnt 看不到 2375/2376」）"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].env[0]
+          value:
+            name: DOCKER_TLS_CERTDIR
+            value: ""
+
+  - it: "app 容器掛載 dind-socket 到 /var/run/docker 並设 DOCKER_HOST"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: DOCKER_HOST
+              value: "unix:///var/run/docker/docker.sock"
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: dind-socket
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value:
+            name: dind-socket
+            mountPath: /var/run/docker
+
+  - it: "dockerSocket: false 時不注入 dind sidecar"
+    set:
+      runOptions:
+        dockerSocket: false
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+
+  - it: "dind.tag 留空時預設 27-dind"
+    set:
+      dind:
+        image: registry.example.com/docker
+        tag: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: "registry.example.com/docker:27-dind"
+
+---
+suite: "dind × runtimeClassName（1.23：VAP 要求共享池 privileged 跑在 kata；linux RuntimeClass 透傳）"
+templates:
+  - templates/deployment.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/docker
+  command:
+    - dockerd
+  runOptions:
+    dockerSocket: true
+  dind:
+    image: registry.example.com/docker
+    tag: "27-dind"
+tests:
+  - it: "runtimeClassName: kata → 渲染到 Pod spec（共享池 privileged 例外路徑）"
+    set:
+      runtimeClassName: kata
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: kata
+      - equal:
+          path: spec.template.spec.containers[1].securityContext.privileged
+          value: true
+
+  - it: "tier: dedicated 且未設 runtimeClassName → 不渲染（BZ3：僅共享池強制 kata）"
+    set:
+      tier: dedicated
+    asserts:
+      - notExists:
+          path: spec.template.spec.runtimeClassName
+
+  - it: "tier: shared（預設）且未設 runtimeClassName → 強制渲染 kata（BZ3）"
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: kata
+
+  - it: "os: windows → runtimeClassName 預設 windows-2022（不受 linux 分支影響）"
+    set:
+      os: windows
+      runOptions:
+        dockerSocket: false
+    asserts:
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: windows-2022
+      - equal:
+          path: spec.template.spec.os.name
+          value: windows

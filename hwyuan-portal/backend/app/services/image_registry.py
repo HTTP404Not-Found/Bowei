@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urlencode, urlsplit
 
 from app.services import image_inspector
@@ -38,6 +38,22 @@ DOCKER_HUB_TOKEN_URL = "https://auth.docker.io/token"
 DOCKER_HUB_SERVICE = "registry.docker.io"
 DEFAULT_PLATFORM = "linux/amd64"
 DEFAULT_TIMEOUT_S = 20.0
+# 工作包 CU1：ECR 私有映像支援。`<acct>.dkr.ecr.<region>.amazonaws.com` 是平台
+# 自己的 registry（build 推送落點 ``tenants/<ns>/<image>``）；匿名存取必回 401，
+# 後端以 boto3 ``get_authorization_token``（backend SA/node role 既有 ECR 權限）
+# 取得 ``AWS:<token>`` 後改用 HTTP Basic 认证呼叫 registry v2 API。
+ECR_HOST_RE = re.compile(
+    r"^(?P<account>[0-9]{12})\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com$"
+)
+# Basic token 網內快取（12h 有效；快取 10 分鐘避免每次 inspect 都打 STS）。
+_ECR_BASIC_CACHE: dict[str, tuple[float, str]] = {}
+_ECR_BASIC_TTL_S = 600.0
+# WORKPKG-CF1：Docker Hub 別名 host——這些域名不走 v2 API（docker.io 會 302
+# 到行銷站回 200 HTML、無 Bearer challenge），必須正規化成 registry-1.docker.io
+# 才拿得到正確的 401/404/manifest 語義。
+DOCKER_HUB_ALIASES = frozenset(
+    {"docker.io", "index.docker.io", "registry.hub.docker.com"}
+)
 
 MANIFEST_ACCEPT = ", ".join(
     [
@@ -95,6 +111,16 @@ def parse_image_ref(ref: str) -> tuple[str, str, Optional[str], Optional[str]]:
     first = ref.split("/", 1)[0]
     if "." in first or ":" in first or first == "localhost":
         host, repo = ref.split("/", 1)
+        # WORKPKG-CF1：Docker Hub 別名（docker.io／index.docker.io／
+        # registry.hub.docker.com）正規化成 registry-1.docker.io，否則
+        # _token_for 會打 https://docker.io/v2/ → 302 到行銷站回 200 HTML
+        # （無 Bearer challenge）→「registry 認証 handshake 失敗」HTTP 200，
+        # 而非真正的 401/404。單段 repo 也依 Docker Hub 慣例補 library/
+        # 前綴（docker.io/n8n ≡ library/n8n）。
+        if host.lower() in DOCKER_HUB_ALIASES:
+            host = DEFAULT_REGISTRY
+            if "/" not in repo:
+                repo = f"library/{repo}"
     else:
         host = DEFAULT_REGISTRY
         repo = f"library/{ref}" if "/" not in ref else ref
@@ -103,6 +129,80 @@ def parse_image_ref(ref: str) -> tuple[str, str, Optional[str], Optional[str]]:
     if tag is None and digest is None:
         tag = "latest"
     return host, repo, tag, digest
+
+
+def is_ecr_host(host: str) -> bool:
+    """``<12碼账号>.dkr.ecr.<region>.amazonaws.com`` → True（工作包 CU1）。"""
+    return bool(ECR_HOST_RE.match((host or "").strip().lower()))
+
+
+def _dockerconfig_auth(host: str, path: str) -> Optional[str]:
+    """從 dockerconfigjson 檔取 ``host`` 的 ``auth`` 栏位 → Basic 标头值。
+
+    Lab 环境（IAM 明确 deny ``ecr:GetAuthorizationToken``）的凭据来源：
+    ``ecr-pull``／``ecr-push-auth`` secret 挂载档（与 buildkitd 的
+    ``DOCKER_CONFIG=/docker-config`` 同惯例）。
+    """
+    import base64
+    import json
+
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    auths = cfg.get("auths") or {}
+    entry = auths.get(host) or {}
+    raw = entry.get("auth")
+    if raw:
+        return "Basic " + raw
+    user, password = entry.get("username"), entry.get("password")
+    if user is not None and password:
+        token = base64.b64encode(f"{user}:{password}".encode()).decode()
+        return "Basic " + token
+    return None
+
+
+def _ecr_basic_auth(host: str, *, token_provider: Optional[Callable[[], str]] = None,
+                    now: Optional[Callable[[], float]] = None) -> str:
+    """ECR pull 用 ``Authorization`` 標頭值（``Basic base64(AWS:<token>)``）。
+
+    凭据来源（依序）：
+    1. ``ECR_DOCKERCONFIG_PATH`` 挂载的 dockerconfigjson（Lab：IAM deny
+       ``GetAuthorizationToken``，靠 ``ecr-pull``／``ecr-push-auth`` secret）；
+    2. ``boto3.client('ecr').get_authorization_token()``（正式环境 node/SA 权限）；
+    3. ``token_provider`` 注入（离线测试 seam）。
+    10 分钟在程序内快取。
+    """
+    import base64
+    import os
+    import time
+
+    host = host.strip().lower()
+    clock = now or time.monotonic
+    cached = _ECR_BASIC_CACHE.get(host)
+    if cached and clock() - cached[0] < _ECR_BASIC_TTL_S:
+        return cached[1]
+
+    if token_provider is not None:
+        raw = token_provider()
+    else:
+        dc_path = os.environ.get("ECR_DOCKERCONFIG_PATH", "/docker-config/config.json")
+        header = _dockerconfig_auth(host, dc_path)
+        if header:
+            _ECR_BASIC_CACHE[host] = (clock(), header)
+            return header
+        import boto3  # lazy import：离线测试不需要
+
+        region = ECR_HOST_RE.match(host).group("region")
+        resp = boto3.client("ecr", region_name=region).get_authorization_token()
+        data = (resp.get("authorizationData") or [{}])[0]
+        raw = data.get("authorizationToken") or ""
+        if not raw:
+            raise RegistryUpstreamError(401, "ECR get_authorization_token 无 token")
+    header = "Basic " + base64.b64encode(raw.encode()).decode()
+    _ECR_BASIC_CACHE[host] = (clock(), header)
+    return header
 
 
 def _fetch_json(client: Any, url: str, *, headers: Optional[dict] = None,
@@ -180,11 +280,14 @@ def _blob_url(host: str, repo: str, digest: str) -> str:
 
 
 def _get_manifest(client: Any, host: str, repo: str, ref: str, token: Optional[str],
-                  *, timeout_s: float) -> tuple[Any, Optional[str]]:
+                  *, timeout_s: float, authorization: Optional[str] = None) -> tuple[Any, Optional[str]]:
     """GET manifest → (json body, digest)。digest 優先取 Docker-Content-Digest 標頭，
-    其次以 body sha256 推算。"""
+    其次以 body sha256 推算。``authorization`` 給定時優先於 Bearer token
+    （工作包 CU1：ECR 用 Basic auth）。"""
     headers = {"Accept": MANIFEST_ACCEPT}
-    if token:
+    if authorization:
+        headers["Authorization"] = authorization
+    elif token:
         headers["Authorization"] = f"Bearer {token}"
     resp = _fetch_json(client, _manifest_url(host, repo, ref), headers=headers,
                        timeout_s=timeout_s)
@@ -207,9 +310,12 @@ def _get_manifest(client: Any, host: str, repo: str, ref: str, token: Optional[s
 
 
 def _get_blob_json(client: Any, host: str, repo: str, digest: str,
-                   token: Optional[str], *, timeout_s: float) -> Any:
+                   token: Optional[str], *, timeout_s: float,
+                   authorization: Optional[str] = None) -> Any:
     headers = {}
-    if token:
+    if authorization:
+        headers["Authorization"] = authorization
+    elif token:
         headers["Authorization"] = f"Bearer {token}"
     resp = _fetch_json(client, _blob_url(host, repo, digest), headers=headers,
                        timeout_s=timeout_s)
@@ -225,14 +331,22 @@ def inspect_image(
     client: Any = None,
     platform: str = DEFAULT_PLATFORM,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    ecr_token_provider: Optional[Callable[[], str]] = None,
 ) -> dict:
     """抓取映像 metadata 並以 image_inspector.inspect() 解析。
 
     回傳 dict（ImageInfo.to_dict()）＋ ``registry``／``repository``／``tag``／
     ``index_digest``（multi-platform 時的 manifest list digest）。
+
+    工作包 CU1：``ecr_token_provider`` 為 ECR Basic auth 的離線測試 seam；
+    ECR host 略過匿名 Bearer challenge（必 401），直接用平台憑據。
     """
     host, repo, tag, digest = parse_image_ref(ref)
-    assert_public_host(host)  # SSRF 守衛：拒绝私网／metadata 位址
+    # 工作包 CU1：ECR host 已由 ``ECR_HOST_RE`` 限定為 AWS 域名（12 碼账号＋
+    # dkr.ecr.<region>.amazonaws.com），且集群內可能經 VPC endpoint 解析到
+    # 私網位址——此類 host 跳过 SSRF 私網守衛；其他 host 維持原本守衛。
+    if not is_ecr_host(host):
+        assert_public_host(host)  # SSRF 守衛：拒绝私网／metadata 位址
 
     owns_client = client is None
     if owns_client:
@@ -240,11 +354,19 @@ def inspect_image(
         client = httpx.Client(timeout=timeout_s, follow_redirects=True)
     entries: list[Any] = []  # manifest list 平台條目（單一平台 manifest 時保持空；
     # WORKPKG-BP1：BP1 前未初始化，單平台路徑到 index_digest 计算处会 UnboundLocalError）
+    # 工作包 CU1：ECR 私有映像——用平台自己的授权 token 走 Basic auth，
+    # 不做匿名 Bearer handshake（ECR 對匿名 /v2/ 必回 401）。
+    ecr_auth: Optional[str] = None
+    token: Optional[str] = None
+    if is_ecr_host(host):
+        ecr_auth = _ecr_basic_auth(host, token_provider=ecr_token_provider)
     try:
-        token = _token_for(client, host, repo, timeout_s=timeout_s)
+        if not is_ecr_host(host):
+            token = _token_for(client, host, repo, timeout_s=timeout_s)
         manifest_ref = digest if digest else (tag or "latest")
         manifest, content_digest = _get_manifest(
-            client, host, repo, manifest_ref, token, timeout_s=timeout_s)
+            client, host, repo, manifest_ref, token, timeout_s=timeout_s,
+            authorization=ecr_auth)
 
         is_list = isinstance(manifest.get("manifests"), list) and bool(
             manifest.get("manifests")) or "list.v2+json" in str(
@@ -258,12 +380,14 @@ def inspect_image(
                 selected = image_inspector.select_platform(
                     entries, architecture=arch or None, os=os_name or None)
                 image_manifest, _ = _get_manifest(
-                    client, host, repo, selected.digest, token, timeout_s=timeout_s)
+                    client, host, repo, selected.digest, token, timeout_s=timeout_s,
+                    authorization=ecr_auth)
                 config_digest = (image_manifest.get("config") or {}).get("digest")
                 config = None
                 if config_digest:
                     config = _get_blob_json(
-                        client, host, repo, config_digest, token, timeout_s=timeout_s)
+                        client, host, repo, config_digest, token, timeout_s=timeout_s,
+                        authorization=ecr_auth)
                 info = image_inspector.inspect(
                     manifest, config,
                     digest=selected.digest, image_manifest=image_manifest,
@@ -277,7 +401,8 @@ def inspect_image(
                 config = None
                 if config_digest:
                     config = _get_blob_json(
-                        client, host, repo, config_digest, token, timeout_s=timeout_s)
+                        client, host, repo, config_digest, token, timeout_s=timeout_s,
+                        authorization=ecr_auth)
                 info = image_inspector.inspect(
                     manifest, config, digest=only.digest,
                     image_manifest=image_manifest,
@@ -291,7 +416,8 @@ def inspect_image(
             config = None
             if config_digest:
                 config = _get_blob_json(
-                    client, host, repo, config_digest, token, timeout_s=timeout_s)
+                    client, host, repo, config_digest, token, timeout_s=timeout_s,
+                    authorization=ecr_auth)
             cfg = (config or {}).get("config") or {}
             arch = (config or {}).get("architecture") or "amd64"
             os_name = (config or {}).get("os") or "linux"

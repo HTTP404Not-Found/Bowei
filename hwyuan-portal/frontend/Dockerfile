@@ -21,6 +21,15 @@ ARG NEXT_PUBLIC_COGNITO_SCOPES="openid email profile"
 ENV NEXT_PUBLIC_COGNITO_DOMAIN=${NEXT_PUBLIC_COGNITO_DOMAIN} \
     NEXT_PUBLIC_COGNITO_CLIENT_ID=${NEXT_PUBLIC_COGNITO_CLIENT_ID} \
     NEXT_PUBLIC_COGNITO_SCOPES=${NEXT_PUBLIC_COGNITO_SCOPES}
+# BZ1（2026-12-17）：fail-fast——production build 必須帶 Cognito build-arg。
+# 漏帶時 /login 會退回「尚未設定 Cognito」開發模式（線上曾出包，見
+# scripts/build-frontend.sh 與 docs/WORKPKG-BZ1.md）。檢查放在重建 node_modules
+# 的 npm ci 之前，缺 arg 直接失敗，不浪費第二次依賴安裝與 build 時間。
+RUN if [ -z "$NEXT_PUBLIC_COGNITO_DOMAIN" ] || [ -z "$NEXT_PUBLIC_COGNITO_CLIENT_ID" ]; then \
+      echo "ERROR: NEXT_PUBLIC_COGNITO_DOMAIN / NEXT_PUBLIC_COGNITO_CLIENT_ID 為必填 build-arg；" >&2; \
+      echo "       請改用 scripts/build-frontend.sh（已固化 3 個 Cognito build-arg）。" >&2; \
+      exit 1; \
+    fi
 # 宿主機 node_modules 可能被 COPY 進來（無 .dockerignore 限制），先移除再重建，避免平台不符
 RUN rm -rf node_modules && npm ci
 RUN npm run build

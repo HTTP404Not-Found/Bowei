@@ -61,6 +61,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            # 工作包 CU1：ECR 私有映像 inspect（/v1/images/inspect）凭据。
+            # Lab IAM/SCP deny ecr:GetAuthorizationToken＋BatchGetImage → 改用
+            # ecr-secret-refresh cronjob 每 6h 刷新的 ecr-pull secret（挂载档）。
+            # 正式环境如允许 GetAuthorizationToken，可不挂此 secret（代码自动
+            # 退回 boto3 路径）。
+            - name: ecr-pull
+              mountPath: /docker-config
+              readOnly: true
           env:
             - name: APP_ENV
               value: "production"
@@ -163,6 +171,10 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: backend-data
+        # 工作包 CU1：ecr-pull secret（dockerconfigjson，含 ECR host Basic auth）。
+        - name: ecr-pull
+          secret:
+            secretName: ecr-pull
 ---
 apiVersion: v1
 kind: Service

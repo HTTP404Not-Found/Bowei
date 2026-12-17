@@ -50,7 +50,28 @@ spec:
         fsGroup: 10001
       containers:
         - name: backend
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:93812efd859a63212d73057e66f62cc52eaca6d6ab0ca26b9f0a9d623a0e86b1
+          # WORKPKG-X1（2026-12-17）：部署 W3（node pod-requests 聚合／per-node pods／
+          # control-plane／autoscaling groups）＋W4b（租戶 quota_apps 配額）程式碼；
+          # tag x1-20261217-r1，digest 取 ECR describe-images 的 imageDigest。
+          # WORKPKG-BG1（2026-12-17）：tag bg1-20261217-r1——build_runner executor
+          # 接集群內 buildkitd（BUILD_RUNNER_BACKEND=buildkit，见下方 env）。
+          # WORKPKG-BO1（2026-12-17）：tag bo1-fix1——app 部署鏈根因修正
+          # （chart_path fail-loud／完整 helm 參數含 hostname／docker.io→ECR
+          #  auto-mirror／狀態回寫 scheduler／delete-prune finalizer）；834 tests 綠。
+          # WORKPKG-BY1（2026-12-17）：tag bq1-20261217-r1——BQ1 gitea 範本
+          # ports 修正（image config ExposedPorts 動態解析＋通用主埠選擇，
+          # SSH-only fail-loud；templates.yaml 降為 fallback）；863+ tests 綠。
+          # WORKPKG-BR1（2026-12-17）：tag br1-20261217-r1——日誌／終端／attach
+          # 通用修正：pod 解析新增 app.kubernetes.io/instance 第三層 fallback
+          # （ArgoCD 部署的 app 無 hwyuan.uk/app-id label）；kubectl logs 改為
+          # pod-name 定址（與 terminal／attach 同規則）；870 tests 綠。
+          # WORKPKG-BZ7（2026-12-17）：digest b4c3b610…f758——compose/stacks 真部署
+          # ＋deploy 非同步 202：POST /v1/stacks 與 :deploy 改回 202＋deployment_id，
+          # 背景 worker（compose-converter→ensure_ecr_image_for→argocd_kubectl 商店
+          # 同一條路→健康輪詢）推進 Stack pending→running／error；新增
+          # GET /v1/stacks/{id}/deployments 供前端輪詢；lifespan 啟動時恢復非終態任務；
+          # 892 tests 綠（+13 BZ7）。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:872f112949ad669c099c7429086faee3e0fa20192fbe9106adc560ec52822a93
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -75,6 +96,37 @@ spec:
               value: "kubectl"
             # exec/attach（網頁終端）：python kubernetes 套件＋in-cluster SA。
             - name: K8S_EXEC_BACKEND
+              value: "kubernetes"
+            # 工作包 V4：:restart／:run-job 真集群操作（kubectl rollout restart、
+            # kubectl apply Job）。RBAC 見 rbac.yaml（deployments／jobs 動詞）。
+            - name: K8S_APP_OPS_BACKEND
+              value: "kubectl"
+            # 工作包 V4：:run-job 的 Job pod 拉私有 ECR 映像用的 pull secret
+            # （tenant namespace 內既有的 ecr-pull；留空＝不加 imagePullSecrets）
+            - name: K8S_JOB_PULL_SECRET
+              value: "ecr-pull"
+            # 工作包 V1／V1b：POST /v1/apps 真部署——app_reconciler 改採
+            # DirectDeployClient（kubectl apply Deployment／ClusterIP Service／
+            # traefik IngressRoute 到租戶 ns＋等 rollout），取代 InMemory no-op。
+            # RBAC 見 rbac.yaml（namespaces／services／traefik.io／deployments
+            # create）。未設時預設 memory（只寫 DB 不部署）。
+            # 工作包 AA1（1.38 集群內接線，承 WORKPKG-UA7 §5.1）：direct → kubectl
+            # ——改接真 Argo CD client（KubectlArgoCDClient：kubectl 子程序對 argocd ns
+            # 建 Application CR，手動 sync、不自动部署；RBAC 見 rbac.yaml
+            # applications.argoproj.io）。ARGOCD_REPO_URL＝tenant app Application 的
+            # repoURL 來源。BZ6（2026-12-17）：定案＝GitHub ssh（與 root/appset 同源，
+            # 唯讀 deploy key Secret repo-hwyuan-gitops-github）；原集群內 git-daemon
+            # git://git-source 降為 archive（僅 ua9-wave 等旧 repo 仍参照）。
+            # 回退：改回 value: "direct" 即恢復 V1b 已驗證的直部署路徑。
+            - name: ARGOCD_BACKEND
+              value: "kubectl"
+            - name: ARGOCD_REPO_URL
+              value: "ssh://git@github.com/HTTP404Not-Found/hwyuan-gitops.git"
+            # 工作包 AA1（1.49 集群內接線，承 WORKPKG-UA7 §5.2）：TRUST_SYNC 真
+            # k8s client——信任分級變更時 trust_k8s.py 以 patch_namespace 下發
+            # hwyuan.trust-level 標籤到租戶 ns（RBAC 見 rbac.yaml namespaces patch）。
+            # 未設時預設 memory（只記 audit、不动集群）。
+            - name: TRUST_SYNC_BACKEND
               value: "kubernetes"
             # 註（工作包 RG1）：GET /v1/apps/{id}/metrics 依設計由 portal DB
             # （usage_records）聚合、無叢集後端開關（「portal reads its own DB
@@ -111,6 +163,58 @@ spec:
             - name: COGNITO_USER_POOL_ID
               value: "us-west-2_XAPWZNwj1"
             - name: COGNITO_REGION
+              value: "us-west-2"
+            # WORKPKG-V3（UA10-B3）：cluster→DB 節點同步——背景執行緒每輪
+            # kubectl get nodes／top nodes／get pods → upsert nodes 表，讓
+            # GET /v1/admin/nodes 有帶用量的真資料（不再是空清單）。手動触发：
+            # POST /v1/admin/nodes:sync（require_operator）。
+            - name: NODE_SYNC_ENABLED
+              value: "true"
+            - name: NODE_SYNC_INTERVAL_SECONDS
+              value: "60"
+            # 工作包 BG1（任務 2.7 最後一哩）：build_runner executor 接集群內
+            # buildkitd（build-system ns、Kata）。executor（app/services/
+            # buildkit_executor.py）以 kubectl exec 进 buildkitd pod 跑 git
+            # clone 公共 repo＋buildctl build→push ECR→回傳 containerimage.
+            # digest；push 憑據＝buildkitd pod 挂载的 DOCKER_CONFIG（ecr-push-
+            # auth secret，ecr-secret-refresh cronjob 刷新），portal 不經手任何
+            # registry 憑證。RBAC：pods get/list（主 ClusterRole）＋pods/exec
+            # create（hwyuan-portal-backend-exec-get）均已 SSAR 実測 allowed。
+            # 未設（或 none）＝不注入 executor，POST /v1/builds 維持骨架
+            # fail-loud（job 標 failed「runner 未設定」）。
+            - name: BUILD_RUNNER_BACKEND
+              value: "buildkit"
+            - name: BUILD_ECR_REGISTRY
+              value: "175827184138.dkr.ecr.us-west-2.amazonaws.com"
+            - name: BUILDKIT_NAMESPACE
+              value: "build-system"
+            - name: BUILD_RUNNER_TIMEOUT_SECONDS
+              value: "600"
+            # WORKPKG-BO1（2026-12-17）：app 部署鏈根因修正——
+            # ① ARGOCD_CHART_PATH：缺席時 build_manifest 不寫 source.path →
+            #    ArgoCD InvalidSpecError、Application 永不 sync（n8n 卡「部署中」）。
+            # ② ARGOCD_AUTO_SYNC：apply 後 ArgoCD 自動部署（prune+selfHeal），
+            #    不再需要手動 sync。
+            # ③ APP_DEPLOY_SYNC_ENABLED：背景同步執行緒——依 ArgoCD 實際健康
+            #    回寫 app 狀態（部署中→執行中／錯誤）並修正漂移。
+            # ④ APP_IMAGE_MIRROR_ENABLED：部署前自動把 docker.io 映像鏡像到
+            #    ECR 並轉 digest 參照（滿足 VAP tenant-image-source 准入；
+            #    通用機制，任何映像適用，無 per-image 硬編碼）。
+            - name: ARGOCD_CHART_PATH
+              value: "charts/generic-app"
+            - name: ARGOCD_AUTO_SYNC
+              value: "true"
+            - name: APP_DEPLOY_SYNC_ENABLED
+              value: "true"
+            # WORKPKG-CR1（2026-12-18）：狀態回寫輪詢 45s→15s。量測顯示 app 建立
+            # →RUNNING 回寫延遲最大来自本 loop 間隔（最壞 45s）；鏡像（~35s）
+            # 與 ArgoCD sync（秒級，automated prune+selfHeal）都不是瓶頸。
+            # 每輪只做 list+drift 檢查，租户規模下 15s 無負擔（下限 5s）。
+            - name: APP_DEPLOY_SYNC_INTERVAL_SECONDS
+              value: "15"
+            - name: APP_IMAGE_MIRROR_ENABLED
+              value: "true"
+            - name: AWS_REGION
               value: "us-west-2"
           readinessProbe:
             httpGet:

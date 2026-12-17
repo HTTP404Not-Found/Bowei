@@ -1,26 +1,24 @@
-# WORKPKG-SC：CronJob hwyuan-status-check 的工具碼（每 5 分鐘探測 27 端點，
-# 把動態狀態頁／報告／JSON 寫回 ConfigMap hwyuan-site）。
-# 由 hwyuan-site/tools/status_check.py＋status_cron.py 同步產生（WORKPKG-BV1 重生成：
-# _NODES_FALLBACK 更新為 2026-12-17 18:03 Lab 重啟後之 AWS 權威公網 IP）。
-# 注意：CronJob Pod（python:3.12-alpine）無 AWS CLI，resolve_nodes() 一律走
-# _NODES_FALLBACK；Lab 重啟換 IP 後必須重新同步本檔。
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: hwyuan-status-tools
-  namespace: site-demo
+"apiVersion": |-
+  v1
+"kind": |-
+  ConfigMap
+"metadata":
+  "name": |-
+    hwyuan-status-tools
+  "namespace": |-
+    site-demo
 "data":
   "status_check.py": |-
     #!/usr/bin/env python3
     """status_check.py — 陽春狀態頁健康檢查（WORKPKG-LA，任務 2.25）。
-
+    
     讀取 docs/FINAL-URLS.md 所列端點（5 個網域端點＋5 節點 ×4 NodePort＋2 個
     LB DNS 直連，共 27 項；WORKPKG-MP 註記由 23 項擴為 27 項），逐一探測
     HTTP 狀態碼與延遲，産生：
       1. 終端表格（stdout）
       2. JSON 結果檔（--json-out）
       3. 獨立 HTML 狀態報告頁（--html-out，內嵌樣式、不依賴 site.css）
-
+    
     設計原則：
       - 只用 Python 標準庫，無外部依賴、無任何金鑰。
       - 「預期狀態碼」來自 docs/FINAL-URLS.md 的量測結論（例如 console /api/ 的 308、
@@ -29,16 +27,16 @@ metadata:
         urllib 實現（--connect-timeout 5、--max-time 15），TLS 驗證默认关闭
         （對應 FINAL-URLS 的 curl -sk；Lab 環境憑證可能變動）。
       - 唯讀探測：不寫入 repo 既有檔案、不動叢集、不做任何對外變更動作。
-
+    
     用法：
       python3 status_check.py                          # 只印表格
       python3 status_check.py --json-out out.json      # 另存 JSON
       python3 status_check.py --html-out report.html   # 另存 HTML 報告
       python3 status_check.py --workers 8              # 調整並行數（預設 8）
     """
-
+    
     from __future__ import annotations
-
+    
     import argparse
     import concurrent.futures
     import datetime
@@ -51,10 +49,10 @@ metadata:
     import time
     import urllib.error
     import urllib.request
-
+    
     CONNECT_TIMEOUT = 5
     MAX_TIME = 15
-
+    
     # ---------------------------------------------------------------------------
     # 27 個端點（來源：docs/FINAL-URLS.md §2–§4 與 WORKPKG-MP 註記；節點公網 IP
     # 2026-12-17 更新（WORKPKG-BB1；BB3、BV1 於 Lab 重啟後再更新備援值）。公網 IP 權威值為 `aws ec2 describe-instances`
@@ -64,24 +62,24 @@ metadata:
     # expected：如設計之 HTTP 狀態碼（tuple；None 表示只要求「可連線且未例外」）。
     # group：端點分組，對應 FINAL-URLS.md 章節。
     # ---------------------------------------------------------------------------
-
-    # 硬編碼備援（2026-12-17 18:03 Lab 重啟後，以 `aws ec2 describe-instances`
-    # 權威更新，WORKPKG-BV1；僅在動態查詢失敗時使用）：
+    
+    # 硬編碼備援（2026-12-18 02:25 Lab 重啟後，以 `aws ec2 describe-instances`
+    # 權威更新，WORKPKG-CM2；僅在動態查詢失敗時使用）：
     _NODES_FALLBACK = [
-        ("control", "54.244.26.3"),
-        ("worker-1", "44.246.206.216"),
-        ("worker-2", "16.147.16.167"),
-        ("worker-3", "34.222.164.27"),
-        ("worker-kvm", "34.216.112.200"),
+        ("control", "44.255.78.177"),
+        ("worker-1", "34.210.13.1"),
+        ("worker-2", "35.165.176.222"),
+        ("worker-3", "184.36.72.83"),
+        ("worker-kvm", "44.243.71.111"),
     ]
-
+    
     AWS_REGION = os.environ.get("STATUS_AWS_REGION", "us-west-2")
     AWS_QUERY_TIMEOUT = int(os.environ.get("STATUS_AWS_TIMEOUT", "10"))
-
-
+    
+    
     def resolve_nodes() -> tuple[list[tuple[str, str]], str]:
         """解析節點公網 IP，回傳（節點清單，來源描述）。
-
+    
         優先序：
           1. 動態查詢：`aws ec2 describe-instances`（Name tag → PublicIpAddress，
              只取 _NODES_FALLBACK 已列名且結果完整的映射）。適合本機有 AWS CLI＋
@@ -110,8 +108,8 @@ metadata:
         except Exception:
             pass  # 任何失敗（FileNotFoundError／憑證／逾時／JSON 解析）都走備援
         return list(_NODES_FALLBACK), "硬編碼備援 _NODES_FALLBACK"
-
-
+    
+    
     _NODES, _NODES_SOURCE = resolve_nodes()
     _NODEPORTS = [
         (30080, "demo/nginx"),
@@ -119,7 +117,7 @@ metadata:
         (30082, "site-demo/hwyuan-site"),
         (30090, "hwyuan-portal/frontend"),
     ]
-
+    
     ENDPOINTS: list[dict] = [
         # §2 HTTPS／HTTP 端點（#1–#5）
         {"id": 1,  "name": "console",            "url": "https://console.hwyuan.uk/",
@@ -145,7 +143,7 @@ metadata:
          "group": "LB 直連", "expected": (404,),
          "note": "404 為無 SNI/Host 匹配之預設回應，如設計（經網域名存取為 200）"},
     ]
-
+    
     for _node_name, _ip in _NODES:
         for _port, _svc in _NODEPORTS:
             ENDPOINTS.append({
@@ -154,15 +152,19 @@ metadata:
                 "url": f"http://{_ip}:{_port}/",
                 "group": f"NodePort／{_node_name}",
                 "expected": (200,),
-                "note": _ip,
+                # WORKPKG-BZ4（2026-12-17 19:35）已 revoke 節點 SG 之 0.0.0.0/0→30080/30081/
+                # 30082/30090 inbound（安全收緊，詳見 docs/WORKPKG-BZ4.md 與 lab/DEPLOY_STATE.md）：
+                # 外部探測「不可達」為如設計，不得再計為 Outage（WORKPKG-CL1 調整）。
+                "expect_down": True,
+                "note": f"{_ip}（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計）",
             })
-
+    
     STATE_OK = "🟢 健康"
     STATE_EXPECTED = "🟢 如設計"
     STATE_DEGRADED = "🟡 反應但非預期"
     STATE_DOWN = "🔴 不可達"
-
-
+    
+    
     def probe(ep: dict) -> dict:
         """探測單一 URL，回傳結果 dict。不跟隨轉址（取第一跳狀態碼）。"""
         result = {**{k: ep[k] for k in ("id", "name", "url", "group", "note")},
@@ -190,19 +192,22 @@ metadata:
         result["time_ms"] = round((time.monotonic() - t0) * 1000)
         code = result["status_code"]
         if code is None:
-            pass  # 維持 STATE_DOWN
+            # expect_down（WORKPKG-BZ4 安全收緊後外部 NodePort 被封鎖）：不可達為如設計
+            if ep.get("expect_down"):
+                result["state"] = STATE_EXPECTED
+            # 否則维持 STATE_DOWN
         elif code in ep["expected"]:
             result["state"] = STATE_EXPECTED if code != 200 else STATE_OK
         else:
             result["state"] = STATE_DEGRADED
         return result
-
-
+    
+    
     def check_all(workers: int) -> list[dict]:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
             return list(ex.map(probe, ENDPOINTS))
-
-
+    
+    
     def summarize(results: list[dict]) -> dict:
         n = len(results)
         down = sum(1 for r in results if r["state"] == STATE_DOWN)
@@ -215,8 +220,8 @@ metadata:
         else:
             overall = "🟢 Operational（全數健康或如設計）"
         return {"total": n, "ok": ok, "degraded": degraded, "down": down, "overall": overall}
-
-
+    
+    
     def render_text(results: list[dict], summary: dict, ts: str) -> str:
         lines = [f"hwyuan Cloud 端點健康檢查 — {ts}",
                  f"總結：{summary['overall']}（{summary['total']} 端點：健康 {summary['ok']}、"
@@ -233,23 +238,23 @@ metadata:
             if r["error"]:
                 lines.append(f"{'':>3}  錯誤：{r['error']}")
         return "\n".join(lines)
-
-
+    
+    
     _STATE_CLASS = {
         STATE_OK: "st-ok", STATE_EXPECTED: "st-ok",
         STATE_DEGRADED: "st-degraded", STATE_DOWN: "st-down",
     }
-
+    
     # MW 輪（2026-12-16）：報告頁改走外部 CSS＋class，不再輸出 <style> 區塊與
     # inline style 屬性——site/ 全目錄受 CSP（style-src 'self'）與 deploy.yml check
     # job 的 grep（<style、[[:space:]]style=）約束，舊版會造成 html-validate 失敗。
     REPORT_CSS = "/assets/status-report.css"
-
-
+    
+    
     def render_html(results: list[dict], summary: dict, ts: str,
                     footer_note: str | None = None) -> str:
         """渲染獨立 HTML 報告頁。
-
+    
         footer_note（WORKPKG-SC 新增，可選的）：提供時取代頁尾第一句預設的
         「本報告為静态快照（非即時監控）。」，供 CronJob 每 5 分鐘自動更新的
         報告頁標明動態來源；不提供時行為與舊版完全相同。
@@ -292,19 +297,19 @@ metadata:
     </html>
     """
         return doc
-
-
+    
+    
     def main(argv=None) -> int:
         ap = argparse.ArgumentParser(description="FINAL-URLS 23 端點健康檢查（WORKPKG-LA）")
         ap.add_argument("--json-out", help="JSON 結果檔路徑")
         ap.add_argument("--html-out", help="HTML 報告頁路徑")
         ap.add_argument("--workers", type=int, default=8)
         args = ap.parse_args(argv)
-
+    
         ts = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S %Z")
         results = check_all(args.workers)
         summary = summarize(results)
-
+    
         print(render_text(results, summary, ts))
         if args.json_out:
             with open(args.json_out, "w", encoding="utf-8") as f:
@@ -315,47 +320,47 @@ metadata:
             with open(args.html_out, "w", encoding="utf-8") as f:
                 f.write(render_html(results, summary, ts))
             print(f"HTML 已寫入：{args.html_out}")
-
+    
         # exit code：全健康/如設計=0；有 non-expected 但可達=1；有不可達=2
         if summary["down"] > 0:
             return 2
         if summary["degraded"] > 0:
             return 1
         return 0
-
-
+    
+    
     if __name__ == "__main__":
         sys.exit(main())
   "status_cron.py": |-
     #!/usr/bin/env python3
     """status_cron.py — hwyuan Cloud 動態狀態頁的 CronJob 入口（WORKPKG-SC）。
-
+    
     每 5 分鐘（ns site-demo 的 CronJob hwyuan-status-check）執行一次：
     叫用 status_check.check_all() 探測 23 個端點，渲染三份產物，經 in-cluster
     Kubernetes API（strategic-merge patch，ServiceAccount token）寫入
     ConfigMap hwyuan-site 的三個按鍵，由既有 nginx 直接服務（服務器端渲染、
     無 JavaScript、無外部資源）：
-
+    
       1. status.html        —— 網站設計語言（site.css）的動態狀態頁：
                                總覽燈＋分組端點清單（.services），含時間戳。
       2. status-report.html —— 端點健康報告（status_check.render_html，
                                外掛 /assets/status-report.css），頁尾註明自動更新。
       3. status-report.json —— 機器可讀結果（含 timestamp／summary／results）。
-
+    
     設計原則（與 status_check.py 一致）：
       - 只用 Python 3 標準庫，無外部依賴、無金鑰（用 Pod 的 SA token 與 CA）。
       - 唯讀探測＋只寫 ConfigMap hwyuan-site 的上述三鍵；不動叢集其他資源。
       - 即使探測結果不健康也照常寫入（狀態頁的職責是呈現真相）；
         exit code 0 只代表「寫入成功」，健康與否看頁面內容與 stdout 摘要。
-
+    
     用法：
       python3 status_cron.py                      # 探測＋寫 ConfigMap（叢集内 CronJob 用）
       python3 status_cron.py --render-only DIR    # 本機演練：三份產物寫到 DIR，不碰 API
       python3 status_cron.py --workers 8          # 調整並行數（預設 8，同 status_check）
     """
-
+    
     from __future__ import annotations
-
+    
     import argparse
     import datetime
     import html
@@ -365,26 +370,26 @@ metadata:
     import ssl
     import sys
     import urllib.request
-
+    
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import status_check  # noqa: E402  （同目录 ConfigMap 挂载）
     from status_check import check_all, summarize  # noqa: E402
-
+    
     TZ = datetime.timezone(datetime.timedelta(hours=8))
     INTERVAL_MIN = 5
-
+    
     # --- in-cluster Kubernetes API（CronJob 内建 SA token）-----------------------
     API_SERVER = os.environ.get("STATUS_API_SERVER", "https://kubernetes.default.svc")
     CM_NAMESPACE = os.environ.get("STATUS_CM_NAMESPACE", "site-demo")
     CM_NAME = os.environ.get("STATUS_CM_NAME", "hwyuan-site")
     TOKEN_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/token"
     CA_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
-
+    
     LIVE_FOOTER_NOTE = (
         f"本報告由 CronJob hwyuan-status-check 每 {INTERVAL_MIN} 分鐘自動更新"
         "（WORKPKG-SC，服務器端渲染、無 JavaScript）。"
     )
-
+    
     # --- 網站頁骨架（與 site/status.html 同設計：header／footer 原樣沿用）---------
     _PAGE_HEAD = """<!DOCTYPE html>
     <html lang="zh-Hant-TW">
@@ -398,7 +403,7 @@ metadata:
     </head>
     <body>
       <a class="skip" href="#main">跳到主要內容</a>
-
+    
       <header class="top">
         <div class="wrap top__inner">
           <a class="brand" href="/" aria-label="hwyuan Cloud 首頁">
@@ -418,12 +423,12 @@ metadata:
           </div>
         </div>
       </header>
-
+    
       <main id="main">
     """
-
+    
     _PAGE_TAIL = """  </main>
-
+    
       <footer class="foot">
         <div class="wrap foot__inner">
           <p>© 2026 hwyuan.uk</p>
@@ -436,33 +441,33 @@ metadata:
     </body>
     </html>
     """
-
+    
     _NODEPORT_RE = re.compile(r"^(NodePort \d+) \((.+)\)$")
-
-
+    
+    
     def _dot_class(state: str) -> str:
         if state == status_check.STATE_DOWN:
             return "dot dot--down"
         if state == status_check.STATE_DEGRADED:
             return "dot dot--warn"
         return "dot"
-
-
+    
+    
     def _overall_dot(summary: dict) -> str:
         if summary["down"] > 0:
             return "dot dot--down"
         if summary["degraded"] > 0:
             return "dot dot--warn"
         return "dot"
-
-
+    
+    
     def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
         """網站設計語言的動態狀態頁（只用 site.css 既有 class＋狀態燈變體）。"""
         # 分組（保持 status_check.ENDPOINTS 的順序）
         groups: dict[str, list[dict]] = {}
         for r in results:
             groups.setdefault(r["group"], []).append(r)
-
+    
         sections = []
         for gi, (gname, items) in enumerate(groups.items()):
             lis = []
@@ -499,7 +504,7 @@ metadata:
                 "        </ul>\n"
                 "      </div>\n"
                 "    </section>")
-
+    
         lead = (
             f"本頁為<strong>動態狀態頁</strong>：叢集内的 CronJob <code>hwyuan-status-check</code> "
             f"每 {INTERVAL_MIN} 分鐘執行 <code>tools/status_check.py</code>，探測 "
@@ -524,7 +529,7 @@ metadata:
             "本頁由 CronJob 自動更新（WORKPKG-SC）；repo 内 <code>site/status.html</code> 為静态設計基準。</p>\n"
             "      </div>\n"
             "    </section>")
-
+    
         return (
             _PAGE_HEAD
             + "    <section class=\"pagehead\" aria-labelledby=\"page-title\">\n"
@@ -537,8 +542,8 @@ metadata:
             + "\n".join(sections) + "\n"
             + closing + "\n"
             + _PAGE_TAIL)
-
-
+    
+    
     def patch_configmap(data: dict[str, str]) -> None:
         """strategic-merge patch：只覆寫 data 內指定的按鍵，其餘不動。"""
         with open(TOKEN_FILE, encoding="utf-8") as f:
@@ -555,20 +560,20 @@ metadata:
         ctx = ssl.create_default_context(cafile=CA_FILE)
         with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
             resp.read()
-
-
+    
+    
     def main(argv=None) -> int:
         ap = argparse.ArgumentParser(description="動態狀態頁 CronJob（WORKPKG-SC）")
         ap.add_argument("--workers", type=int, default=8)
         ap.add_argument("--render-only", metavar="DIR",
                         help="只渲染三份產物到 DIR（本機演練），不寫 ConfigMap")
         args = ap.parse_args(argv)
-
+    
         ts = datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S %Z")
         results = check_all(args.workers)
         summary = summarize(results)
         print(status_check.render_text(results, summary, ts))
-
+    
         site_html = render_site_page(results, summary, ts)
         report_html = status_check.render_html(results, summary, ts,
                                                footer_note=LIVE_FOOTER_NOTE)
@@ -580,7 +585,7 @@ metadata:
             "summary": summary,
             "results": results,
         }, ensure_ascii=False, indent=2)
-
+    
         if args.render_only:
             os.makedirs(args.render_only, exist_ok=True)
             for fname, content in (("status.html", site_html),
@@ -591,7 +596,7 @@ metadata:
                     f.write(content)
                 print(f"已寫入：{path}（{len(content)} bytes）")
             return 0
-
+    
         try:
             patch_configmap({
                 "status.html": site_html,
@@ -604,7 +609,7 @@ metadata:
         print(f"\nConfigMap {CM_NAMESPACE}/{CM_NAME} 已更新"
               f"（status.html／status-report.html／status-report.json，{ts}）")
         return 0
-
-
+    
+    
     if __name__ == "__main__":
         sys.exit(main())

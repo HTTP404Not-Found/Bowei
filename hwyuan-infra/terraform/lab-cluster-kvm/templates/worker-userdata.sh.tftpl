@@ -1,0 +1,25 @@
+#!/bin/bash
+# RKE2 agent userdata — KVM/Kata 驗證節點（WORKPKG-BZ8；改编自
+# lab-cluster/templates/worker-userdata.sh.tftpl，node-label pool=kvm）
+set -euxo pipefail
+
+RKE2_VERSION="${rke2_version}"
+RKE2_TOKEN="${rke2_token}"
+NLB_DNS="${nlb_dns}"
+
+curl -sfL https://get.rke2.io | sh -s - agent --version "$RKE2_VERSION"
+systemctl enable rke2-agent.service
+
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<EOF
+token: $RKE2_TOKEN
+server: https://$NLB_DNS:9345
+# Kata/KVM 驗證節點：標記 pool=kvm（與共享池 worker 區隔，供排程／attestor 辨識）
+kubelet-arg:
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+node-label:
+  - "hwyuan.uk/pool=kvm"
+EOF
+
+systemctl start rke2-agent.service

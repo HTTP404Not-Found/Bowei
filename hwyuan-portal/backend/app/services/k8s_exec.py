@@ -21,8 +21,11 @@ from app.models import App
 class PodSelector:
     """如何從 App 找到目標 pod。
 
-    約定（由 app-reconciler 落地，見設計文件 §4）：
-    - namespace：每租戶一個 namespace（``tenant-<tenant_id>``）
+    約定（WORKPKG-BZ8 統一）：
+    - namespace：**一律以 DB 的 ``tenant.namespace`` 為準**（source of
+      truth；``create_tenant`` 落地 ``t-<username>``）。僅當 App 身上
+      拿不到 tenant（未加载／detached）时，才退回旧式
+      ``tenant-<tenant_id>`` 推导值作为 legacy fallback。
     - labels：``hwyuan.uk/app-id: <app.id>``
     """
 
@@ -30,11 +33,47 @@ class PodSelector:
     labels: dict[str, str]
 
 
+def _tenant_namespace(app: App) -> str | None:
+    """安全读取 ``app.tenant.namespace``；拿不到时回 None（不抛错）。"""
+    try:
+        tenant = getattr(app, "tenant", None)
+        namespace = getattr(tenant, "namespace", None) if tenant is not None else None
+    except Exception:  # pragma: no cover - detached instance lazy-load 異常
+        return None
+    return namespace or None
+
+
 def pod_selector_for(app: App) -> PodSelector:
+    namespace = _tenant_namespace(app) or f"tenant-{app.tenant_id}"
     return PodSelector(
-        namespace=f"tenant-{app.tenant_id}",
+        namespace=namespace,
         labels={"hwyuan.uk/app-id": app.id},
     )
+
+
+#: ArgoCD／Helm 標準 instance label（工作包 BR1：通用 fallback 比對鍵）。
+INSTANCE_LABEL = "app.kubernetes.io/instance"
+
+
+def instance_label_value(app: App) -> str | None:
+    """工作包 BR1：App 應有的 ``app.kubernetes.io/instance`` label 值。
+
+    ArgoCD／Helm release 命名約定為 ``<tenant.username>--<app.name>``（與
+    ``app_reconciler.application_name()`` 一致）。ArgoCD 部署的
+    generic-app chart 沒有 ``hwyuan.uk/app-id`` label，但 Helm 一定带
+    instance label，因此這個值可作為 pod／deployment 比對的通用 fallback
+    鍵（不依赖任何特定應用）。缺 tenant 或 name 時回傳 None（呼叫端
+    保持舊行為）。
+    """
+    try:
+        tenant = getattr(app, "tenant", None)
+        username = getattr(tenant, "username", None) if tenant is not None else None
+    except Exception:  # pragma: no cover - detached instance lazy-load 異常
+        username = None
+    name = getattr(app, "name", None)
+    if username and name:
+        return f"{username}--{name}"
+    return None
 
 
 @dataclass
@@ -147,7 +186,10 @@ class KubectlCommandError(RuntimeError):
 
 
 def build_kubectl_logs_command(
-    app: App, request: LogStreamRequest, kubectl_bin: str = "kubectl"
+    app: App,
+    request: LogStreamRequest,
+    kubectl_bin: str = "kubectl",
+    pod_name: str | None = None,
 ) -> list[str]:
     """組裝 ``kubectl logs`` 指令（設計文件 §3.3 的落地形式）。
 
@@ -157,6 +199,10 @@ def build_kubectl_logs_command(
       確保只讀自己租戶的 pod。
     - ``--tail``、``-f``（follow）、``--since-time``、``-c``（container）。
     - ``--timestamps`` 讓每行帶 RFC3339 前綴，供 LogFrame.timestamp 使用。
+    - 工作包 BR1：``pod_name`` 給定時直接以 pod 名稱定位（streamer 已用與
+      terminal／attach 相同的 ``select_pod`` 規則解析出目標；ArgoCD 部署的
+      pod 没有 ``hwyuan.uk/app-id`` label，label selector 会命中 0 個 pod
+      导致日誌永遠为空）。未給定時保持舊行為（label selector）。
     """
     sel = pod_selector_for(app)
     # 工作包 V1：真部署建在租戶 ns（``t-<username>``；direct_deploy／tenants），
@@ -165,17 +211,29 @@ def build_kubectl_logs_command(
     from app.services.k8s_exec_real import resolve_namespace
 
     namespace = resolve_namespace(app)
-    label_selector = ",".join(f"{k}={v}" for k, v in sel.labels.items())
-    cmd = [
-        kubectl_bin,
-        "logs",
-        "-n",
-        namespace,
-        "-l",
-        label_selector,
-        f"--tail={max(1, request.tail)}",
-        "--timestamps",
-    ]
+    if pod_name:
+        # 工作包 BR1：pod 名稱直接定位（不用 label selector）。
+        cmd = [
+            kubectl_bin,
+            "logs",
+            pod_name,
+            "-n",
+            namespace,
+            f"--tail={max(1, request.tail)}",
+            "--timestamps",
+        ]
+    else:
+        label_selector = ",".join(f"{k}={v}" for k, v in sel.labels.items())
+        cmd = [
+            kubectl_bin,
+            "logs",
+            "-n",
+            namespace,
+            "-l",
+            label_selector,
+            f"--tail={max(1, request.tail)}",
+            "--timestamps",
+        ]
     if request.follow:
         cmd.append("-f")
     if request.since:
@@ -197,14 +255,27 @@ class KubectlLogStreamer:
       如何回報；骨架先不引入新 close code）。
     """
 
-    def __init__(self, runner=None, kubectl_bin: str = "kubectl") -> None:
+    def __init__(self, runner=None, kubectl_bin: str = "kubectl", pod_resolver=None) -> None:
         self._runner = runner or _subprocess_runner
         self._kubectl_bin = kubectl_bin
+        # 工作包 BR1：可選 async resolver（app → pod 名稱）。給定時日誌以
+        # pod 名稱直接定位（與 terminal／attach 的 select_pod 同規則，含
+        # ArgoCD instance label fallback）；None 或解析失敗時退化為 label
+        # selector（舊行為，向後相容）。
+        self._pod_resolver = pod_resolver
 
     async def stream(
         self, app: App, request: LogStreamRequest
     ) -> AsyncIterator[LogFrame]:
-        cmd = build_kubectl_logs_command(app, request, self._kubectl_bin)
+        pod_name: str | None = None
+        if self._pod_resolver is not None:
+            try:
+                pod_name = await self._pod_resolver(app)
+            except Exception:  # pragma: no cover - 解析失敗退化 label selector
+                pod_name = None
+        cmd = build_kubectl_logs_command(
+            app, request, self._kubectl_bin, pod_name=pod_name
+        )
         async for raw_line in self._runner(cmd):
             line = raw_line.decode("utf-8", errors="replace").rstrip("\n")
             if not line:
@@ -247,11 +318,30 @@ async def _subprocess_runner(argv: list[str]):
 
 def get_log_streamer() -> LogStreamer:
     """Factory：``K8S_LOG_BACKEND=kubectl`` 時回傳 KubectlLogStreamer，
-    否則（預設）回傳 MockLogStreamer；router 協定不變。"""
+    否則（預設）回傳 MockLogStreamer；router 協定不變。
+
+    工作包 BR1：kubectl backend 同时接上 pod 名稱解析器（與 terminal／
+    attach 共用 ``select_pod`` 規則），使 ArgoCD 部署（无 ``hwyuan.uk/
+    app-id`` label）的日誌也能以 pod 名稱定位；``K8S_EXEC_BACKEND`` 為 mock
+    時解析器回傳 None → 保持舊 label selector 行為。
+    """
     backend = os.environ.get("K8S_LOG_BACKEND", "mock").lower()
     if backend == "kubectl":
-        return KubectlLogStreamer()
+        return KubectlLogStreamer(pod_resolver=_real_pod_name_resolver)
     return MockLogStreamer()
+
+
+async def _real_pod_name_resolver(app: App) -> str | None:
+    """工作包 BR1：用與 terminal／attach 相同的 ``select_pod`` 規則解析日誌目標 pod。
+
+    ``K8S_EXEC_BACKEND`` 非 ``kubernetes``（mock／未接線）時回傳 None，
+    ``build_kubectl_logs_command`` 据此退化為 label selector（舊行為）。
+    """
+    client = get_exec_client()
+    resolve = getattr(client, "resolve_app_pod", None)
+    if resolve is None:
+        return None
+    return await resolve(app)
 
 
 # ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { AppUrl, Notice } from '@/components/ui';
 import {
   buildCognitoLoginUrl,
   clearAuthToken,
@@ -17,17 +18,8 @@ import {
 } from '@/lib/auth';
 
 /**
- * Cognito 登入頁（任務 1.41；WORKPKG-RO 2026-12-17 改寫）。
- *
- * - 已設定 NEXT_PUBLIC_COGNITO_DOMAIN／CLIENT_ID：「使用 Cognito 登入」導向
- *   Hosted UI（Authorization Code + PKCE，response_type=code）；Cognito 回呼
- *   /login 帶 ?code=***&state=…，本頁核對 state 後 POST /oauth2/token
- *   （帶 code_verifier）換 id_token，存入 sessionStorage('hwyuan_id_token')，
- *   再導向來源頁——**token 不再出現在 URL**（舊 implicit flow 放在 fragment）。
- *   營運者帳號的 MFA 由 Cognito Hosted UI 強制（使用者池設定），前端不另行處理。
- * - 未設定（本地開發）：提供「開發模式」手動貼上 token 的欄位
- *   （後端 APP_ENV != production 時也接受 X-Test-Sub，見 backend/app/auth.py）。
- * - 已登入時顯示帳號資訊與登出按鈕。
+ * 登入：Cognito Hosted UI（Authorization Code＋PKCE）。回呼帶 ?code 時換 id_token 存入 sessionStorage，
+ * token 不出現在網址。未設定 NEXT_PUBLIC_COGNITO_* 時（本地開發）提供手動貼上 JWT 的開發模式。
  */
 export default function LoginPage() {
   const router = useRouter();
@@ -62,17 +54,17 @@ export default function LoginPage() {
       if (oauthError) {
         if (cancelled) return;
         setNoticeOk(false);
-        setNotice(`Cognito 登入失敗：${params.get('error_description') ?? oauthError}`);
+        setNotice(`登入失敗：${params.get('error_description') ?? oauthError}`);
         return;
       }
       if (code) {
-        setNotice('正在以授權碼換取 token…');
+        setNotice('登入中…');
         try {
           const token = await exchangeCodeForToken(code, state);
           if (cancelled) return;
           const claims = decodeJwtPayload(token);
           setNoticeOk(true);
-          setNotice(`✓ 登入成功（${displayNameFromClaims(claims)}），正在前往主畫面…`);
+          setNotice('登入成功，正在前往商店…');
           setLoggedIn(true);
           setUserLabel(displayNameFromClaims(claims));
           setOperatorLabel(isOperator(claims));
@@ -81,7 +73,7 @@ export default function LoginPage() {
         } catch (e) {
           if (cancelled) return;
           setNoticeOk(false);
-          setNotice(e instanceof Error ? e.message : '授權碼換取 token 失敗');
+          setNotice(e instanceof Error ? e.message : '登入失敗，請再試一次。');
           return;
         }
       }
@@ -102,7 +94,7 @@ export default function LoginPage() {
       window.location.assign(url);
     } catch (e) {
       setNoticeOk(false);
-      setNotice(e instanceof Error ? e.message : '無法組出 Cognito 登入網址');
+      setNotice(e instanceof Error ? e.message : '無法前往登入頁，請稍後再試。');
     }
   }
 
@@ -111,18 +103,18 @@ export default function LoginPage() {
     const token = devToken.trim();
     if (!token) {
       setNoticeOk(false);
-      setNotice('請貼上 token');
+      setNotice('請貼上 token。');
       return;
     }
     const claims = decodeJwtPayload(token);
     if (!claims) {
       setNoticeOk(false);
-      setNotice('token 格式無法解析（應為 JWT：xxx.yyy.zzz）');
+      setNotice('這不是有效的 JWT。');
       return;
     }
     saveAuthToken(token);
     setNoticeOk(true);
-    setNotice(`✓ 已存入 token（${displayNameFromClaims(claims)}）`);
+    setNotice(`已用 ${displayNameFromClaims(claims)} 登入。`);
     setLoggedIn(true);
     setUserLabel(displayNameFromClaims(claims));
     setOperatorLabel(isOperator(claims));
@@ -133,85 +125,92 @@ export default function LoginPage() {
     setLoggedIn(false);
     setUserLabel(null);
     setNoticeOk(false);
-    setNotice('已登出（token 已清除）');
+    setNotice('已登出。');
   }
 
   return (
-    <main className="login-shell">
-      <div className="login-card rise">
-        <h1>登入 hwyuan</h1>
-        <p className="lede">
-          {cognitoReady
-            ? `Cognito Hosted UI（${cfg?.domain}）；營運者帳號於 Hosted UI 強制 MFA。註冊僅限 @asia.edu.tw／@live.asia.edu.tw 邮箱（其他域名会被拒）。`
-            : '尚未設定 Cognito（NEXT_PUBLIC_COGNITO_DOMAIN／NEXT_PUBLIC_COGNITO_CLIENT_ID）；可使用下方開發模式。註冊僅限 @asia.edu.tw／@live.asia.edu.tw 邮箱。'}
+    <main className="login">
+      <section className="login__intro">
+        <Link href="/" className="brand">
+          hwyuan<span className="brand__sub">console</span>
+        </Link>
+        <h1>
+          <span className="phrase">部署任何 Docker 映像，</span>
+          <span className="phrase">拿到自己的網址。</span>
+        </h1>
+        <AppUrl host="blog-wai.apps.hwyuan.uk" appName="blog" linked={false} />
+        <p className="muted">
+          從商店選範本、貼上映像，或上傳 docker-compose.yml。
+          <a href="https://www.hwyuan.uk" target="_blank" rel="noreferrer">
+            了解平台
+          </a>
         </p>
+      </section>
 
-        {mounted && loggedIn && (
-          <div style={{ marginBottom: 20 }}>
-            <p style={{ marginBottom: 8 }}>
-              已登入：<strong>{userLabel}</strong>
-              {operatorLabel && (
-                <span style={{ marginLeft: 8, fontSize: 'var(--step-caption)', color: 'var(--muted)' }}>
-                  （營運者）
-                </span>
-              )}
+      <section className="login__form rise">
+        <h2>登入</h2>
+        {mounted && loggedIn ? (
+          <div className="stack">
+            <p>
+              目前登入：<strong>{userLabel}</strong>
+              {operatorLabel && <> <span className="tag">營運者</span></>}
             </p>
-            <p style={{ display: 'flex', gap: 12, margin: 0 }}>
-              <button type="button" className="btn" style={{ flex: 1 }} onClick={() => router.push('/')}>
-                前往主畫面
+            <div className="form-actions">
+              <button type="button" className="btn" onClick={() => router.push('/')}>
+                前往商店
               </button>
-              <button type="button" className="btn btn--ghost" onClick={handleLogout}>
+              {operatorLabel && (
+                <button type="button" className="btn btn--quiet" onClick={() => router.push('/admin')}>
+                  營運後台
+                </button>
+              )}
+              <button type="button" className="btn btn--quiet" onClick={handleLogout}>
                 登出
               </button>
-            </p>
+            </div>
           </div>
-        )}
+        ) : (
+          mounted && (
+            <div className="stack">
+              {cognitoReady ? (
+                <>
+                  <p className="muted">使用 @asia.edu.tw 或 @live.asia.edu.tw 信箱登入；還沒有帳號的話，可以在下一頁註冊。</p>
+                  <button type="button" className="btn" onClick={handleCognitoLogin}>
+                    用學校信箱登入
+                  </button>
+                  <p className="caption muted">營運人員登入時需要多重驗證。</p>
+                </>
+              ) : (
+                <Notice tone="warn">這個環境還沒設定登入服務，只能用下方的開發模式。</Notice>
+              )}
 
-        {mounted && !loggedIn && (
-          <>
-            {cognitoReady && (
-              <button
-                type="button"
-                className="btn"
-                style={{ width: '100%', marginBottom: 20 }}
-                onClick={handleCognitoLogin}
-              >
-                使用 Cognito 登入
-              </button>
-            )}
-
-            <form onSubmit={handleDevTokenSubmit}>
-              <label style={{ display: 'block', marginBottom: 6 }}>
-                開發模式：手動貼上 JWT token
-              </label>
-              <textarea
-                value={devToken}
-                onChange={(e) => setDevToken(e.target.value)}
-                rows={3}
-                placeholder="eyJhbGciOi…"
-                style={{ width: '100%' }}
-              />
-              <button type="submit" className="btn btn--ghost" style={{ width: '100%', marginTop: 10 }}>
-                存入 token
-              </button>
-              <p style={{ marginTop: 8, fontSize: 'var(--step-caption)', color: 'var(--muted)' }}>
-                token 存入 sessionStorage('hwyuan_id_token')（分頁關閉即清除），所有 /v1/*
-                呼叫與 SSE 串流自動帶上 Authorization: *** getAuthToken()）。
-              </p>
-            </form>
-          </>
+              {!cognitoReady && (
+                <form className="stack--tight" onSubmit={handleDevTokenSubmit}>
+                  <label htmlFor="dev-token" className="field__label">
+                    開發模式：貼上 JWT
+                  </label>
+                  <textarea id="dev-token" value={devToken} onChange={(e) => setDevToken(e.target.value)} rows={3} placeholder="eyJhbGciOi…" />
+                  <div className="form-actions">
+                    <button type="submit" className="btn btn--ghost">
+                      登入
+                    </button>
+                  </div>
+                  <p className="caption muted">token 只存在這個分頁，關閉分頁就會清除。</p>
+                </form>
+              )}
+            </div>
+          )
         )}
 
         {notice && (
-          <p className={`notice${noticeOk ? ' notice--ok' : ' notice--err'}`} style={{ marginTop: 16 }}>
-            {notice}
-          </p>
+          <div className="mt">
+            <Notice tone={noticeOk ? 'ok' : 'err'}>{notice}</Notice>
+          </div>
         )}
-        <p style={{ marginTop: 20, fontSize: 'var(--step-caption)', color: 'var(--muted)' }}>
-          尚未有帳號？租戶由營運側建立。
-          <Link href="/" style={{ marginLeft: 6 }}>回商店頁</Link>
+        <p className="caption muted mt">
+          <Link href="/">先逛逛商店</Link>
         </p>
-      </div>
+      </section>
     </main>
   );
 }

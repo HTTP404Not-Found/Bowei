@@ -3,121 +3,19 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import AppShell from '@/components/AppShell';
-import {
-  ApiError,
-  fetchApps,
-  fetchMyTenant,
-  startPhoneVerification,
-  verifyPhoneCode,
-  submitAbuseReport,
-  type ApiApp,
-  type ApiTenantMe,
-} from '@/lib/api';
+import { Notice, PageHead } from '@/components/ui';
+import { fetchApps, submitAbuseReport, type ApiApp } from '@/lib/api';
 
 /**
- * 公開檢舉表單（任務 1.49／工作包 IM）。
- *
- * - 送達 ``POST /v1/abuse/reports``（後端公開端點，不需登入；
- *   登入時可從自己的應用清單揀選被檢舉對象，或手填 application id）。
- * - 信任分級徽章：``GET /v1/tenants/me`` 的 ``trust_level``
- *   （namespace 信任標簽 ``hwyuan.trust-level`` 的同源显示，1.19a 連動）。
- * - 送出成功後顯示受理編號（report id）與 status=open。
+ * 公開檢舉表單：POST /v1/abuse/reports（不需登入）。
+ * 登入時可從自己的應用清單挑選；也可以直接填應用網址或 ID。
  */
-
-const TRUST_LABEL: Record<ApiTenantMe['trust_level'], { text: string; color: string; bg: string }> = {
-  new: { text: '新帳號（new）', color: 'var(--ink)', bg: 'var(--mist)' },
-  standard: { text: '標準（standard）', color: 'var(--link-dark)', bg: 'var(--mist)' },
-  trusted: { text: '可信（trusted）', color: 'var(--ok)', bg: 'var(--mist)' },
-};
 
 type FormState = 'idle' | 'sending' | 'done' | 'error';
-
-/**
- * 2.3（工作包 IZ）手機驗證面板：
- * POST /v1/account/verification/phone/start → 輸入 OTP → phone/verify。
- * skeleton：後端 delivery="mock"，**不真送 SMS**（驗證碼僅存後端測試日誌）。
- * 成功後 TrustLevel 由 new 升 standard。
- */
-function PhoneVerificationPanel() {
-  const [phone, setPhone] = useState('');
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [started, setStarted] = useState(false);
-
-  async function handleStart(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await startPhoneVerification(phone.trim());
-      setStarted(true);
-      setMsg({ ok: true, text: `已發起驗證（${r.phone}，${r.expires_in_seconds} 秒內有效；delivery=${r.delivery}，skeleton 不真送 SMS）。` });
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof ApiError ? err.message : '發起驗證失敗' });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleVerify(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await verifyPhoneCode(code.trim());
-      setMsg({ ok: r.verified, text: r.verified ? '驗證成功：信任分級已升級（new → standard）。' : '驗證未通過。' });
-      if (r.verified) setStarted(false);
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof ApiError ? err.message : '驗證失敗' });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section style={{ background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 14, marginBottom: 16 }}>
-      <h2 style={{ margin: '0 0 6px', fontSize: 15 }}>手機驗證（提升信任分級）</h2>
-      {!started ? (
-        <form onSubmit={handleStart} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <input
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="+8869xxxxxxxx"
-            required
-            minLength={8}
-            maxLength={20}
-            style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 6 }}
-          />
-          <button type="submit" disabled={busy} style={{ border: 'none', borderRadius: 'var(--radius)', background: 'var(--link)', color: 'var(--paper)', padding: '6px 14px', cursor: 'pointer', fontWeight: 600 }}>
-            {busy ? '處理中…' : '取得驗證碼'}
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleVerify} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <input
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="6 位數驗證碼"
-            required
-            style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 6, width: 140 }}
-          />
-          <button type="submit" disabled={busy} style={{ border: 'none', borderRadius: 'var(--radius)', background: 'var(--ok)', color: 'var(--paper)', padding: '6px 14px', cursor: 'pointer', fontWeight: 600 }}>
-            {busy ? '驗證中…' : '送出驗證碼'}
-          </button>
-        </form>
-      )}
-      {msg && (
-        <p style={{ fontSize: 13, margin: '8px 0 0', color: msg.ok ? 'var(--ok)' : 'var(--ink)' }}>{msg.text}</p>
-      )}
-    </section>
-  );
-}
 
 function ReportForm() {
   const searchParams = useSearchParams();
   const [apps, setApps] = useState<ApiApp[]>([]);
-  const [tenant, setTenant] = useState<ApiTenantMe | null>(null);
   const [targetAppId, setTargetAppId] = useState<string>(searchParams.get('app') ?? '');
   const [reason, setReason] = useState<string>('');
   const [contact, setContact] = useState<string>('');
@@ -125,14 +23,10 @@ function ReportForm() {
   const [reportId, setReportId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // 登入時載入自己的應用清單與信任分級（未登入 401 → 静默跳過，表單仍可用）
   useEffect(() => {
     fetchApps()
       .then(setApps)
       .catch(() => setApps([]));
-    fetchMyTenant()
-      .then(setTenant)
-      .catch(() => setTenant(null));
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -148,159 +42,110 @@ function ReportForm() {
       setReportId(report.id);
       setState('done');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '送出失敗，請稍後再試');
+      setError(err instanceof Error ? err.message : '送出失敗，請稍後再試。');
       setState('error');
     }
   }
 
-  const trust = tenant ? TRUST_LABEL[tenant.trust_level] : null;
+  const ownApp = apps.some((a) => a.id === targetAppId);
 
   return (
     <AppShell>
-      <div style={{ maxWidth: 640 }}>
-        <h1 style={{ marginBottom: 4 }}>檢舉濫用</h1>
-        <p style={{ color: 'var(--muted)', fontSize: 14, marginTop: 0 }}>
-          本表單直接送達後端公開檢舉入口（POST /v1/abuse/reports），不需登入。
-          處理紀錄會寫入營運 audit log；重大案件請另附 email 至 abuse@hwyuan.uk。
-        </p>
+      <PageHead
+        title="檢舉濫用"
+        lead="發現平台上的應用在挖礦、掃描、寄垃圾信或放違法內容？告訴我們。不需要登入。"
+      />
 
-        {trust && (
-          <p style={{ fontSize: 13 }}>
-            你的信任分級：
-            <span
-              title={`namespace 標籤 hwyuan.trust-level=${tenant!.trust_level}（GET /v1/tenants/me）`}
-              style={{
-                color: trust.color,
-                background: trust.bg,
-                borderRadius: 'var(--radius)',
-                padding: '2px 10px',
-                marginLeft: 6,
-                fontWeight: 600,
-              }}
-            >
-              {trust.text}
-            </span>
-          </p>
-        )}
-
-        {/* 2.3（工作包 IZ）：手機驗證 skeleton UI — 登入時顯示 */}
-        {tenant && <PhoneVerificationPanel />}
-
+      <div className="split">
         {state === 'done' ? (
-          <section
-            style={{
-              background: 'var(--mist)',
-              border: '1px solid var(--rule)',
-              borderRadius: 'var(--radius)',
-              padding: 16,
-            }}
-          >
-            <h2 style={{ marginTop: 0, color: 'var(--ok)' }}>已受理</h2>
-            <p style={{ fontSize: 14 }}>
-              檢舉编号：<code>{reportId}</code>（status：open）。營運 Team 會依
-              P1–P3 時限處理；可在 email 收據追 Progress。
+          <div className="panel stack">
+            <h2>已收到你的檢舉</h2>
+            <p>
+              受理編號 <span className="mono">{reportId}</span>。營運人員會依嚴重程度處理；留了 Email 的話，處理進度會寄給你。
             </p>
-            <button
-              onClick={() => {
-                setState('idle');
-                setReason('');
-                setContact('');
-                setTargetAppId('');
-                setReportId(null);
-              }}
-              style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', background: 'var(--paper)', padding: '6px 12px', cursor: 'pointer' }}
-            >
-              填寫另一筆檢舉
-            </button>
-          </section>
-        ) : (
-          <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 14 }}>
-              被檢舉應用（可選）
-              <select
-                value={targetAppId}
-                onChange={(e) => setTargetAppId(e.target.value)}
-                style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 8 }}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => {
+                  setState('idle');
+                  setReason('');
+                  setContact('');
+                  setTargetAppId('');
+                  setReportId(null);
+                }}
               >
-                <option value="">— 不指定／其他租戶的應用 —</option>
-                {apps.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}（{a.image}）
-                  </option>
-                ))}
-              </select>
-              <span style={{ color: 'var(--muted)', fontSize: 12 }}>
-                清單来自 GET /v1/apps（需登入）；也可在下方直接填 application id。
-              </span>
-            </label>
-
-            <label style={{ display: 'grid', gap: 4, fontSize: 14 }}>
-              Application id（進階，可選）
+                再填一筆
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form className="stack" onSubmit={handleSubmit}>
+            {apps.length > 0 && (
+              <div className="field">
+                <label htmlFor="own-app">從我的應用選擇</label>
+                <select id="own-app" value={ownApp ? targetAppId : ''} onChange={(e) => setTargetAppId(e.target.value)}>
+                  <option value="">不是我的應用</option>
+                  {apps.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="target">被檢舉的應用 ID</label>
               <input
+                id="target"
+                className="mono"
                 value={targetAppId}
                 onChange={(e) => setTargetAppId(e.target.value)}
-                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 8 }}
+                placeholder="不知道可以留空，在下方描述網址"
+                spellCheck={false}
               />
-            </label>
-
-            <label style={{ display: 'grid', gap: 4, fontSize: 14 }}>
-              檢舉理由（必填，最多 4000 字）
+            </div>
+            <div className="field">
+              <label htmlFor="reason">發生了什麼</label>
               <textarea
+                id="reason"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 required
                 maxLength={4000}
-                rows={5}
-                placeholder="請描述濫用行為（挖礦、掃描、Spam、 illegal content 等）与發生時間…"
-                style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 8 }}
+                rows={6}
+                placeholder="例如：https://xxx.apps.hwyuan.uk 在 12 月 17 日 14:00 左右大量掃描我的伺服器。"
               />
-            </label>
-
-            <label style={{ display: 'grid', gap: 4, fontSize: 14 }}>
-              聯絡方式（可選，email）
-              <input
-                value={contact}
-                onChange={(e) => setContact(e.target.value)}
-                type="email"
-                placeholder="you@example.com"
-                style={{ border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 8 }}
-              />
-            </label>
-
-            {state === 'error' && (
-              <p style={{ color: 'var(--ink)', background: 'var(--mist)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 10, fontSize: 13 }}>
-                {error}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={state === 'sending' || reason.trim().length === 0}
-              style={{
-                justifySelf: 'start',
-                border: 'none',
-                borderRadius: 'var(--radius)',
-                background: state === 'sending' || reason.trim().length === 0 ? 'var(--muted)' : 'var(--link)',
-                color: 'var(--paper)',
-                padding: '8px 20px',
-                cursor: state === 'sending' || reason.trim().length === 0 ? 'not-allowed' : 'pointer',
-                fontWeight: 600,
-              }}
-            >
-              {state === 'sending' ? '送出中…' : '送出檢舉'}
-            </button>
+              <span className="field__hint">{reason.length}／4000 字。請盡量附上網址與時間。</span>
+            </div>
+            <div className="field">
+              <label htmlFor="contact">你的 Email（選填）</label>
+              <input id="contact" value={contact} onChange={(e) => setContact(e.target.value)} type="email" placeholder="you@example.com" />
+            </div>
+            {state === 'error' && <Notice tone="err">{error}</Notice>}
+            <div className="form-actions">
+              <button type="submit" className="btn" disabled={state === 'sending' || reason.trim().length === 0}>
+                {state === 'sending' ? '送出中…' : '送出檢舉'}
+              </button>
+            </div>
           </form>
         )}
+
+        <aside className="panel stack--tight">
+          <h3>處理方式</h3>
+          <p className="caption muted">確認屬實的應用會被暫停，帳號可能被停用。</p>
+          <p className="caption muted">
+            緊急或重大的案件，也可以直接寄信到 <a href="mailto:abuse@hwyuan.uk">abuse@hwyuan.uk</a>。
+          </p>
+        </aside>
       </div>
     </AppShell>
   );
 }
 
 export default function ReportPage() {
-  // Next 15：useSearchParams() 必須包在 Suspense boundary（ prerender 需求）
   return (
-    <Suspense fallback={<div style={{ padding: 24 }}>載入中…</div>}>
+    <Suspense fallback={<p className="loading wrap">載入中…</p>}>
       <ReportForm />
     </Suspense>
   );

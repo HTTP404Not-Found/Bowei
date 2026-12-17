@@ -1,3 +1,10 @@
+> ⚠ **≡ ARCHIVE（BZ6 標記，2026-12-17）——本樹已封存，勿再 commit／修改。**
+> 真值在 `/home/ubuntu/hwyuan/hwyuan-gitops/`（git remote：GitHub `HTTP404Not-Found/hwyuan-gitops`，private repo；
+> Argo CD 以唯讀 deploy key Secret `argocd/repo-hwyuan-gitops-github` 透過 ssh:// 讀取）。
+> 集群內 `git://git-source.git-source.svc.cluster.local:9418/` git-daemon repo 亦已凍結為 archive
+> （僅繼續服務舊 `ua9-wave.git`，與本 tree 無關）。
+> 歷史比對：本 tree 相對真值落後／分歧（see docs/WORKPKG-BZ6.md in 真值 tree）。
+
 # hwyuan-gitops
 
 hwyuan 平台的 Argo CD GitOps 骨架與准入政策（Kyverno／VAP）YAML。

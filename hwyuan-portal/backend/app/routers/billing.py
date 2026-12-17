@@ -1,13 +1,17 @@
 """Billing endpoints.
 
 - ``GET  /v1/billing/balance``   錢包餘額（既有）。
-- ``POST /v1/billing/topup``     直接入帳 stub（既有；正式路徑走 checkout＋webhook）。
 - ``POST /v1/billing/checkout``  建立儲值結帳（工作包 Z／1.47）：回傳
   ``checkout_url``，前端導向服務商結帳頁。
 - ``POST /v1/billing/webhook``   服務商回呼（**公開端點**，驗章在服務層）：
   入帳＋冪等；失敗寫 ``billing.webhook_failed`` AuditLog 回 400。
 - ``POST /v1/billing/refund``    退款（工作包 Z／1.47）：自錢包扣除＋
   ``billing.refund_processed`` AuditLog。
+
+WORKPKG-BZ2（P0）：``POST /v1/billing/topup`` 直接入帳 stub **已删除**——
+任何持有效租戶 token 的呼叫者可任意金額入帳（schema 仅限 ≥1、無上限），
+属金流偽造面。正式入帳路徑為 checkout＋webhook（服務商驗章）；本路由
+删除後請求一律 404（路由不存在）。
 
 Provider 注入：``app.services.payments.set_payment_provider``；預設
 ``MockProvider``（沙箱模擬，不接真實廠商——服務商選擇保留給使用者決定）。
@@ -24,7 +28,6 @@ from app.schemas import (
     CheckoutRequest,
     RefundOut,
     RefundRequest,
-    TopupRequest,
     WebhookOut,
     WebhookRequest,
 )
@@ -50,18 +53,8 @@ def get_balance(principal: CurrentPrincipal, db: Session = Depends(get_db)):
     )
 
 
-@router.post("/topup", response_model=BalanceOut)
-def topup(body: TopupRequest, principal: CurrentPrincipal, db: Session = Depends(get_db)):
-    """Stub: real top-up goes through the payment provider."""
-    tenant = _tenant_for(principal, db)
-    tenant.wallet.balance_cents += body.amount_cents
-    db.commit()
-    db.refresh(tenant.wallet)
-    return BalanceOut(
-        tenant_id=tenant.id,
-        balance_cents=tenant.wallet.balance_cents,
-        low_balance_alert_cents=tenant.wallet.low_balance_alert_cents,
-    )
+# WORKPKG-BZ2（P0）：POST /v1/billing/topup 已删除（任意金額直接入帳 stub，
+# 金流偽造面）。不入帳路徑：checkout（建立結帳）→ webhook（服務商驗章入帳）。
 
 
 @router.post("/checkout", response_model=CheckoutOut)

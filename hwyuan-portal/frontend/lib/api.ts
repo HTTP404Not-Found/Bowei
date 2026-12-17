@@ -489,6 +489,18 @@ export function fetchRegistries(token?: string): Promise<ApiRegistry[]> {
   return request<ApiRegistry[]>('/v1/registries', { headers: authHeaders(token) });
 }
 
+/** POST /v1/registries — 新增私有 registry（secret_ref 先留空，之後以 PUT credentials 寫入憑證）。 */
+export function createRegistry(
+  body: { name: string; registry_host: string; secret_ref?: string },
+  token?: string,
+): Promise<ApiRegistry> {
+  return request<ApiRegistry>('/v1/registries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(authHeaders(token) ?? {}) },
+    body: JSON.stringify({ secret_ref: '', ...body }),
+  });
+}
+
 // ---------- Apps：建立／更新／刪除／預覽（backend/app/routers/apps.py） ----------
 
 /** 對應 schemas.AppCreate。 */
@@ -502,6 +514,11 @@ export interface AppCreatePayload {
     env?: Record<string, string>;
     volumes?: string[];
     command?: string[] | null;
+    /** WORKPKG-CW1: 保持終端開關（等同 docker run -it）→ 後端映射 chart
+     * stdin／tty；副本固定 1、停用自動擴縮、不自動補 80 埠。 */
+    stdin?: boolean;
+    tty?: boolean;
+    args?: string[] | null;
     /** WORKPKG-BQ1: 精靈所選主埠（須在 ports 內且非 SSH；後端通用規則兜底）。 */
     primary_port?: number | null;
   };
@@ -708,8 +725,10 @@ export interface ApiAppRestart {
   restart_count: number;
   restarted_at: string;
   synced: boolean;
+  pending?: boolean;  // CH1：真集群重启改 202 非同步，背景 worker 完成后写结果
   cluster: {
     method: 'rollout-restart' | 'delete-pod';
+    pending?: boolean;
     deployment: string | null;
     pods_before: Array<{ name: string; uid: string; phase: string; owned: boolean }>;
     pods_after: Array<{ name: string; uid: string; phase: string; owned: boolean }>;
@@ -728,6 +747,23 @@ export function restartApp(appId: string, token?: string): Promise<ApiAppRestart
     method: 'POST',
     headers: authHeaders(token),
   });
+}
+
+/** CH1：应用事件 history 列（后端 AuditLog 映射；事件区 seeding 用）。 */
+export interface ApiAppEventRow {
+  id: string;
+  time: string;
+  type: string;
+  detail: string;
+}
+
+/** CH1：拉取应用事件 history（真来源＝后端 AuditLog），事件区开启时 seeding。 */
+export async function fetchAppEvents(appId: string, token?: string): Promise<ApiAppEventRow[]> {
+  const data = await request<ApiAppEventRow[]>(
+    `/v1/apps/${encodeURIComponent(appId)}/events`,
+    { headers: authHeaders(token) },
+  );
+  return Array.isArray(data) ? data : [];
 }
 
 /** 對應 schemas.JobRunOut（detail 含 k8s{job,namespace,image,command} 與 result）。 */
@@ -819,12 +855,59 @@ export function fetchStack(stackId: string, token?: string): Promise<ApiStack> {
 }
 
 /** POST /v1/stacks — 建立堆疊。 */
-export function createStack(payload: StackCreatePayload, token?: string): Promise<ApiStack> {
-  return request<ApiStack>('/v1/stacks', {
+/** POST /v1/stacks — 建立堆疊（WORKPKG-BZ7：202 非同步部署，回 deployment 任務 id）。 */
+export function createStack(
+  payload: StackCreatePayload,
+  token?: string,
+): Promise<ApiStack & { deployment_id: string }> {
+  return request<ApiStack & { deployment_id: string }>('/v1/stacks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(authHeaders(token) ?? {}) },
     body: JSON.stringify(payload),
   });
+}
+
+
+/** POST /v1/stacks/{stack_id}:deploy — 重新部署（WORKPKG-BZ7：同 202＋task id 契約）。 */
+export function deployStack(
+  stackId: string,
+  token?: string,
+): Promise<ApiStack & { deployment_id: string }> {
+  return request<ApiStack & { deployment_id: string }>(
+    `/v1/stacks/${encodeURIComponent(stackId)}:deploy`,
+    { method: 'POST', headers: authHeaders(token) },
+  );
+}
+
+/** 對應 schemas.StackDeploymentOut（WORKPKG-BZ7 部署任務）。 */
+export interface ApiStackDeployment {
+  id: string;
+  stack_id: string;
+  status: string;
+  phase: string;
+  error: string;
+  services: {
+    name: string;
+    image: string;
+    application: string;
+    ports: number[];
+    status: string;
+    error: string;
+  }[];
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+/** GET /v1/stacks/{stack_id}/deployments — 部署任務歷史（新到舊，供輪詢）。 */
+export function fetchStackDeployments(
+  stackId: string,
+  token?: string,
+): Promise<ApiStackDeployment[]> {
+  return request<ApiStackDeployment[]>(
+    `/v1/stacks/${encodeURIComponent(stackId)}/deployments`,
+    { headers: authHeaders(token) },
+  );
 }
 
 /** DELETE /v1/stacks/{stack_id}；含持久化 volume 時需 confirm_persistent_volumes=true。 */
@@ -931,6 +1014,8 @@ export interface ApiBuild {
   image_name: string;
   status: string;
   image_digest: string | null;
+  /** 工作包 CU1：成功建置的完整 ECR 映像引用（含 digest 釘選）；其他狀態為 null。 */
+  image_uri?: string | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;

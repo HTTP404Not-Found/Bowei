@@ -1,56 +1,197 @@
-# 工作包 RG1：backend 真 k8s 後端所需 RBAC（logs／rebalance／exec）。
+# 工作包 BZ5：portal backend RBAC 收窄（最小權限原則）。
 #
-# 背景（docs/WORKPKG-RF2.md 發現②）：後端的 logs／rebalance 等叢集動作
-# 預設為 mock，需環境變數＋真後端才接線：
-#   - ``K8S_LOG_BACKEND=kubectl``       → ``kubectl logs`` 子程序（真 pod 日誌）
-#   - ``PORTAL_CLUSTER_BACKEND=kubectl`` → ``kubectl cordon/uncordon/drain``（rebalance）
-#   - ``K8S_EXEC_BACKEND=kubernetes``   → python kubernetes 套件（exec/attach，
-#     in-cluster ServiceAccount 認證，不依赖 kubectl binary）
+# 審查問題（BZ5 review）：backend SA 原持有近乎全叢集權限——任何 ns 的
+#   pod exec/attach/delete、nodes patch/update（cordon/uncordon/drain）、
+#   全集群 deployments/jobs/services/ingressroutes/applications CRUD。
+#   單點淪陷＝全集群接管。
 #
-# 權限對照（最小集合）：
-#   pods get/list        — pod 選取（label selector 找租戶 pod）、drain 列 pod
-#   pods/log get         — kubectl logs
-#   pods/exec create     — 網頁終端 exec
-#   pods/attach create   — attach 端點
-#   pods delete          — drain 的 eviction 被 PDB 擋下時的退回路徑
-#   nodes get/list/patch/update — cordon／uncordon（patch unschedulable）、get nodes
-#   policy evictions create + poddisruptionbudgets get/list — kubectl drain 驱逐流程
+# 收窄結果（本檔）：
+#   1. ClusterRole hwyuan-portal-backend 僅留「無法下放」的集群級最小集：
+#        namespaces get/list/create/patch — direct_deploy._ensure_namespace
+#          （建 ns 带 platform.hwyuan.uk/tenant 標籤）＋ trust_k8s.py
+#          strategic-merge-patch 下發 hwyuan.trust-level；namespace 為
+#          cluster-scoped 資源，無法用 per-ns Role 代勞。
+#        nodes get/list — node_sync（kubectl get nodes -o json）＋ admin
+#          節點清單；唯讀。
+#        metrics.k8s.io nodes get/list — node_sync kubectl top（WORKPKG-V3）。
+#        pods get/list — 跨 ns 唯讀：node_sync `kubectl get pods -A -o json`
+#          （用量統計）＋ admin.py per-node `kubectl get pods -A
+#          --field-selector=spec.nodeName=`。
+#   2. 租戶 ns 操作（pods delete/log/exec/attach、deployments、replicasets、
+#      jobs、services、ingressroutes）→ 每个租戶 ns 的 Role＋RoleBinding，
+#      由 Kyverno GeneratingPolicy `portal-tenant-rbac` 自動下發
+#      （policies/kyverno/portal-tenant-rbac.yaml；带 tenant 標籤的 ns 建立
+#      時觸發，generateExisting 回填現有 ns）。
+#   3. build-system ns（buildkit_executor/BG1：找 buildkitd pod＋exec 建建置）
+#      與 argocd ns（argocd_kubectl.py：Application CRUD，38 個 Application
+#      全在 argocd ns）→ 本檔內靜態 Role＋RoleBinding（ns 固定，非租戶 ns）。
+#   4. 節點操作拆出：ClusterRole hwyuan-portal-nodeops（nodes patch/update、
+#      policy evictions create、poddisruptionbudgets get/list）——**不绑定**
+#      backend SA。驗證目標：auth can-i --as=backend patch nodes → no。
+#      rebalance/cordon/uncordon/drain 端點在 owner 將此 CR 綁给專屬
+#      node-operator SA 前會回 502（cluster_executor ClusterCommandError，
+#      DB 不變，不影響其他功能）。
+#   5. 移除：secrets get/list（AA1 預留權限，無任何程式碼路徑讀 k8s Secret；
+#      :run-job 只把 pull secret 名稱寫入 imagePullSecrets 由 kubelet 拉取）。
+#      未來如需讀 Secret，於對應 ns 加 Role，不再回叢集級全開。
+#   6. 併發收編：V4 workaround ClusterRole `hwyuan-portal-backend-exec-get`
+#      （pods/exec get+create，label hwyuan.uk/managed-by=portal-v4-workaround）
+#      為手工建於集群、不在 git；BZ5 將 pods/exec get+create 收進正式規則
+#      （per-ns Role＋build-system Role）後即刪除該 workaround（集群清理，
+#      見 docs/WORKPKG-BZ5.md）。exec upgrade 以 verb=get 校驗（V4 實測：
+#      僅 create 時 403 cannot get pods/exec），故 get+create 必須同時授予。
+#   7. 工作包 CG1 修正：ClusterRole hwyuan-portal-backend ＋nodes/proxy get
+#      ——admin 控制節點頁（/v1/admin/control-plane）經 kubelet proxy 讀
+#      stats/summary 磁碟容量；BZ5 收窄清單漏此讀路徑（收窄前亦無，該
+#      端點一直 Forbidden），致前端「stats summary …: Forbidden」錯誤。
+#      最小唯讀：僅 get，無寫入、無其他 subresource。詳見 rules 內註解。
 #
-# 用 ClusterRole（非 Role）：租戶 namespace（``tenant-<id>``）動態建立、
-# node 是叢集資源，backend 需跨 ns 讀取。
+# 功能對照（BZ5 驗證清單 logs/terminal/restart/run-job/delete）：
+#   logs     → 租戶 ns Role: pods/log get
+#   terminal → 租戶 ns Role: pods/exec get+create、pods/attach get+create
+#   restart  → 租戶 ns Role: deployments get/list/watch/patch/update、
+#              replicasets get/list/watch、pods delete（無 Deployment 退路）
+#   run-job  → 租戶 ns Role: jobs get/list/watch/create/patch/update
+#   delete   → 租戶 ns Role: deployments delete、services delete、
+#              ingressroutes delete、pods delete
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: backend
   namespace: hwyuan-portal
 ---
+# 集群級 ClusterRole：仅留無法下放的 cluster-scoped／跨 ns 唯讀操作。
+# 租戶 ns 內的寫入操作全部不在此处（見上方 GeneratingPolicy 说明）。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: hwyuan-portal-backend
 rules:
+  # namespaces：_ensure_namespace 建 ns（带 tenant 標籤）＋ trust_k8s patch
+  # hwyuan.trust-level 標籤。cluster-scoped，無法下放 per-ns Role。
   - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "delete"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create"]
-  - apiGroups: [""]
-    resources: ["pods/attach"]
-    verbs: ["create"]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "create", "patch"]
+  # nodes 唯讀：node_sync 節點同步（get nodes -o json）＋ admin 節點清單。
+  # BZ5：patch/update（cordon/uncordon）拆至 hwyuan-portal-nodeops。
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get", "list", "patch", "update"]
+    verbs: ["get", "list", "watch"]
+  # --- 工作包 CG1：nodes/proxy get（節點 stats summary 唯讀）---
+  # control_plane.py（admin /v1/admin/control-plane 控制節點頁）以
+  # `kubectl get --raw /api/v1/nodes/<name>/proxy/stats/summary` 讀控制
+  # 節點磁碟容量（node.fs.capacityBytes → volume_gb）。BZ5 收窄時此讀
+  # 路徑未列入（收窄前版本亦無——該端點自建樹起即 Forbidden），後端如實
+  # 記 errors「stats summary …: kubectl 結束碼 1：Forbidden」。補回最小
+  # get：唯讀 kubelet proxy 唯讀端點，無任何寫入／其他 subresource 權限。
+  - apiGroups: [""]
+    resources: ["nodes/proxy"]
+    verbs: ["get"]
+  # metrics 唯讀：node_sync `kubectl top nodes`（WORKPKG-V3 用量同步；
+  # 失敗時 graceful degradation，不影響主流程）。
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  # pods 跨 ns 唯讀：node_sync `kubectl get pods -A -o json`（排除 terminated
+  # 算用量）＋ admin.py per-node pod 清單。寫入操作（delete/log/exec/attach）
+  # 已下放租戶 ns Role。
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+# 節點操作最小集（BZ5 拆出）：cordon/uncordon/drain（cluster_executor.py，
+# PORTAL_CLUSTER_BACKEND=kubectl 時實際執行）所需。
+# 【刻意不绑定】backend SA——BZ5 驗證目標 auth can-i --as=backend patch
+# nodes → no。rebalance 功能在 owner 决定綁给哪個專屬 SA 前不可用
+# （端點回 502，DB 不變）。恢复方式：新增 ClusterRoleBinding 将本 CR 绑给
+# 专属 node-operator SA（勿绑回 backend，否則收窄失效）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hwyuan-portal-nodeops
+  labels:
+    hwyuan.uk/workpkg: BZ5
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  # kubectl drain 驱逐流程：先查 PDB、再建 eviction 物件。
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
-    verbs: ["get", "list"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["policy"]
     resources: ["evictions"]
     verbs: ["create"]
 ---
+# build-system ns（靜態，非租戶 ns）：buildkit_executor（BG1）以
+# `kubectl -n build-system get pods` 找 Running 的 buildkitd pod，再
+# `kubectl exec` 在 pod 內跑建置腳本（L117/L130）。exec upgrade 需
+# get+create（V4 實測；原 workaround CR 之 SSAR 亦同）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hwyuan-portal-backend
+  namespace: build-system
+  labels:
+    hwyuan.uk/workpkg: BZ5
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hwyuan-portal-backend
+  namespace: build-system
+  labels:
+    hwyuan.uk/workpkg: BZ5
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hwyuan-portal-backend
+subjects:
+  - kind: ServiceAccount
+    name: backend
+    namespace: hwyuan-portal
+---
+# argocd ns（靜態）：argocd_kubectl.py（AA1，ARGOCD_BACKEND=kubectl）以
+# kubectl 子程序對 Application CR 做 CRUD（get 供 apply 前讀取既有物件、
+# create/update/patch apply、list、delete）。集群内 38 個 Application 全部
+# 位於 argocd ns（含租戶 stack apps），故 per-ns Role 即可，无需叢集級。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hwyuan-portal-backend
+  namespace: argocd
+  labels:
+    hwyuan.uk/workpkg: BZ5
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hwyuan-portal-backend
+  namespace: argocd
+  labels:
+    hwyuan.uk/workpkg: BZ5
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hwyuan-portal-backend
+subjects:
+  - kind: ServiceAccount
+    name: backend
+    namespace: hwyuan-portal
+---
+# ClusterRoleBinding：backend SA → 收窄後 ClusterRole（名稱沿用，
+# ArgoCD in-place 更新，不重建）。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

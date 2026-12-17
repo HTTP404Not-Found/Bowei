@@ -3,7 +3,7 @@
 端點：
 - ``GET  /v1/apps/{app_id}/logs``     REST 日誌快照（走 k8s_exec 的 streamer）
 - ``WS  /v1/apps/{app_id}/logs``      日誌串流（session 檢查 + 串流幀）
-- ``WS  /v1/apps/{app_id}/terminal``  網頁終端（session 檢查；ExecClient 未接線時 mock echo）
+- ``WS  /v1/apps/{app_id}/terminal``  網頁終端（production 一律真實 k8s exec；mock echo 僅限非 production 開發）
 - ``POST /v1/apps/{app_id}/attach``   interactive 模式 attach（真實 k8s exec 未接線 → 501）
 
 日誌後端由 ``K8S_LOG_BACKEND`` 環境變數切換（``mock`` 預設／``kubectl``）；
@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from fastapi import (
     APIRouter,
@@ -65,7 +66,11 @@ from app.auth import CurrentPrincipal, get_principal
 from app.db import get_db
 from app.models import App, AppMode, AuditLog, Tenant
 from app.services import k8s_exec
-from app.services.k8s_exec_real import ExecClientConfigError, PodNotFoundError
+from app.services.k8s_exec_real import (
+    ExecClientConfigError,
+    PodNotFoundError,
+    PodNotReadyError,
+)
 from app.schemas import Principal
 
 router = APIRouter(prefix="/v1/apps", tags=["streams"])
@@ -122,8 +127,9 @@ async def _authorize(
     失敗時 close（未 accept 時 Starlette 會以 HTTP 403 拒絕握手）。
 
     身分來源：``Authorization: Bearer`` 標頭或 ``?token=`` query（見
-    ``_bearer_from_websocket``）；非 production 環境仍保留 ``X-Test-Sub``
-    dev fallback（由 ``get_principal`` 處理）。
+    ``_bearer_from_websocket``）；``X-Test-Sub`` dev fallback 由
+    ``get_principal`` 處理——WORKPKG-BZ2（P1）起預設拒絕，需
+    ``ALLOW_TEST_SUB=1`` 且非 production 才接受。
     """
     try:
         principal = get_principal(
@@ -259,19 +265,25 @@ async def app_terminal(
     cols: int = Query(default=80, ge=1, le=500),
     rows: int = Query(default=24, ge=1, le=200),
 ) -> None:
-    """網頁終端（task 1.40；工作包 NZ 接線真實 exec）。
+    """網頁終端（task 1.40；工作包 NZ 接線真實 exec；CE1 移除 production 模擬分支）。
 
-    Backend 由 ``K8S_EXEC_BACKEND`` 決定（預設 ``mock``）：
+    Backend 由 ``K8S_EXEC_BACKEND`` 決定：
 
-    - ``mock``（預設）：維持骨架协议——客戶端每送一行 stdin，服務端以
-      ``{"type": "output", "data": "[mock] echo: <...>"}`` 回顯。
     - ``kubernetes``：``client.open_session(app, command=["/bin/sh"], tty=True)``
       開啟互動 session；stdin 幀 → ``session.send_input``；輸出由背景泵
       ``session.receive_output`` → ``{"type": "output"}``；``resize`` 幀 →
       ``session.resize(cols, rows)``（k8s resize channel）；``close`` →
-      ``session.close()``。session 開啟失敗時退回 mock echo（audit 記錄）。
+      ``session.close()``。**開啟失敗 → error 幀＋close(1011)，不再退回 mock**
+      （CE1：避免「已連線但指令沒有輸出」的模擬路徑）。
+    - ``mock``：僅 ``APP_ENV != "production"`` 時允許——客戶端每送一行 stdin，
+      服務端以 ``{"type": "output", "data": "[mock] echo: <...>"}`` 回顯；
+      production 直接 error＋close。
 
-    ``resize`` 控制幀在兩種模式下都回 ``{"type": "resized", ...}`` 確認。
+    客戶端 stdin 幃格式：``{"type": "stdin", "data": "<字串>"}``（純文字幃亦
+    視為 stdin）。**PTY 以 CR（``\\r``）結尾才會執行指令**——前端 Enter 鍵送
+    ``data + "\\r"``（CE1 修正：先前未附 CR，導致指令只回顯不執行）。
+
+    ``resize`` 控制幃在兩種模式下都回 ``{"type": "resized", ...}`` 確認。
     """
     session = await _authorize(websocket, db, app_id)
     if session is None:
@@ -280,10 +292,14 @@ async def app_terminal(
 
     await websocket.accept()
 
-    # 工作包 NZ（1.40）＋V4：先 try 真實 exec session，再送 hello（含 exec
-    # 模式標記）；mock backend 或開啟失敗 → echo 骨架，hello 带 error 原因。
+    # 工作包 NZ（1.40）＋V4＋CE1：production 一律真實 exec，無模擬分支。
+    # - kubernetes backend：開啟真實 session；開啟失敗 → error 幀＋close，
+    #   不再 silent fallback 到 mock echo（CE1：杜絕「已連線卻沒輸出」）。
+    # - mock backend：僅非 production（本機開發）允許 echo 骨架；production
+    #   直接 error＋close。
     client = k8s_exec.get_exec_client()
     implemented = bool(getattr(client, "implements_real_exec", False))
+    app_env = os.environ.get("APP_ENV", "development")
     exec_session = None
     pod_name = None
     open_error = None
@@ -294,15 +310,50 @@ async def app_terminal(
             )
             pod_name = getattr(exec_session, "pod_name", None)
         except Exception as exc:
-            exec_session = None  # 退回 mock echo；hello／audit 記錄 fallback 原因
+            exec_session = None
             open_error = f"{type(exc).__name__}: {exc}"
+            db.add(
+                AuditLog(
+                    tenant_id=app.tenant_id,
+                    actor=principal.sub,
+                    action="app.terminal.attach",
+                    target=app.id,
+                    detail={
+                        "cols": cols,
+                        "rows": rows,
+                        "mock": False,
+                        "error": open_error,
+                    },
+                )
+            )
+            db.commit()
+            await websocket.send_json(
+                {"type": "error", "detail": f"無法開啟真實容器終端：{open_error}"}
+            )
+            try:
+                await websocket.close(code=1011)
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+            return
+    if not implemented and app_env == "production":
+        await websocket.send_json(
+            {
+                "type": "error",
+                "detail": "production 環境不提供模擬終端：K8S_EXEC_BACKEND 需為 kubernetes。",
+            }
+        )
+        try:
+            await websocket.close(code=1011)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        return
 
     await websocket.send_json(
         {
             "type": "hello",
             "app_id": app.id,
             "pty": {"cols": cols, "rows": rows},
-            # V4：让前端明确显示「真 k8s exec」还是「mock echo」
+            # V4：让前端明确显示「真 k8s exec」；CE1 起 production 只会是 kubernetes
             "exec": "kubernetes" if exec_session is not None else "mock",
             **({"pod": pod_name} if pod_name else {}),
             **({"error": open_error} if open_error else {}),
@@ -432,10 +483,19 @@ async def app_attach(
     """
     app = _get_app_or_404(db, principal, app_id)
 
-    if app.mode != AppMode.INTERACTIVE:
+    # WORKPKG-CW1：attach 允許 interactive 模式，或「保持終端」的常駐應用
+    # （run_options.stdin／tty——前端部署精靈的 keep-terminal 開關；後端
+    # argocd_kubectl 會映射為 chart stdin＋tty）。
+    _run_opts = app.run_options or {}
+    keep_terminal = (
+        app.mode == AppMode.INTERACTIVE
+        or bool(_run_opts.get("stdin"))
+        or bool(_run_opts.get("tty"))
+    )
+    if not keep_terminal:
         raise HTTPException(
             status_code=400,
-            detail=f"attach 只適用於 interactive 模式應用（目前 mode={app.mode.value}）",
+            detail=f"attach 只適用於 interactive 模式或開啟「保持終端」的應用（目前 mode={app.mode.value}）",
         )
 
     client = k8s_exec.get_exec_client()
@@ -470,6 +530,10 @@ async def app_attach(
         )
     except PodNotFoundError as exc:
         raise HTTPException(status_code=404, detail=f"attach 失敗：{exc}")
+    except PodNotReadyError as exc:
+        # WORKPKG-CW1：pod 存在但非 Running（Pending／CrashLoopBackOff 等）→
+        # 409＋清楚訊息（不再誤報 PodNotFound 404）。
+        raise HTTPException(status_code=409, detail=f"attach 失敗：{exc}")
     except ExecClientConfigError as exc:
         raise HTTPException(status_code=503, detail=f"attach 失敗：{exc}")
     except Exception as exc:  # k8s API／WebSocket 等上遊失敗

@@ -39,7 +39,11 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
 
 from app.models import App
-from app.services.k8s_exec import pod_selector_for
+from app.services.k8s_exec import (
+    INSTANCE_LABEL,
+    instance_label_value,
+    pod_selector_for,
+)
 
 # v4.channel.k8s.io 通道編號（與 kubernetes stream/ws_client 常數一致，
 # live probe 實測確認）。
@@ -64,6 +68,13 @@ class PodNotFoundError(RuntimeError):
     """tenant namespace 內沒有可用的 Running Pod。Router 映射為 404。"""
 
 
+class PodNotReadyError(RuntimeError):
+    """WORKPKG-CW1：應用有 pod、但沒有 Running 的（Pending／CrashLoopBackOff／
+    Failed 等）——terminal／attach 無法建立。與「根本沒有 pod」的
+    ``PodNotFoundError`` 區分；Router 映射為 409，訊息帶各 pod 的 phase 與
+    waiting reason。"""
+
+
 class ExecError(RuntimeError):
     """session 層錯誤（對已關閉 session 操作等）。"""
 
@@ -75,6 +86,9 @@ class PodInfo:
     name: str
     labels: dict[str, str] = field(default_factory=dict)
     phase: str = ""
+    # WORKPKG-CW1：容器 waiting reason（如 Pending 的 ContainerCreating、
+    # CrashLoopBackOff）——terminal 報「pod 存在但非 Running」時帶给用户。
+    waiting_reason: str = ""
 
 
 def resolve_kubeconfig(explicit: Optional[str] = None) -> Optional[str]:
@@ -120,24 +134,40 @@ def select_pod(pods: list[PodInfo], app: App) -> Optional[PodInfo]:
 
     規則：只取 ``phase == "Running"``；先 label 約定
     （``hwyuan.uk/app-id == app.id``，設計文件 §4），再 fallback 名稱
-    ``== app.name``（現行 Argo 部署現實）；同組多pod時依名稱排序取第一。
+    ``== app.name``（現行 Argo 部署現實），最後工作包 BR1 fallback
+    ArgoCD／Helm instance label（``app.kubernetes.io/instance ==
+    <tenant.username>--<app.name>``，reconciler 命名約定；generic-app
+    chart 没有 app-id label）；同組多pod時依名稱排序取第一。
     """
-    running = [pod for pod in pods if pod.phase == "Running"]
+    running = [pod for pod in match_app_pods(pods, app) if pod.phase == "Running"]
     if not running:
         return None
+    return sorted(running, key=lambda pod: pod.name)[0]
+
+
+def match_app_pods(pods: list[PodInfo], app: App) -> list[PodInfo]:
+    """WORKPKG-CW1：與 ``select_pod`` 同規則筛出應用的候選 pod（**不限 phase**）。
+
+    用途：區分「此應用根本沒有 pod」（→ ``PodNotFoundError``）與「pod 存在但
+    非 Running」（→ ``PodNotReadyError``，Pending／CrashLoopBackOff 等）。
+    匹配順序：label 約定 → name → instance label；同組照原樣返回。
+    """
     labels = pod_selector_for(app).labels
     if labels:
         labeled = [
             pod
-            for pod in running
+            for pod in pods
             if all(pod.labels.get(key) == value for key, value in labels.items())
         ]
         if labeled:
-            return sorted(labeled, key=lambda pod: pod.name)[0]
-    by_name = [pod for pod in running if pod.name == app.name]
+            return labeled
+    by_name = [pod for pod in pods if pod.name == app.name]
     if by_name:
-        return sorted(by_name, key=lambda pod: pod.name)[0]
-    return None
+        return by_name
+    instance = instance_label_value(app)
+    if instance:
+        return [pod for pod in pods if pod.labels.get(INSTANCE_LABEL) == instance]
+    return []
 
 
 def parse_exit_status(payload: bytes) -> Optional[int]:
@@ -382,10 +412,22 @@ class KubernetesExecClient:
         pods = await self._list_pods(namespace)
         pod = select_pod(pods, app)
         if pod is None:
-            raise PodNotFoundError(
-                f"namespace {namespace} 內沒有可用的 Running Pod"
-                f"（label {pod_selector_for(app).labels} / name {app.name}；"
-                f"候選 {len(pods)} 個）"
+            candidates = match_app_pods(pods, app)
+            if not candidates:
+                raise PodNotFoundError(
+                    f"namespace {namespace} 內沒有可用的 Running Pod"
+                    f"（label {pod_selector_for(app).labels} / name {app.name} /"
+                    f" instance {instance_label_value(app)}；候選 {len(pods)} 個）"
+                )
+            # WORKPKG-CW1：pod 存在但非 Running → 清楚訊息（非 PodNotFound）。
+            summary = "；".join(
+                f"{p.name}：{p.phase}" + (f"（{p.waiting_reason}）" if p.waiting_reason else "")
+                for p in sorted(candidates, key=lambda x: x.name)
+            )
+            raise PodNotReadyError(
+                f"應用「{app.name}」的 Pod 存在但尚未 Running，無法開啟終端機：{summary}。"
+                "Pending 通常在等排程或節點資源；CrashLoopBackOff 是容器反复 crashes。"
+                "請先查看應用狀態與事件，待容器正常運行後再連終端機。"
             )
         mode = "exec" if command else "attach"
         ws = await self._ws_connect(
@@ -417,6 +459,17 @@ class KubernetesExecClient:
         self._ws_core = None
         if self._pod_lister is None:
             self._loaded = False
+
+    async def resolve_app_pod(self, app: App) -> Optional[str]:
+        """工作包 BR1：App → 目標 pod 名稱（與 terminal／attach 同規則）。
+
+        供日誌串流以 pod 名稱直接定位（``kubectl logs <pod>``）；找不到
+        符合的 pod 時回傳 None（呼叫端退化為 label selector 舊行為）。
+        """
+        await self._ensure_loaded()
+        pods = await self._list_pods(resolve_namespace(app))
+        pod = select_pod(pods, app)
+        return pod.name if pod is not None else None
 
     # -- seams / real backends --------------------------------------------
 
@@ -465,14 +518,27 @@ class KubernetesExecClient:
         if self._pod_lister is not None:
             return await self._pod_lister(namespace)
         response = await self._core.list_namespaced_pod(namespace)
-        return [
-            PodInfo(
-                name=pod.metadata.name,
-                labels=dict(pod.metadata.labels or {}),
-                phase=pod.status.phase or "",
+        result: list[PodInfo] = []
+        for pod in response.items or []:
+            # WORKPKG-CW1：抽第一個有 waiting reason 的容器狀態（Pending／
+            # CrashLoopBackOff 的具體原因），供 terminal 錯誤訊息使用。
+            waiting_reason = ""
+            for cs in pod.status.container_statuses or []:
+                state = getattr(cs, "state", None)
+                waiting = getattr(state, "waiting", None) if state is not None else None
+                reason = getattr(waiting, "reason", None) if waiting is not None else None
+                if reason:
+                    waiting_reason = str(reason)
+                    break
+            result.append(
+                PodInfo(
+                    name=pod.metadata.name,
+                    labels=dict(pod.metadata.labels or {}),
+                    phase=pod.status.phase or "",
+                    waiting_reason=waiting_reason,
+                )
             )
-            for pod in (response.items or [])
-        ]
+        return result
 
     async def _ws_connect(
         self,

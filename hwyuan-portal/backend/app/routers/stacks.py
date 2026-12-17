@@ -24,14 +24,18 @@ import yaml
 
 from app.auth import CurrentPrincipal
 from app.db import get_db
-from app.models import AuditLog, Stack, Tenant
+from app.models import AuditLog, Stack, StackDeployment, Tenant
 from app.schemas import (
     StackCreate,
+    StackCreateAccepted,
     StackDeleteOut,
+    StackDeploymentOut,
     StackDiffOut,
     StackOut,
     StackUpdate,
 )
+from app.services import stack_deploy
+from app.services.compose_convert import convert_compose_advanced
 
 router = APIRouter(prefix="/v1/stacks", tags=["stacks"])
 # Separate router so the path is exactly /v1/stacks:convert (the prefixed
@@ -124,37 +128,73 @@ def convert_compose(
 
 
 # ---------- CRUD ----------
-@router.post("", response_model=StackOut, status_code=201)
+@router.post("", response_model=StackCreateAccepted, status_code=202)
 def create_stack(
     body: StackCreate,
     principal: CurrentPrincipal,
     db: Session = Depends(get_db),
 ):
+    """建立堆疊並啟動真部署（WORKPKG-BZ7：202 非同步）。
+
+    兩種輸入：``services``（商店式）或 ``compose``（docker-compose JSON，
+    走 ``compose_convert.convert_compose_advanced`` 轉換；build: 等受阻
+    欄位→400）。寫 ``Stack(status=pending)``＋``StackDeployment(status=pending)``
+    後回 202＋``deployment_id``；背景 worker 走與商店 app 同一條部署路
+    （``stack_deploy.enqueue_deployment``），狀態推進到 running／error。
+    """
     tenant = _get_tenant_for(principal, db)
-    _validate_services([s.model_dump() for s in body.services])
+    if body.compose is not None:
+        try:
+            converted = convert_compose_advanced(body.compose)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        services = converted["definition"]["services"]
+        volumes = converted["definition"]["volumes"]
+        source = "compose"
+    else:
+        services = [s.model_dump() for s in body.services]
+        volumes = [v.model_dump() for v in body.volumes]
+        source = "services"
+    if not services:
+        raise HTTPException(
+            status_code=400,
+            detail="至少需要一個服務（services 或 compose）",
+        )
+    _validate_services(services)
 
     stack = Stack(
         tenant_id=tenant.id,
         name=body.name,
-        definition={
-            "services": [s.model_dump() for s in body.services],
-            "volumes": [v.model_dump() for v in body.volumes],
-        },
-        status="active",
+        definition={"services": services, "volumes": volumes},
+        status="pending",
     )
     db.add(stack)
+    db.flush()  # 取 stack.id 給 StackDeployment
+    deployment = StackDeployment(
+        tenant_id=tenant.id, stack_id=stack.id, status="pending"
+    )
+    db.add(deployment)
+    db.flush()  # 取 deployment.id（audit 用）
     db.add(
         AuditLog(
             tenant_id=tenant.id,
             actor=principal.sub,
             action="stack.create",
             target=stack.name,
-            detail={"services": len(body.services)},
+            detail={
+                "services": len(services),
+                "source": source,
+                "deployment_id": deployment.id,
+            },
         )
     )
     db.commit()
     db.refresh(stack)
-    return stack
+    stack_deploy.enqueue_deployment(deployment.id)
+    return {
+        **StackOut.model_validate(stack).model_dump(mode="json"),
+        "deployment_id": deployment.id,
+    }
 
 
 @router.get("", response_model=list[StackOut])
@@ -179,6 +219,57 @@ def get_stack(
 ):
     tenant = _get_tenant_for(principal, db)
     return _get_stack(db, tenant, stack_id)
+
+
+# ---------- deploy（WORKPKG-BZ7：202 非同步重部署） ----------
+@router.post("/{stack_id}:deploy", response_model=StackCreateAccepted, status_code=202)
+def deploy_stack_endpoint(
+    stack_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    """重新部署既有堆疊（與建立相同的 202＋task id 非同步契約）。"""
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+    stack.status = "pending"
+    deployment = StackDeployment(
+        tenant_id=tenant.id, stack_id=stack.id, status="pending"
+    )
+    db.add(deployment)
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="stack.deploy",
+            target=stack.id,
+            detail={},
+        )
+    )
+    db.commit()
+    db.refresh(stack)
+    db.refresh(deployment)
+    stack_deploy.enqueue_deployment(deployment.id)
+    return {
+        **StackOut.model_validate(stack).model_dump(mode="json"),
+        "deployment_id": deployment.id,
+    }
+
+
+@router.get("/{stack_id}/deployments", response_model=list[StackDeploymentOut])
+def list_stack_deployments(
+    stack_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    """部署任務歷史（新到舊）：前端輪詢的任務實體。"""
+    tenant = _get_tenant_for(principal, db)
+    stack = _get_stack(db, tenant, stack_id)
+    return (
+        db.query(StackDeployment)
+        .filter(StackDeployment.stack_id == stack.id)
+        .order_by(StackDeployment.created_at.desc())
+        .all()
+    )
 
 
 # ---------- update ----------
@@ -377,6 +468,23 @@ def delete_stack(
 
     from datetime import datetime, timezone
 
+    # WORKPKG-BZ7：best-effort 移除叢集端 Application（與部署同名慣例）；
+    # 失敗不阻斷軟刪除，錯誤記錄在 audit。
+    apps_deleted, app_delete_error = stack_deploy.delete_stack_applications(tenant, stack)
+    # 取消非終態部署任務（worker 不會再pickup：status 已非 pending）。
+    cancelled = (
+        db.query(StackDeployment)
+        .filter(
+            StackDeployment.stack_id == stack.id,
+            StackDeployment.status.in_(("pending", "deploying")),
+        )
+        .all()
+    )
+    for row in cancelled:
+        row.status = "failed"
+        row.error = "Stack 已刪除"
+        row.finished_at = datetime.now(timezone.utc)
+
     stack.deleted_at = datetime.now(timezone.utc)
     stack.status = "deleted"
     db.add(
@@ -385,7 +493,12 @@ def delete_stack(
             actor=principal.sub,
             action="stack.delete",
             target=stack.id,
-            detail={"persistent_volumes": persistent},
+            detail={
+                "persistent_volumes": persistent,
+                "apps_deleted": apps_deleted,
+                "app_delete_error": app_delete_error,
+                "deployments_cancelled": len(cancelled),
+            },
         )
     )
     db.commit()

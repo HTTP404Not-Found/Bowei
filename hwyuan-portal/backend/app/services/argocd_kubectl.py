@@ -21,8 +21,9 @@ Manifest 慣例（漂移比對的 source of truth）：
   list 時讀回組 ``ActualApplication``（image/replicas/values 三 tracked 欄位）。
 - destination namespace：name 含 ``--`` 時取前綴組 ``t-<prefix>``
   （portal 租戶 ns 慣例 ``t-<username>``，見 services/tenants.py）；
-  否則用 ``default_namespace``。【不確定】portal 內另有 ``tenant-<tenant_id>``
-  写法（services/k8s_exec.py，Pod 層）；正式接線前需與集群 ns 慣例校准。
+  否則用 ``default_namespace``。（WORKPKG-BZ8 已統一：services/k8s_exec.py
+  的 ``pod_selector_for`` 現亦以 DB ``tenant.namespace`` 為準，
+  ``tenant-<tenant_id>`` 僅作 detached-instance legacy fallback。）
 - 預設無 syncPolicy（manual sync）：建立 Application 不會自動部署任何資源，
   演練安全；要自動同步時設 ``auto_sync=True``（prune+selfHeal）。
 
@@ -52,8 +53,14 @@ DESTINATION_SERVER = "https://kubernetes.default.svc"
 
 # WORKPKG-BO1：TLS／imagePullSecret／entrypoint 默认值（env 可覆盖；显式设空值＝
 # 停用该参数）。与 direct_deploy.DEFAULT_TLS_CERT 及 BD1 手動修正的集群實態一致。
-DEFAULT_TLS_SECRET_NAME = "***"
-DEFAULT_IMAGE_PULL_SECRET = "***"
+# WORKPKG-BY1 fix：原值誤植為脱敏佔位符「***」（3 個星號，0x2a2a2a）——YAML 的
+# 「*」是 alias 前綴，ArgoCD helm template 算繪出「secretName: ***」時拋
+# 「did not find expected alphabetic or numeric character」，令所有走
+# argocd_kubectl 路徑的部署失败（BY1 e2e 實測）。改回集群實態：TLS wildcard
+# 憑證 secret（與 direct_deploy.DEFAULT_TLS_CERT 同值）＋ ECR pull secret
+# 「ecr-pull」（租户 ns 實測存在）。
+DEFAULT_TLS_SECRET_NAME = "apps-hwyuan-uk-tls"
+DEFAULT_IMAGE_PULL_SECRET = "ecr-pull"
 DEFAULT_ENTRY_POINT = "websecure"
 
 # runner 介面：(argv, stdin) -> (returncode, stdout, stderr)
@@ -121,13 +128,26 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     mode = str(values.get("mode") or "service")
     if mode in ("service", "job", "cronjob", "interactive"):
         put("mode", mode)
+    # WORKPKG-CW1：keep terminal（等同 docker run -it）。mode: interactive 與
+    # run_options.stdin／tty 都映射成 chart 的 stdin＋tty 兩個獨立 values；
+    # 開啟時副本固定 1、不送 autoscaling（HPA 會蓋掉固定副本）、不自動補 80 埠。
+    keep_terminal = (
+        mode == "interactive"
+        or bool(run_options.get("stdin"))
+        or bool(run_options.get("tty"))
+    )
+    if keep_terminal:
+        put("stdin", "true")
+        put("tty", "true")
     os_name = str(values.get("os") or "")
     if os_name in ("linux", "windows"):
         put("os", os_name)
     hostname = str(values.get("subdomain") or "").strip()
     if hostname:
         put("hostname", hostname)
-    put("replicas", int(spec.replicas))
+    # keep terminal：副本固定 1（chart deployment.yaml 對 interactive 也強制 1，
+    # 這裡顯式送出以覆蓋 spec.replicas 的舊值）。
+    put("replicas", 1 if keep_terminal else int(spec.replicas))
     cpu = int(values.get("cpu_millicores") or 0)
     memory = int(values.get("memory_mb") or 0)
     if cpu > 0:
@@ -137,10 +157,30 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
         put("resources.requests.memory", f"{memory}Mi")
         put("resources.limits.memory", f"{min(memory * 2, 65536)}Mi")
     ports = run_options.get("ports") or []
-    if not ports and mode == "service":
+    if not ports and mode == "service" and not keep_terminal:
         # 映像無 EXPOSE metadata／未填 ports 時：service 模式預設暴露 80，
         # 否則 chart 不渲染 Service／IngressRoute，URL 永遠 404（BO1 根因）。
+        # WORKPKG-CW1：keep terminal 的部署不補 80（沒有服務在聽，補了只是
+        # 讓前端顯示一個連不上的 URL）。
         ports = [80]
+    # WORKPKG-CW1：使用者自訂 command／args／env 傳遞。chart values.schema.json
+    # 支援 command／args／env，但舊實作只映射 ports／resources／autoscaling 等——
+    # run_options.command（docker run 的 ENTRYPOINT 覆寫）與 run_options.env 被
+    # 靜默丟棄，部署結果与使用者輸入不符（ubuntu app 實測：自訂 command 不生效）。
+    # helm parameters 陣列語法：command[0]、env[0].name／env[0].value。
+    command = run_options.get("command")
+    if isinstance(command, list) and command:
+        for i, item in enumerate(command):
+            put(f"command[{i}]", str(item))
+    args = run_options.get("args")
+    if isinstance(args, list) and args:
+        for i, item in enumerate(args):
+            put(f"args[{i}]", str(item))
+    env = run_options.get("env")
+    if isinstance(env, dict) and env:
+        for i, (key, val) in enumerate(env.items()):
+            put(f"env[{i}].name", str(key))
+            put(f"env[{i}].value", "" if val is None else str(val))
     # WORKPKG-BQ1: 通用主埠選擇（HTTP 候選優先、不取 SSH；無 per-image 特例）。
     # 原本所有 int port 都是 name=http/expose=http → 多埠映像（如 gitea 22+3000）
     # 會產生同名 Service port，且 chart IngressRoute 取最後一個 expose=http
@@ -178,8 +218,10 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     pull_secret = _cfg("ARGOCD_IMAGE_PULL_SECRET", DEFAULT_IMAGE_PULL_SECRET)
     if pull_secret:
         put("imagePullSecrets[0].name", pull_secret)
+    # WORKPKG-CW1：keep terminal 部署不送 autoscaling——HPA 的 minReplicas 會把
+    # 副本撐回去，蓋掉「副本固定 1」的語意（chart hpa.yaml 也已條件收緊）。
     autoscaling = run_options.get("autoscaling") or {}
-    if autoscaling.get("enabled"):
+    if autoscaling.get("enabled") and not keep_terminal:
         put("autoscaling.enabled", True)
         put("autoscaling.min", int(autoscaling.get("min") or autoscaling.get("min_replicas") or 1))
         put("autoscaling.max", int(autoscaling.get("max") or autoscaling.get("max_replicas") or 6))

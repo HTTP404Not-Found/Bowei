@@ -1,0 +1,13 @@
+apiVersion: v2
+name: generic-app
+description: hwyuan.uk 容器租借平台的通用租戶應用 chart（依 architecture.md〈generic-app chart 會產生的資源〉）
+type: application
+# 版本規則：major 對應平台相容性；minor 对应 values 新增；patch 对应模板修正
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - hwyuan
+  - tenant
+  - generic-app
+maintainers:
+  - name: hwyuan platform

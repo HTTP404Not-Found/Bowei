@@ -135,7 +135,9 @@ def test_create_app_without_command_keeps_run_options(client, tenant):
     resp = client.post("/v1/apps", json=_create_payload(), headers=HDRS)
     assert resp.status_code == 201, resp.text
     ro = resp.json()["run_options"]
+    # WORKPKG-CW1：RunOptions 新增 stdin／tty／args（保持終端開關與 args 傳遞）。
     assert ro == {"ports": [80], "env": {"K": "V"}, "volumes": [], "command": None,
+                  "stdin": False, "tty": False, "args": None,
                   "primary_port": None}  # WORKPKG-BQ1：主埠欄位
 
 

@@ -40,6 +40,9 @@ from app.models import Tenant, TrustLevel  # noqa: E402
 DEMO_USERNAME = "demo"
 DEMO_WALLET_BALANCE_CENTS = 5000  # NT$50 demo balance
 DEMO_WALLET_ALERT_CENTS = 1000
+# 預設 demo cognito_sub（可用 --cognito-sub 覆蓋）；詳情頁／admin 流程需要
+# tenant 带 cognito_sub 才能對應 Cognito 身分（WORKPKG-BZ8）。
+DEMO_COGNITO_SUB = "demo-cognito-sub-seed"
 
 # (name, image, replicas) — the apps the demo tenant owns.
 DEMO_APPS = [
@@ -48,7 +51,16 @@ DEMO_APPS = [
 ]
 
 
-def seed(db: Session) -> dict:
+# run_options 必备 ``volumes: []``——詳情頁（frontend apps/[id]）直接讀
+# ``run_options.volumes.length``，缺 key 会抛错（WORKPKG-BZ8）。
+DEMO_RUN_OPTIONS = {"replicas": None, "ports": [80], "volumes": []}
+
+
+def _run_options(replicas: int) -> dict:
+    return {**DEMO_RUN_OPTIONS, "replicas": replicas}
+
+
+def seed(db: Session, cognito_sub: str | None = DEMO_COGNITO_SUB) -> dict:
     """Seed (or top-up) the demo tenant in an existing session.
 
     Returns a small summary dict: {"created": bool, "apps": n, ...}.
@@ -66,6 +78,7 @@ def seed(db: Session) -> dict:
             username=DEMO_USERNAME,
             namespace=f"t-{DEMO_USERNAME}",
             trust_level=TrustLevel.STANDARD,
+            cognito_sub=cognito_sub,
             quota_apps=5,
             quota_cpu=2000,
             quota_memory_mb=2048,
@@ -73,6 +86,9 @@ def seed(db: Session) -> dict:
         db.add(tenant)
         db.flush()  # assign tenant.id
         created_tenant = True
+    elif cognito_sub is not None and tenant.cognito_sub is None:
+        # 旧版 seed 建的 demo tenant 没有 cognito_sub → 補齊（冪等）。
+        tenant.cognito_sub = cognito_sub
 
     # Wallet: create only when missing; never reset an existing balance.
     wallet = (
@@ -114,7 +130,7 @@ def seed(db: Session) -> dict:
                 replicas=replicas,
                 cpu_millicores=250,
                 memory_mb=256,
-                run_options={"replicas": replicas, "ports": [80]},
+                run_options=_run_options(replicas),
             )
             db.add(app)
             apps_created += 1
@@ -123,7 +139,12 @@ def seed(db: Session) -> dict:
             app.replicas = replicas
             app.status = AppStatus.RUNNING
             app.deleted_at = None
-            app.run_options = {"replicas": replicas, "ports": [80]}
+            app.run_options = _run_options(replicas)
+            apps_updated += 1
+        elif "volumes" not in (app.run_options or {}):
+            # WORKPKG-BZ8：旧 seed 列缺 volumes key → 詳情頁會崩，補齊。
+            # （注意用 key 存在性判斷，不能用 truthiness——空 list 也是合法值）
+            app.run_options = _run_options(app.replicas)
             apps_updated += 1
 
     # One demo usage record for the current month (billing sample data).
@@ -174,17 +195,23 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="SQLAlchemy database URL (default: $DATABASE_URL or sqlite:///./dev.db)",
     )
+    parser.add_argument(
+        "--cognito-sub",
+        default=DEMO_COGNITO_SUB,
+        help="demo tenant 的 Cognito sub（預設 demo-cognito-sub-seed；空字串＝不設）",
+    )
     args = parser.parse_args(argv)
 
     import os
 
+    cognito_sub = (args.cognito_sub or "").strip() or None
     db_url = args.db_url or os.environ.get("DATABASE_URL") or "sqlite:///./dev.db"
     connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
     engine = create_engine(db_url, connect_args=connect_args, future=True)
     Base.metadata.create_all(bind=engine)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with SessionLocal() as session:
-        summary = seed(session)
+        summary = seed(session, cognito_sub=cognito_sub)
     engine.dispose()
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

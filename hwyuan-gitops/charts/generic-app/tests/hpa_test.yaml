@@ -1,0 +1,91 @@
+suite: "hpa.yaml（1.21b：autoscaling/v2 HorizontalPodAutoscaler）"
+templates:
+  - templates/hpa.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+tests:
+  - it: "autoscaling.enabled 時渲染 HPA 並含 cpu 指標"
+    set:
+      autoscaling:
+        enabled: true
+        min: 2
+        max: 5
+        cpu: 70
+    asserts:
+      - isKind:
+          of: HorizontalPodAutoscaler
+      - equal:
+          path: spec.minReplicas
+          value: 2
+      - equal:
+          path: spec.maxReplicas
+          value: 5
+      - equal:
+          path: spec.metrics[0].resource.name
+          value: cpu
+      - equal:
+          path: spec.metrics[0].resource.target.averageUtilization
+          value: 70
+      - matchSnapshot: {}
+
+  - it: "autoscaling.memory 有值時追加 memory 指標"
+    set:
+      autoscaling:
+        enabled: true
+        min: 1
+        max: 3
+        cpu: 70
+        memory: 80
+    asserts:
+      - lengthEqual:
+          path: spec.metrics
+          count: 2
+      - equal:
+          path: spec.metrics[1].resource.name
+          value: memory
+      - equal:
+          path: spec.metrics[1].resource.target.averageUtilization
+          value: 80
+
+  - it: "autoscaling.enabled: false 時不渲染 HPA"
+    set:
+      autoscaling:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "有 persistent 卷時 scaleTargetRef 指向 StatefulSet"
+    set:
+      autoscaling:
+        enabled: true
+        min: 1
+        max: 3
+        cpu: 70
+      volumes:
+        - path: /data
+          type: persistent
+    asserts:
+      - equal:
+          path: spec.scaleTargetRef.kind
+          value: StatefulSet
+
+  - it: "無 persistent 卷時 scaleTargetRef 指向 Deployment"
+    set:
+      autoscaling:
+        enabled: true
+        min: 1
+        max: 3
+        cpu: 70
+    asserts:
+      - equal:
+          path: spec.scaleTargetRef.kind
+          value: Deployment
+      - equal:
+          path: spec.scaleTargetRef.name
+          value: test-app

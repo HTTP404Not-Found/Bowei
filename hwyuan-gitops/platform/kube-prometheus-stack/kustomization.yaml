@@ -10,3 +10,6 @@ resources:
   # 任務 1.9（WORKPKG-NX）：Alertmanager → SNS 通知路徑（AlertmanagerConfig CR；
   # Alertmanager CR 的 alertmanagerConfigSelector: {} 會自動選取）。URL 為 placeholder。
   - alertmanagerconfig-sns.yaml
+  # WORKPKG-AA6（2026-12-17）：2.11 殘留——Argo CD 五個元件的 ServiceMonitor，
+  # 讓 Prometheus 長期抓取 argocd_* metrics（補 UA14 2,000 App 壓測之抓取缺口）。
+  - argocd-servicemonitors.yaml

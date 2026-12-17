@@ -1,6 +1,7 @@
 """FastAPI application entry point (task 1.31 skeleton)."""
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -36,6 +37,8 @@ from app.routers import (
     tenants,
     usage,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -90,6 +93,16 @@ async def lifespan(application: FastAPI):
     from app.jobs.app_deploy_sync import start_background_scheduler as start_app_deploy_sync
 
     app_deploy_stop_event = start_app_deploy_sync()
+    # 工作包 BZ7：啟動時把非終態 stack 部署任務重新入列（crash recovery；
+    # 部署為冪等 apply，重跑收斂到相同狀態）。
+    from app.services import stack_deploy
+
+    try:
+        recovered = stack_deploy.recover_pending_deployments()
+        if recovered:
+            logger.info("BZ7: re-enqueued %d pending stack deployments", recovered)
+    except Exception:  # noqa: BLE001 - recovery 失敗不阻斷啟動
+        logger.exception("BZ7: stack deployment recovery failed (non-fatal)")
     yield
     if purge_stop_event is not None:
         purge_stop_event.set()

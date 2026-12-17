@@ -1,0 +1,43 @@
+{{/* mode: service／interactive 且有 persistent 卷 → StatefulSet＋volumeClaimTemplates（PVC 由此產生） */}}
+{{- $hasPersistent := include "generic-app.hasPersistent" . | trim -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) (eq $hasPersistent "true") }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ .Release.Name }}-headless
+  {{- if ne .Values.mode "interactive" }}
+  replicas: {{ .Values.replicas }}
+  {{- else }}
+  replicas: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "generic-app.selectorLabels" . | nindent 6 }}
+  {{/* 1.52：rolling update 預設 */}}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "generic-app.podLabels" . | nindent 8 }}
+    spec:
+      {{- include "generic-app.podSpec" . | nindent 6 }}
+  volumeClaimTemplates:
+    {{- range .Values.volumes }}
+    {{- if eq .type "persistent" }}
+    - metadata:
+        name: {{ include "generic-app.volName" . }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: {{ .storageClass | default "ebs-gp3" }}
+        resources:
+          requests:
+            storage: {{ .size | default "10Gi" }}
+    {{- end }}
+    {{- end }}
+{{- end }}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import TenantSetup from '@/components/TenantSetup';
+import { Empty, Loading, Notice, PageHead, Section, Status, fmtDate } from '@/components/ui';
 import {
   addAppDomain,
   ApiError,
@@ -18,45 +19,24 @@ import {
 } from '@/lib/api';
 
 /**
- * 自訂網域 `/domains`（WORKPKG-BK2，2026-12-17，任務 2.4）。
- *
- * 接線（backend/app/routers/domains.py）：
- * - GET    /v1/apps/{app_id}/domains              列出（依建立時間排序）
- * - POST   /v1/apps/{app_id}/domains              新增＋開始驗證（201；422＝配額、400＝格式／重複）
- * - POST   /v1/apps/{app_id}/domains/{id}:verify  執行 TXT／CNAME 驗證
- * - DELETE /v1/apps/{app_id}/domains/{id}         移除綁定（204）
- *
- * 狀態機（backend/app/services/domains.py）：
- * pending_verification → verified（TXT `_hwyuan-verify.<domain>` 比對 token）
- * → active（CNAME 指平台 ingress＋憑證签发）；任何狀態 → failed（terminal，
- * 需刪除后重新新增才能重試）。
- *
- * 無 mock fallback：未登入顯示登入提示、404「租戶尚未建立」顯示 TenantSetup、
- * 其他錯誤如實顯示＋重試。
+ * 自訂網域：GET／POST／DELETE /v1/apps/{app_id}/domains、POST …/{id}:verify。
+ * 狀態：pending_verification →（TXT 通過）verified →（CNAME＋憑證）active；failed 需刪除後重新新增。
+ * CNAME 目標由後端設定（CUSTOM_DOMAIN_CNAME_TARGET），驗證失敗訊息會帶出正確目標。
  */
 
 const STATUS_LABEL: Record<ApiDomainStatus, string> = {
-  pending_verification: '待驗證',
-  verified: '已驗證（TXT）',
+  pending_verification: '等待驗證',
+  verified: '擁有權已確認',
   active: '已生效',
   failed: '驗證失敗',
 };
 
-const STATUS_STYLE: Record<ApiDomainStatus, string> = {
-  pending_verification: 'status',
-  verified: 'status status--running',
-  active: 'status status--running',
-  failed: 'status',
+const STATUS_TONE: Record<ApiDomainStatus, 'on' | 'busy' | 'warn' | 'down'> = {
+  pending_verification: 'warn',
+  verified: 'busy',
+  active: 'on',
+  failed: 'down',
 };
-
-function fmtTime(iso: string | null): string {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('zh-TW', { hour12: false });
-  } catch {
-    return iso;
-  }
-}
 
 export default function DomainsPage() {
   const [apps, setApps] = useState<ApiApp[]>([]);
@@ -78,7 +58,6 @@ export default function DomainsPage() {
   useEffect(() => {
     let cancelled = false;
     if (!getAuthToken()) {
-      setApiError('未偵測到登入 token');
       setSource('unauthorized');
       return;
     }
@@ -91,8 +70,7 @@ export default function DomainsPage() {
         if (list.length > 0) setAppId(list[0].id);
       } catch (e) {
         if (cancelled) return;
-        const msg = e instanceof ApiError ? e.message : '未知錯誤';
-        setApiError(msg);
+        setApiError(e instanceof Error ? e.message : '無法載入應用清單。');
         if (e instanceof ApiError && e.status === 401) setSource('unauthorized');
         else if (e instanceof ApiError && e.status === 404 && e.detail.includes('租戶尚未建立')) setSource('no-tenant');
         else setSource('error');
@@ -108,11 +86,10 @@ export default function DomainsPage() {
     setDomainsState('loading');
     setDomainsError(null);
     try {
-      const list = await fetchAppDomains(id);
-      setDomains(list);
+      setDomains(await fetchAppDomains(id));
       setDomainsState('idle');
     } catch (e) {
-      setDomainsError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+      setDomainsError(e instanceof Error ? e.message : '無法載入網域。');
       setDomainsState('error');
     }
   }, []);
@@ -121,8 +98,9 @@ export default function DomainsPage() {
     if (appId) loadDomains(appId);
   }, [appId, loadDomains]);
 
-  async function handleAdd() {
-    const domain = newDomain.trim().toLowerCase();
+  async function handleAdd(e?: React.FormEvent) {
+    e?.preventDefault();
+    const domain = newDomain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     if (!domain || !appId) return;
     setAdding(true);
     setAddError(null);
@@ -130,10 +108,10 @@ export default function DomainsPage() {
     try {
       const row = await addAppDomain(appId, domain);
       setNewDomain('');
-      setActionMsg({ ok: true, text: `已新增 ${row.domain}，請依下方指示設定 DNS 后按「驗證」。` });
+      setActionMsg({ ok: true, text: `已新增 ${row.domain}。照下方步驟設定 DNS，完成後按「驗證」。` });
       await loadDomains(appId);
-    } catch (e) {
-      setAddError(e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤');
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : '新增失敗。');
     } finally {
       setAdding(false);
     }
@@ -146,26 +124,26 @@ export default function DomainsPage() {
       const out = await verifyAppDomain(appId, d.id);
       setActionMsg({
         ok: out.status !== 'failed',
-        text: `驗證 ${out.domain}：${STATUS_LABEL[out.status] ?? out.status}（${out.detail}）`,
+        text: `${out.domain}：${STATUS_LABEL[out.status] ?? out.status}。${out.detail ?? ''}`,
       });
       await loadDomains(appId);
-    } catch (e) {
-      setActionMsg({ ok: false, text: e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤' });
+    } catch (err) {
+      setActionMsg({ ok: false, text: err instanceof Error ? err.message : '驗證失敗。' });
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleDelete(d: ApiDomain) {
-    if (!window.confirm(`确定移除 ${d.domain}？移除后需重新新增並验证。`)) return;
+    if (!window.confirm(`確定移除 ${d.domain}？之後要重新新增並驗證。`)) return;
     setBusyId(d.id);
     setActionMsg(null);
     try {
       await deleteAppDomain(appId, d.id);
       setActionMsg({ ok: true, text: `已移除 ${d.domain}。` });
       await loadDomains(appId);
-    } catch (e) {
-      setActionMsg({ ok: false, text: e instanceof ApiError ? `（${e.status}）${e.message}` : '未知錯誤' });
+    } catch (err) {
+      setActionMsg({ ok: false, text: err instanceof Error ? err.message : '移除失敗。' });
     } finally {
       setBusyId(null);
     }
@@ -175,178 +153,169 @@ export default function DomainsPage() {
 
   return (
     <AppShell>
-      <div className="pagehead">
-        <h1>自訂網域</h1>
-        <p className="pagehead__lead">
-          來源：GET／POST／DELETE /v1/apps/&#123;app_id&#125;/domains＋POST …:verify（任務 2.4）。
-          每个網域綁定一個應用；新增后需完成 TXT 所有权验证與 CNAME 指向平台 ingress。
-        </p>
-      </div>
+      <PageHead
+        title="自訂網域"
+        lead="用自己的網域開啟應用。新增網域後設定兩筆 DNS 紀錄，平台確認擁有權後會自動申請 https 憑證。"
+      />
 
-      {source === 'loading' && <p style={{ color: 'var(--muted)' }}>載入中…</p>}
+      {source === 'loading' && <Loading />}
 
       {source === 'unauthorized' && (
-        <div className="empty">
-          <h3>尚未登入</h3>
-          <p>登入後即可管理應用的自訂網域。（{apiError}）</p>
-          <Link href="/login" className="btn">前往登入</Link>
-        </div>
+        <Empty title="登入後管理自訂網域" action={<Link href="/login" className="btn">登入</Link>}>
+          {apiError ?? undefined}
+        </Empty>
       )}
 
       {source === 'no-tenant' && <TenantSetup />}
 
       {source === 'error' && (
-        <div className="empty">
-          <h3>無法載入應用清單</h3>
-          <p>{apiError}</p>
-          <button type="button" className="btn btn--ghost" onClick={() => window.location.reload()}>重試</button>
-        </div>
+        <Empty
+          title="無法載入應用清單"
+          action={
+            <button type="button" className="btn btn--ghost" onClick={() => window.location.reload()}>
+              重試
+            </button>
+          }
+        >
+          {apiError}
+        </Empty>
       )}
 
       {source === 'api' && apps.length === 0 && (
-        <div className="empty">
-          <h3>尚無應用</h3>
-          <p>自訂網域需綁定到一個應用；請先部署應用。</p>
-          <Link href="/deploy" className="btn">從商店部署</Link>
-        </div>
+        <Empty title="先部署一個應用" action={<Link href="/" className="btn">到商店</Link>}>
+          自訂網域要綁定到應用上。
+        </Empty>
       )}
 
       {source === 'api' && apps.length > 0 && (
         <>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', margin: '12px 0', flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 13 }}>
-              應用：
-              {' '}
-              <select
-                value={appId}
-                onChange={(e) => setAppId(e.target.value)}
-                style={{ padding: 4 }}
-                aria-label="選擇應用"
+          <Section flush>
+            <div className="panel">
+              <form className="row row--top" onSubmit={handleAdd}>
+                <div className="field">
+                  <label htmlFor="app">應用</label>
+                  <select id="app" value={appId} onChange={(e) => setAppId(e.target.value)}>
+                    {apps.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field grow">
+                  <label htmlFor="new-domain">網域</label>
+                  <input
+                    id="new-domain"
+                    value={newDomain}
+                    onChange={(e) => setNewDomain(e.target.value)}
+                    placeholder="www.example.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <span className="field__hint">
+                    目前網址：
+                    {selectedApp?.subdomain ? <span className="mono">{selectedApp.subdomain}</span> : '這個應用不對外'}
+                  </span>
+                </div>
+                <div className="field">
+                  <span className="field__label" aria-hidden="true">&nbsp;</span>
+                  <button type="submit" className="btn" disabled={adding || !newDomain.trim()}>
+                    {adding ? '新增中…' : '新增網域'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </Section>
+
+          {addError && <Notice tone="err">{addError}</Notice>}
+          {actionMsg && <Notice tone={actionMsg.ok ? 'ok' : 'err'}>{actionMsg.text}</Notice>}
+
+          <Section title={selectedApp ? `${selectedApp.name} 的網域` : '網域'}>
+            {domainsState === 'loading' && <Loading />}
+            {domainsState === 'error' && (
+              <Notice
+                tone="err"
+                action={
+                  <button type="button" className="btn btn--quiet btn--small" onClick={() => loadDomains(appId)}>
+                    重試
+                  </button>
+                }
               >
-                {apps.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
-                ))}
-              </select>
-            </label>
-            {selectedApp && (
-              <span style={{ color: 'var(--muted)', fontSize: 12 }}>
-                子網域：{selectedApp.subdomain ? `${selectedApp.subdomain}.apps.hwyuan.uk` : '未配置'}
-              </span>
+                {domainsError}
+              </Notice>
             )}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              value={newDomain}
-              onChange={(e) => setNewDomain(e.target.value)}
-              placeholder="example.com（小寫、不含 http://）"
-              aria-label="新網域"
-              style={{ padding: 6, minWidth: 280 }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAdd();
-              }}
-            />
-            <button type="button" className="btn btn--small" onClick={handleAdd} disabled={adding || !newDomain.trim()}>
-              {adding ? '新增中…' : '新增網域'}
-            </button>
-          </div>
-          {addError && (
-            <p className="notice notice--err" style={{ fontSize: 13 }}>新增失敗：{addError}</p>
-          )}
-          {actionMsg && (
-            <p className={actionMsg.ok ? 'notice notice--ok' : 'notice notice--err'} style={{ fontSize: 13 }}>
-              {actionMsg.text}
-            </p>
-          )}
-
-          {domainsState === 'loading' && <p style={{ color: 'var(--muted)' }}>載入網域清單…</p>}
-          {domainsState === 'error' && (
-            <div className="empty">
-              <h3>無法載入網域清單</h3>
-              <p>{domainsError}</p>
-              <button type="button" className="btn btn--ghost" onClick={() => loadDomains(appId)}>重試</button>
-            </div>
-          )}
-
-          {domainsState === 'idle' && domains.length === 0 && (
-            <div className="empty">
-              <h3>此應用尚無自訂網域</h3>
-              <p>在上方輸入欄新增網域（如 www.example.com），系统会配發 TXT 验证 token。</p>
-            </div>
-          )}
-
-          {domainsState === 'idle' && domains.length > 0 && (
-            <div className="table-scroll">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>網域</th>
-                    <th>狀態</th>
-                    <th>TXT 驗證時間</th>
-                    <th>CNAME 驗證時間</th>
-                    <th>憑證</th>
-                    <th>最近錯誤</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {domains.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        <strong>{d.domain}</strong>
-                        {d.status !== 'active' && (
-                          <details style={{ marginTop: 4 }}>
-                            <summary style={{ fontSize: 12, cursor: 'pointer', color: 'var(--muted)' }}>
-                              DNS 設定指示
-                            </summary>
-                            <div style={{ fontSize: 12, marginTop: 4, lineHeight: 1.7 }}>
-                              1. TXT 所有权验证：新增 records
-                              <br />
-                              <code>… 名稱：<code>_hwyuan-verify.{d.domain}</code>，類型：TXT，值：<code>{d.verification_token}</code></code>
-                              <br />
-                              2. CNAME：把 <code>{d.domain}</code> 指向平台 ingress 目標（见部署文件；
-                              未設定時驗證會失敗並显示原因）。
-                              <br />
-                              3. 設定完成後按「驗證」（TXT 通過→verified；CNAME＋憑證通過→active）。
-                            </div>
-                          </details>
-                        )}
-                      </td>
-                      <td>
-                        <span className={STATUS_STYLE[d.status] ?? 'status'}>
-                          {STATUS_LABEL[d.status] ?? d.status}
-                        </span>
-                      </td>
-                      <td>{fmtTime(d.txt_verified_at)}</td>
-                      <td>{fmtTime(d.cname_verified_at)}</td>
-                      <td style={{ fontSize: 12 }}>{d.certificate_ref ?? '—'}</td>
-                      <td style={{ fontSize: 12, maxWidth: 220 }}>{d.last_error ?? '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn--small"
-                          onClick={() => handleVerify(d)}
-                          disabled={busyId === d.id || d.status === 'active'}
-                          title="執行 TXT／CNAME 驗證"
-                        >
-                          {busyId === d.id ? '處理中…' : '驗證'}
-                        </button>{' '}
-                        <button
-                          type="button"
-                          className="btn btn--small btn--ghost"
-                          onClick={() => handleDelete(d)}
-                          disabled={busyId === d.id}
-                        >
-                          刪除
+            {domainsState === 'idle' && domains.length === 0 && (
+              <Empty title="這個應用還沒有自訂網域">在上方輸入網域，例如 www.example.com。</Empty>
+            )}
+            {domainsState === 'idle' &&
+              domains.map((d) => (
+                <article key={d.id} className="section">
+                  <div className="section__head">
+                    <div className="row">
+                      <h3 className="mono">{d.domain}</h3>
+                      <Status tone={STATUS_TONE[d.status] ?? 'off'}>{STATUS_LABEL[d.status] ?? d.status}</Status>
+                    </div>
+                    <div className="row row--tight">
+                      {d.status !== 'active' && d.status !== 'failed' && (
+                        <button type="button" className="btn btn--small" onClick={() => handleVerify(d)} disabled={busyId === d.id}>
+                          {busyId === d.id ? '驗證中…' : '驗證'}
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                      )}
+                      <button type="button" className="btn btn--small btn--quiet" onClick={() => handleDelete(d)} disabled={busyId === d.id}>
+                        移除
+                      </button>
+                    </div>
+                  </div>
+
+                  {d.last_error && <Notice tone="err">{d.last_error}</Notice>}
+                  {d.status === 'failed' && <p className="caption muted">驗證失敗後需要移除再重新新增。</p>}
+
+                  {d.status !== 'active' && d.status !== 'failed' && (
+                    <ol className="stack--tight">
+                      <li>
+                        <p>在 DNS 新增一筆 TXT 紀錄，證明網域是你的：</p>
+                        <div className="table-scroll">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>類型</th>
+                                <th>名稱</th>
+                                <th>值</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                <td>TXT</td>
+                                <td className="mono">_hwyuan-verify.{d.domain}</td>
+                                <td className="mono">{d.verification_token}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </li>
+                      <li>
+                        <p>
+                          把 <span className="mono">{d.domain}</span> 的 CNAME 指向平台入口。驗證時如果沒指對，訊息會顯示正確的目標。
+                        </p>
+                      </li>
+                      <li>
+                        <p>DNS 生效通常要幾分鐘，設定好後按「驗證」。</p>
+                      </li>
+                    </ol>
+                  )}
+
+                  {(d.txt_verified_at || d.cname_verified_at || d.certificate_ref) && (
+                    <p className="caption muted">
+                      擁有權確認 {fmtDate(d.txt_verified_at)}
+                      <span className="sep" />
+                      指向確認 {fmtDate(d.cname_verified_at)}
+                      <span className="sep" />
+                      憑證 {d.certificate_ref ? '已簽發' : '尚未簽發'}
+                    </p>
+                  )}
+                </article>
+              ))}
+          </Section>
         </>
       )}
     </AppShell>

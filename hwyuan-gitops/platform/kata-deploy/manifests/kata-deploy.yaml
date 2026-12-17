@@ -275,12 +275,22 @@ handler: kata-qemu-runtime-rs
 overhead:
   podFixed:
     memory: "320Mi"
-    cpu: "250m"
+    # CP1（2026-12-18）：250m → 100m。shared pool 容量收尾：kvm 節點僅 2 vCPU，
+    # 250m overhead 使租户 app（nginx/n8n）排不下；100m 為 Kata VM 调度估算下限，
+    # 實際 VM 内存由 QEMU 執行期決定，不受此排程-accounting 值影響。
+    cpu: "100m"
 scheduling:
   nodeSelector:
     katacontainers.io/kata-runtime: "true"
     kata-deploy.katacontainers.io/default: "true"
     node-restriction.kubernetes.io/pool: "shared"
+    # BZ3（2026-12-17）：Kata（runtime-rs）建 VM 需要硬體虛擬化 /dev/kvm，
+    # 只有載入 KVM 核心模組（kvm_intel/kvm_amd）的節點能跑——t3.large 無
+    # /dev/kvm，排到上面會建 VM 失敗（Pod 卡 ContainerCreating）。
+    # 打標籤：kubectl label node <node> node-restriction.kubernetes.io/kvm=true
+    # 目前僅 ip-172-31-6-23（worker-kvm，m8i.large）已打；新增 KVM 節點時
+    # 必須補打相同標籤，否則 kata Pod 無節點可排。容量注意事項：見 docs/WORKPKG-BZ3.md。
+    node-restriction.kubernetes.io/kvm: "true"
 ---
 # Source: kata-deploy/templates/runtimeclasses.yaml
 kind: RuntimeClass
@@ -296,9 +306,19 @@ handler: kata-qemu-runtime-rs
 overhead:
   podFixed:
     memory: "320Mi"
-    cpu: "250m"
+    # CP1（2026-12-18）：250m → 100m。shared pool 容量收尾：kvm 節點僅 2 vCPU，
+    # 250m overhead 使租户 app（nginx/n8n）排不下；100m 為 Kata VM 调度估算下限，
+    # 實際 VM 内存由 QEMU 執行期決定，不受此排程-accounting 值影響。
+    cpu: "100m"
 scheduling:
   nodeSelector:
     katacontainers.io/kata-runtime: "true"
     kata-deploy.katacontainers.io/default: "true"
     node-restriction.kubernetes.io/pool: "shared"
+    # BZ3（2026-12-17）：Kata（runtime-rs）建 VM 需要硬體虛擬化 /dev/kvm，
+    # 只有載入 KVM 核心模組（kvm_intel/kvm_amd）的節點能跑——t3.large 無
+    # /dev/kvm，排到上面會建 VM 失敗（Pod 卡 ContainerCreating）。
+    # 打標籤：kubectl label node <node> node-restriction.kubernetes.io/kvm=true
+    # 目前僅 ip-172-31-6-23（worker-kvm，m8i.large）已打；新增 KVM 節點時
+    # 必須補打相同標籤，否則 kata Pod 無節點可排。容量注意事項：見 docs/WORKPKG-BZ3.md。
+    node-restriction.kubernetes.io/kvm: "true"

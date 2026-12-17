@@ -28,6 +28,13 @@
  * nonce，script-src 變成 ``'self' 'nonce-…'``（移除 'unsafe-inline'）；
  * style-src 保留 'unsafe-inline'（React style={{…}} inline style 屬性；
  * CSP nonce 不適用 style 屬性）。詳見 middleware.ts 與 docs/WORKPKG-RO.md。
+ *
+ * WORKPKG-BZ9（2026-12-17）：admin API 拆出——下列 rewrite 仍整包轉給後端，
+ * 但 ``middleware.ts`` 先於 rewrites 攔下 ``/v1/admin*``、``/api/admin*``、
+ * ``/api/v1/admin*`` 回 404（不轉 back）：console（租戶入口）不再暴露營運 API；
+ * admin.hwyuan.uk 不受影響（其 ``/v1/*`` 由 traefik-admin IngressRoute 直接
+ * 路由到 backend，不經本 frontend；詳見 docs/WORKPKG-BZ9.md 與
+ * hwyuan-gitops/platform/traefik-admin/admin-ingressroute.yaml）。
  */
 const backendUrl = (process.env.BACKEND_URL || 'http://backend.hwyuan-portal.svc.cluster.local:8000').replace(/\/+$/, '');
 

@@ -140,6 +140,19 @@ spec:
       services:
         - name: frontend
           port: 3000
+    # WORKPKG-BR1：/v1/apps/* 直達 backend（WS logs／terminal upgrade、attach）。
+    # Next.js rewrites 只代理 HTTP、不代理 WebSocket upgrade——WS 請求若落到
+    # frontend 會被拒（實測 403）。此路由 priority 20：高於主路由（10），
+    # 低於管理路徑 deny（100）；REST /v1/apps/* 亦直達 backend（同一 Service，
+    # 回應不變），不再經 frontend rewrite。沿用 console-chain 安全鏈。
+    - kind: Rule
+      match: Host(`console.hwyuan.uk`) && PathPrefix(`/v1/apps`)
+      priority: 20
+      middlewares:
+        - name: console-chain
+      services:
+        - name: backend
+          port: 8000
     # console 主路由：1.6b 安全鏈（標头 → 限流 → 請求大小）
     - kind: Rule
       match: Host(`console.hwyuan.uk`)

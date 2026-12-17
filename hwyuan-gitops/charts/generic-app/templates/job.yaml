@@ -1,0 +1,17 @@
+{{/* mode: job → Job（1.22） */}}
+{{- if eq .Values.mode "job" }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  template:
+    metadata:
+      labels:
+        {{- include "generic-app.podLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: {{ include "generic-app.jobRestartPolicy" . }}
+      {{- include "generic-app.podSpec" . | nindent 6 }}
+{{- end }}

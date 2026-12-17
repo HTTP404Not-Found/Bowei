@@ -1,11 +1,7 @@
 import type { AppStatus } from '@/lib/types';
+import { Status } from './ui';
 
-/**
- * 狀態徽章（WORKPKG-RB2 重設計）：狀態燈造型——
- * 「執行中」用狀態燈綠圓點；其他狀態用深藍黑／淺灰圓點＋次要文字，
- * 不用多色徽章（全站強調色只有連結藍與狀態燈綠）。
- * 標籤內嵌於此，不再依賴 lib/mock-data。
- */
+/** 應用狀態：執行中＝綠燈；進行中＝藍燈；暫停＝黃褐；失敗＝紅燈。 */
 const LABELS: Record<AppStatus, string> = {
   deploying: '部署中',
   running: '執行中',
@@ -18,12 +14,13 @@ const LABELS: Record<AppStatus, string> = {
 };
 
 export default function StatusBadge({ status }: { status: AppStatus }) {
-  const running = status === 'running';
-  const dotClass = running ? 'dot' : status === 'failed' || status === 'suspended' ? 'dot dot--warn' : 'dot dot--off';
-  return (
-    <span className={`status${running ? ' status--running' : ''}`}>
-      <span className={dotClass} aria-hidden="true" />
-      {LABELS[status] ?? status}
-    </span>
-  );
+  const tone =
+    status === 'running'
+      ? 'on'
+      : status === 'failed'
+        ? 'down'
+        : status === 'suspended' || status === 'waiting-capacity'
+          ? 'warn'
+          : 'busy';
+  return <Status tone={tone}>{LABELS[status] ?? status}</Status>;
 }

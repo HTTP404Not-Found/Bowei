@@ -37,9 +37,10 @@ def test_billing_balance(client, tenant):
     assert resp.status_code == 200
     assert resp.json()["balance_cents"] == 0
 
+    # WORKPKG-BZ2（P0）：topup 路由已删除（任意金額入帳 stub）→ 404。
+    # 入帳路徑為 checkout＋webhook；此處僅驗證路由不存在。
     top = client.post("/v1/billing/topup", json={"amount_cents": 500}, headers=HDRS)
-    assert top.status_code == 200
-    assert top.json()["balance_cents"] == 500
+    assert top.status_code == 404
 
 
 def test_admin_requires_operator_group(client, tenant):

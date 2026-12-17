@@ -1,14 +1,8 @@
 'use client';
 
 /**
- * 輕量 SVG 折線圖（WORKPKG-BK4，2026-12-17）。
- *
- * 前端先前無任何 chart 套件或曲線元件（package.json 僅 next/react/js-yaml），
- * 本元件以純 SVG polyline 實作，零依賴，供 /apps/[id] metrics 分頁與
- * /usage 儀表板共用。
- *
- * 誠實原則：資料點為空時顯示空狀態文字，不畫示意線；y 軸自動取資料最大值，
- * 全部為 0 時以 1 為軸上限（避免除零），并在圖下標注實際數值。
+ * 輕量 SVG 折線圖（零依賴）。資料點為空時顯示文字，不畫示意線；
+ * y 軸取資料最大值，全部為 0 時以 1 為上限。
  */
 
 export interface UsageCurvePoint {
@@ -21,8 +15,8 @@ export interface UsageCurvePoint {
 export default function UsageCurve({
   points,
   height = 160,
-  color = 'var(--link, #2563eb)',
-  emptyText = '窗口內無用量記錄',
+  color = 'var(--link)',
+  emptyText = '這段期間沒有用量',
   valueFormat = (v: number) => String(v),
 }: {
   points: UsageCurvePoint[];
@@ -32,7 +26,7 @@ export default function UsageCurve({
   valueFormat?: (v: number) => string;
 }) {
   if (points.length === 0) {
-    return <p style={{ color: 'var(--muted)', fontSize: 13 }}>{emptyText}</p>;
+    return <p className="loading">{emptyText}</p>;
   }
 
   const width = 640;
@@ -61,7 +55,7 @@ export default function UsageCurve({
         height={height}
         role="img"
         aria-label={`用量曲線，${points.length} 個資料點，最大值 ${valueFormat(maxV)}`}
-        style={{ display: 'block', background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)' }}
+        className="chart"
       >
         {/* 基線與上限虛線 */}
         <line x1={padL} y1={padT + innerH} x2={width - padR} y2={padT + innerH} stroke="var(--rule)" strokeWidth={1} />

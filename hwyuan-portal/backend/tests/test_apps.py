@@ -29,6 +29,8 @@ def test_create_app_allocates_subdomain(client, tenant):
     assert body["status"] == "creating"
     assert body["run_options"] == {
         "ports": [80], "env": {"K": "V"}, "volumes": [], "command": None,
+        # WORKPKG-CW1：RunOptions 新增 stdin／tty／args（保持終端開關與 args 傳遞）。
+        "stdin": False, "tty": False, "args": None,
         "primary_port": None,  # WORKPKG-BQ1：主埠欄位（None＝後端通用規則計算）
     }
 
