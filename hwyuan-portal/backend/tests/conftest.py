@@ -96,4 +96,8 @@ def client(db_session):
 
 @pytest.fixture()
 def tenant(db_session) -> Tenant:
-    return create_tenant(db_session, "alice", cognito_sub="test-sub-alice")
+    t = create_tenant(db_session, "alice", cognito_sub="test-sub-alice")
+    # 新用戶預設有 20 美金贈送額度；既有計費測試以 0 餘額為基準，這裡歸零。
+    t.wallet.balance_cents = 0
+    db_session.commit()
+    return t

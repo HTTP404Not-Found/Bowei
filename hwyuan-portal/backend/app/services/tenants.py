@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import Plan, Tenant, TrustLevel, Wallet
 from app.services.subdomains import validate_username
 
@@ -47,6 +48,6 @@ def create_tenant(db: Session, username: str, cognito_sub: str | None = None) ->
     )
     db.add(tenant)
     db.flush()  # get tenant.id
-    db.add(Wallet(tenant_id=tenant.id, balance_cents=0))
+    db.add(Wallet(tenant_id=tenant.id, balance_cents=settings.signup_credit_cents))
     db.flush()
     return tenant

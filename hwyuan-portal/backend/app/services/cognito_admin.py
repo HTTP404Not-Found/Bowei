@@ -63,6 +63,8 @@ class InvitedUser:
 class CognitoAdminClient(Protocol):
     def invite_user(self, email: str) -> InvitedUser: ...
 
+    def delete_user(self, username_or_sub: str) -> bool: ...
+
 
 def _validate_email(email: str) -> str:
     email = (email or "").strip().lower()
@@ -93,6 +95,14 @@ class InMemoryCognitoAdminClient:
         )
         self._invited[email] = user
         return user
+
+    def delete_user(self, username_or_sub: str) -> bool:
+        """離線骨架：移除對應邀請紀錄；找不到回 False（冪等）。"""
+        for email, user in list(self._invited.items()):
+            if username_or_sub in (email, user.sub):
+                del self._invited[email]
+                return True
+        return False
 
 
 class BotoCognitoAdminClient:
@@ -128,6 +138,16 @@ class BotoCognitoAdminClient:
             created_at=datetime.now(timezone.utc).isoformat(),
             backend=self.backend_name,
         )
+
+    def delete_user(self, username_or_sub: str) -> bool:
+        """``admin_delete_user``（Username 可用 sub）；用戶已不存在回 False。"""
+        try:
+            self._idp.admin_delete_user(UserPoolId=self._pool, Username=username_or_sub)
+        except self._idp.exceptions.UserNotFoundException:
+            return False
+        except Exception as exc:  # ClientError 等（如 IAM 無 AdminDeleteUser 權限）
+            raise CognitoAdminError(f"admin_delete_user 失敗：{type(exc).__name__}: {exc}") from exc
+        return True
 
 
 _client: CognitoAdminClient | None = None

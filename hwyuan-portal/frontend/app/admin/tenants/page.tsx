@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox, fmtDateTime } from '@/components/AdminStates';
 import { KV, Notice, PageHead, Section, Status } from '@/components/ui';
-import { fetchTenantList, fetchTenantByUsername, type ApiAdminTenant } from '@/lib/api';
+import { fetchTenantList, fetchTenantByUsername, deleteTenant, type ApiAdminTenant } from '@/lib/api';
 
 /**
  * 租戶：清單 GET /v1/admin/tenants；清單裡找不到時可用 GET /v1/tenants/{username} 直接查詢。
@@ -52,6 +52,27 @@ export default function AdminTenantsPage() {
     return q ? listState.tenants.filter((t) => `${t.username} ${t.namespace}`.toLowerCase().includes(q)) : listState.tenants;
   }, [listState, query]);
 
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  async function remove(t: ApiAdminTenant) {
+    if (!window.confirm(`確定刪除租戶「${t.username}」？會一併刪除它的所有應用與 Pod、登入帳號和資料，無法復原。`)) return;
+    setDeletingId(t.id);
+    setNotice(null);
+    try {
+      const r = await deleteTenant(t.id);
+      setNotice({
+        tone: r.errors.length ? 'err' : 'ok',
+        text: `已刪除「${r.username}」：移除 ${r.apps_removed} 個應用、${r.pods_deleted} 個 Pod${r.errors.length ? `；部分清理失敗：${r.errors.join('；')}` : ''}。`,
+      });
+      setReloadTick((n) => n + 1);
+    } catch (e) {
+      setNotice({ tone: 'err', text: e instanceof Error ? e.message : '刪除失敗。' });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   async function lookup() {
     const name = query.trim();
     if (!name) return;
@@ -94,6 +115,8 @@ export default function AdminTenantsPage() {
         />
       </div>
 
+      {notice && <Notice tone={notice.tone} testId="tenant-delete-notice">{notice.text}</Notice>}
+
       <Section flush>
         <div className="mt">
           {listState.kind === 'loading' && <LoadingBox />}
@@ -121,6 +144,7 @@ export default function AdminTenantsPage() {
                     <th className="num">CPU 上限</th>
                     <th className="num">記憶體上限</th>
                     <th>建立時間</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -137,6 +161,11 @@ export default function AdminTenantsPage() {
                         <td className="num">{t.quota_cpu / 1000} vCPU</td>
                         <td className="num">{t.quota_memory_mb} MB</td>
                         <td className="nowrap tnum">{fmtDateTime(t.created_at)}</td>
+                        <td>
+                          <button type="button" className="btn btn--ghost" onClick={() => remove(t)} disabled={deletingId === t.id} data-testid="tenant-delete">
+                            {deletingId === t.id ? '刪除中…' : '刪除'}
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
