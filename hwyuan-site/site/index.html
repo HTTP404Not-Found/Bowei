@@ -13,8 +13,9 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/martian-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/home.css">
 </head>
-<body>
+<body class="home">
   <a class="skip" href="#main">跳到主要內容</a>
 
   <header class="top">
@@ -29,7 +30,6 @@
         <a href="#poc">POC</a>
         <a href="#services">雲端服務</a>
         <a href="#how">運作方式</a>
-        <a href="#features">能做什麼</a>
         <a href="#security">安全</a>
         <a href="#references">參考資料</a>
         <a href="/architecture.html">架構圖</a>
@@ -45,6 +45,7 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap">
+        <p class="eyebrow eyebrow--hero">雲端運算期末專題 · AWS · Kubernetes</p>
         <h1 id="hero-title">把 Docker 映像變成網址。</h1>
         <p class="hero__lead">從 Docker Hub 選一個映像，或直接上傳 docker-compose.yml。部署完成就有自己的 HTTPS 網址，不用租主機、不用設反向代理、不用申請憑證。</p>
 
@@ -71,6 +72,7 @@
 
     <section class="plain" id="team" aria-labelledby="team-title">
       <div class="wrap">
+        <p class="eyebrow">01 · TEAM</p>
         <h2 id="team-title">組員</h2>
         <p class="intro">hwyuan Cloud 期末專題團隊。</p>
         <ul class="team">
@@ -84,6 +86,7 @@
 
     <section class="band" id="motivation" aria-labelledby="motivation-title">
       <div class="wrap">
+        <p class="eyebrow">02 · MOTIVATION</p>
         <h2 id="motivation-title">動機</h2>
         <dl class="features">
           <div>
@@ -104,6 +107,7 @@
 
     <section class="plain" id="poc" aria-labelledby="poc-title">
       <div class="wrap">
+        <p class="eyebrow">03 · PROOF OF CONCEPT</p>
         <h2 id="poc-title">POC：在 AWS 基礎設施上驗證</h2>
         <p class="intro">概念驗證在 AWS Academy Learner Lab（us-west-2）進行，以 RKE2 建立 Kubernetes 叢集（1 個控制節點加 5 個工作節點），由 Argo CD 以 GitOps 方式管理平台元件。</p>
         <ol class="steps">
@@ -125,33 +129,32 @@
 
     <section class="band" id="services" aria-labelledby="services-title">
       <div class="wrap">
+        <p class="eyebrow">04 · AWS SERVICES</p>
         <h2 id="services-title">使用的雲端服務與分工</h2>
-        <table class="svc">
-          <thead><tr><th scope="col">服務</th><th scope="col">在平台中的角色</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">EC2</th><td>RKE2 控制節點與工作節點，租戶容器在 Kata microVM 內執行。</td></tr>
-            <tr><th scope="row">VPC、NLB、ALB</th><td>私有子網路放節點，外部流量只經過負載平衡器進入。</td></tr>
-            <tr><th scope="row">Route 53、ACM</th><td>網域解析與 HTTPS 萬用憑證。</td></tr>
-            <tr><th scope="row">ECR</th><td>儲存平台映像，並以 pull-through 快取上游映像。</td></tr>
-            <tr><th scope="row">S3</th><td>etcd 快照、Flow Logs 與靜態網站內容。</td></tr>
-            <tr><th scope="row">RDS PostgreSQL</th><td>portal 的資料庫。</td></tr>
-            <tr><th scope="row">Cognito</th><td>使用者註冊與登入。</td></tr>
-            <tr><th scope="row">Secrets Manager、SSM</th><td>保管機密與設定。</td></tr>
-            <tr><th scope="row">SNS、GuardDuty</th><td>告警通知與威脅偵測。</td></tr>
-          </tbody>
-        </table>
+        <ul class="svc-grid">
+          <li><h3>EC2</h3><p>RKE2 控制節點與工作節點，租戶容器在 Kata microVM 內執行。</p></li>
+          <li><h3>VPC、NLB、ALB</h3><p>私有子網路放節點，外部流量只經過負載平衡器進入。</p></li>
+          <li><h3>Route 53、ACM</h3><p>網域解析與 HTTPS 萬用憑證。</p></li>
+          <li><h3>ECR</h3><p>儲存平台映像，並以 pull-through 快取上游映像。</p></li>
+          <li><h3>S3</h3><p>etcd 快照、Flow Logs 與靜態網站內容。</p></li>
+          <li><h3>RDS PostgreSQL</h3><p>portal 的資料庫。</p></li>
+          <li><h3>Cognito</h3><p>使用者註冊與登入。</p></li>
+          <li><h3>Secrets Manager、SSM</h3><p>保管機密與設定。</p></li>
+          <li><h3>SNS、GuardDuty</h3><p>告警通知與威脅偵測。</p></li>
+        </ul>
         <h3 class="sub">組員貢獻</h3>
-        <ul class="checks">
-          <li><strong>袁浩瑋</strong>：平台後端與 portal（FastAPI），串接 Cognito 登入與 RDS 資料庫，負責 Kubernetes 上的應用部署流程。</li>
-          <li><strong>游嘉旭</strong>：Terraform 基礎設施（VPC、安全群組、ECR、S3），以及 RKE2 叢集與節點的建置與維運。</li>
-          <li><strong>謝秉宏（PM）</strong>：專案管理與進度掌控，撰寫架構與流程文件，整合各成員成果並負責期末報告。</li>
-          <li><strong>辛弈序</strong>：前端介面與本介紹網站，Argo CD GitOps、監控與服務狀態頁。</li>
+        <ul class="checks checks--cards">
+          <li><strong>袁浩瑋</strong>平台後端與 portal（FastAPI），串接 Cognito 登入與 RDS 資料庫，負責 Kubernetes 上的應用部署流程。</li>
+          <li><strong>游嘉旭</strong>Terraform 基礎設施（VPC、安全群組、ECR、S3），以及 RKE2 叢集與節點的建置與維運。</li>
+          <li><strong>謝秉宏（PM）</strong>專案管理與進度掌控，撰寫架構與流程文件，整合各成員成果並負責期末報告。</li>
+          <li><strong>辛弈序</strong>前端介面與本介紹網站，Argo CD GitOps、監控與服務狀態頁。</li>
         </ul>
       </div>
     </section>
 
     <section class="plain" id="how" aria-labelledby="how-title">
       <div class="wrap">
+        <p class="eyebrow">05 · HOW IT WORKS</p>
         <h2 id="how-title">三個步驟就上線</h2>
         <ol class="steps">
           <li>
@@ -207,6 +210,7 @@ volumes:
 
     <section class="band" id="features" aria-labelledby="features-title">
       <div class="wrap">
+        <p class="eyebrow">06 · FEATURES</p>
         <h2 id="features-title">能做什麼</h2>
         <dl class="features">
           <div>
@@ -239,7 +243,8 @@ volumes:
 
     <section class="plain" id="security" aria-labelledby="security-title">
       <div class="wrap security">
-        <h2 id="security-title">你的應用怎麼被保護</h2>
+        <div class="security__head"><p class="eyebrow">07 · SECURITY</p>
+        <h2 id="security-title">你的應用怎麼被保護</h2></div>
         <div>
         <ul class="checks">
           <li>每個應用都在自己的 microVM 或專屬主機裡執行，即使映像需要 privileged 權限，也碰不到真正的主機。</li>
@@ -254,6 +259,7 @@ volumes:
 
     <section class="band" id="faq" aria-labelledby="faq-title">
       <div class="wrap faq">
+        <p class="eyebrow">08 · FAQ</p>
         <h2 id="faq-title">常見問題</h2>
         <details>
           <summary>可以跑哪些映像？</summary>
@@ -280,6 +286,7 @@ volumes:
 
     <section class="plain" id="references" aria-labelledby="references-title">
       <div class="wrap">
+        <p class="eyebrow">09 · REFERENCES</p>
         <h2 id="references-title">參考資料</h2>
         <ul class="refs">
           <li><a href="https://docs.rke2.io/">RKE2 Documentation</a></li>

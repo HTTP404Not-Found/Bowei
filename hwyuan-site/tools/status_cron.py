@@ -66,8 +66,9 @@ _PAGE_HEAD = """<!DOCTYPE html>
   <meta name="robots" content="noindex">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/home.css">
 </head>
-<body>
+<body class="home">
   <a class="skip" href="#main">跳到主要內容</a>
 
   <header class="top">
@@ -77,11 +78,15 @@ _PAGE_HEAD = """<!DOCTYPE html>
         <span>hwyuan Cloud</span>
       </a>
       <nav class="top__nav" aria-label="頁面導覽">
+        <a href="/#team">組員</a>
+        <a href="/#motivation">動機</a>
+        <a href="/#poc">POC</a>
+        <a href="/#services">雲端服務</a>
         <a href="/#how">運作方式</a>
-        <a href="/#features">能做什麼</a>
         <a href="/#security">安全</a>
-        <a href="/#faq">常見問題</a>
+        <a href="/#references">參考資料</a>
         <a href="/architecture.html">架構圖</a>
+        <a href="/status.html" aria-current="page">服務狀態</a>
       </nav>
       <div class="top__actions">
         <a class="link-quiet" href="https://console.hwyuan.uk/">登入</a>
@@ -99,7 +104,9 @@ _PAGE_TAIL = """  </main>
     <div class="wrap foot__inner">
       <p>© 2026 hwyuan.uk</p>
       <nav class="foot__links" aria-label="頁尾連結">
+        <a href="/#references">參考資料</a>
         <a href="/architecture.html">架構圖</a>
+        <a href="/status.html">服務狀態</a>
         <a href="https://console.hwyuan.uk/">入口網站</a>
       </nav>
     </div>
