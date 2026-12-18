@@ -49,8 +49,11 @@
 ## 4. commit ＋ push ＋ 驗證
 
 - Commit 1：`860d2ea`「sync: 2026-12-18 全量代碼與 AWS 設定（QC3）」— 101 檔（33 新增／68 修改）。
-- Commit 2：REBUILD.md（§7＋§4 指標）＋本報告。【push 後回填】
-- push／HEAD 驗證／repo 能見度：【push 後回填】
+- Commit 2：`52d8326`「docs(WORKPKG-QC3): QC3 同步報告＋REBUILD.md 新帳號必改變數速查（§7，15 項）」— REBUILD.md＋本報告。
+- push：`c00ac9d..52d8326 main -> main` ✓（SSH remote `git@github.com:HTTP404Not-Found/Bowei.git`）。
+- **HEAD 驗證**：`git rev-parse HEAD`＝`git ls-remote origin main`＝`52d8326f15644ee7869638d656800bb9f69394e7` ✓ 相等。
+- **repo 能見度**（GitHub API，gh CLI 已認証为 HTTP404Not-Found）：`private: true`（visibility=private，default_branch=main）✓ — 公開暴露風險無。
+- 本回填 commit 與最終驗證：见 §4 末尾（push 後以 `git ls-remote` 复驗）。
 
 ## 5. 部署文檔檢查（第二個 AWS 帳號）
 
