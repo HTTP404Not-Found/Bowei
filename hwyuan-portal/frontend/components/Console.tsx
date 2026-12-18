@@ -225,6 +225,8 @@ export type TermState = 'off' | 'connecting' | 'open' | 'closed' | 'error';
 export interface TermLine {
   kind: 'sys' | 'cmd' | 'out' | 'err';
   text: string;
+  /** out 行已遇到換行（之後的輸出另起新行）；未設定表示行尚未結束，可續接。 */
+  closed?: boolean;
 }
 
 const TERM_STATE: Record<TermState, { tone: 'on' | 'busy' | 'off' | 'down'; label: string }> = {

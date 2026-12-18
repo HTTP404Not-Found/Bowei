@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import AppState from '@/components/AppState';
+import StackServiceEditor from '@/components/StackServiceEditor';
 import TenantSetup from '@/components/TenantSetup';
 import { Empty, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import {
@@ -16,6 +17,7 @@ import {
   type ApiApp,
   type ApiStack,
 } from '@/lib/api';
+import { portsToSpecs } from '@/lib/port-policy';
 import { stackServices, stackStatusTone, STACK_STATUS_LABEL } from '@/lib/stacks';
 
 /**
@@ -25,6 +27,14 @@ import { stackServices, stackStatusTone, STACK_STATUS_LABEL } from '@/lib/stacks
  * WORKPKG-QE4：下方另加「堆疊服務」區（GET /v1/stacks，非 deleted）——
  * compose 堆疊及其服務列在那裡顯示；堆疊 fetch 失敗只影響該區，不影響應用表。
  */
+
+/** 有公開網址且至少一個對外埠，網址才真的連得到；否則導去該應用的設定。 */
+function isPubliclyReachable(a: ApiApp): boolean {
+  if (!a.subdomain) return false;
+  const ports = a.run_options?.ports;
+  if (!Array.isArray(ports) || ports.length === 0) return true; // 舊資料沒有埠資訊：維持原行為
+  return portsToSpecs(ports, typeof a.run_options?.primary_port === 'number' ? a.run_options.primary_port : null).some((p) => p.expose !== 'only-cluster');
+}
 
 export default function AppsPage() {
   const [apps, setApps] = useState<ApiApp[]>([]);
@@ -37,6 +47,9 @@ export default function AppsPage() {
   // collapsedStacks 收「收合中」的 stack id（預設全部展開，見 toggleStack）。
   const [stacks, setStacks] = useState<ApiStack[] | null>(null);
   const [stacksError, setStacksError] = useState<string | null>(null);
+  // 正在就地編輯設定的服務（`${stackId}/${serviceName}`）
+  const [editingSvc, setEditingSvc] = useState<string | null>(null);
+  const [stacksTick, setStacksTick] = useState(0);
   const [collapsedStacks, setCollapsedStacks] = useState<Set<string>>(new Set());
 
   /** 收合／展開某個堆疊的服務列（預設展開）。 */
@@ -103,7 +116,7 @@ export default function AppsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [stacksTick]);
 
   const running = apps.filter((a) => a.status === 'running').length;
   const listedCost = apps.reduce((sum, a) => sum + (monthlyCostCents[a.id] ?? 0), 0);
@@ -205,12 +218,14 @@ export default function AppsPage() {
                       <AppState status={a.status} />
                     </td>
                     <td>
-                      {a.subdomain ? (
+                      {isPubliclyReachable(a) ? (
                         <a href={`https://${a.subdomain}`} target="_blank" rel="noreferrer" className="mono">
                           {a.subdomain}
                         </a>
                       ) : (
-                        <span className="muted">不對外</span>
+                        <Link href={`/apps/${a.id}?tab=scaling`} className="muted" title="這個應用沒有對外服務，點此到它的設定頁調整連接埠">
+                          {a.subdomain ? <span className="mono">{a.subdomain}</span> : '不對外'} · 前往設定
+                        </Link>
                       )}
                     </td>
                     <td className="num">{a.replicas}</td>
@@ -305,9 +320,20 @@ export default function AppsPage() {
                         </tr>
                         {!collapsed &&
                           services.map((svc) => (
-                            <tr key={`${s.id}-${svc.name}`} className="table__subrow">
+                            <Fragment key={`${s.id}-${svc.name}`}>
+                            <tr className="table__subrow">
                               <td className="table__indent">
-                                <span className="table__main">{svc.name}</span>
+                                <span className="table__main">{svc.name}</span>{' '}
+                                <button
+                                  type="button"
+                                  className="linkbtn"
+                                  aria-expanded={editingSvc === `${s.id}/${svc.name}`}
+                                  onClick={() =>
+                                    setEditingSvc(editingSvc === `${s.id}/${svc.name}` ? null : `${s.id}/${svc.name}`)
+                                  }
+                                >
+                                  {editingSvc === `${s.id}/${svc.name}` ? '收起設定' : '設定'}
+                                </button>
                                 <span className="table__sub mono">{svc.image}</span>
                               </td>
                               <td>
@@ -324,6 +350,18 @@ export default function AppsPage() {
                                 <span className="muted">—</span>
                               </td>
                             </tr>
+                            {editingSvc === `${s.id}/${svc.name}` && (
+                              <tr className="table__subrow">
+                                <td colSpan={6} className="table__indent">
+                                  <StackServiceEditor
+                                    stack={s}
+                                    serviceName={svc.name}
+                                    onSaved={() => setStacksTick((t) => t + 1)}
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                            </Fragment>
                           ))}
                       </Fragment>
                     );

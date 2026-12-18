@@ -1081,7 +1081,7 @@ export default function DeployWizard() {
                   ))}
                 </div>
                 {mode === 'service' && (
-                  <div className="panel panel--line stack" style={{ marginTop: 12 }}>
+                  <div className="panel panel--line toggle-row" style={{ marginTop: 12 }}>
                     <label className="check">
                       <input
                         type="checkbox"
@@ -1093,12 +1093,12 @@ export default function DeployWizard() {
                       />
                       保持終端（等同 docker run -it）
                     </label>
-                    <span className="field__hint">
+                    <span className="field__hint toggle-row__desc">
                       {keepTerminal
                         ? keepTerminalAuto
                           ? '已偵測此映像的啟動指令是 shell（bash／sh），自動打開保持終端——否则容器會立刻結束、反复重啟。副本固定為 1、不自動擴縮、不自動補 80 埠。'
                           : '容器會配置 stdin＋tty（可用終端機連進去操作）。副本固定為 1、不自動擴縮、不自動補 80 埠。'
-                        : '工具型映像（如 ubuntu、alpine）打開後可直接連終端機操作；一般服務（網站、API）不需要。'}
+                        : '給 ubuntu、alpine 這類工具型映像用：開啟後容器不會立刻結束，可從「日誌與終端」連進去操作。網站、API 等一般服務不需要。'}
                     </span>
                   </div>
                 )}

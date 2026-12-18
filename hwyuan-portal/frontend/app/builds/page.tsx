@@ -244,30 +244,34 @@ export default function BuildsPage() {
         <>
           <Section flush>
             <form className="panel stack" onSubmit={handleCreate}>
-              <div className="grid-2">
-                <div className="field">
-                  <label htmlFor="repo">GitHub repo 網址</label>
-                  <input
-                    id="repo"
-                    type="url"
-                    value={repoUrl}
-                    onChange={(e) => handleRepoUrlChange(e.target.value)}
-                    placeholder="https://github.com/org/repo（或 …/tree/main/子目錄）"
-                    spellCheck={false}
-                    required
-                  />
-                  <span className="field__hint">
-                    {urlHint ?? '目前只支援公開 repo；可直接貼 repo 或 /tree/<分支>/<路徑> 網址。'}
-                  </span>
-                </div>
-                <div className="field">
-                  <label htmlFor="image-name">映像名稱</label>
-                  <input id="image-name" value={imageName} onChange={(e) => setImageName(e.target.value)} spellCheck={false} />
+              <div className="form-section">
+                <h3 className="form-section__title">基本設定</h3>
+                <div className="grid-2">
+                  <div className="field">
+                    <label htmlFor="repo">GitHub repo 網址</label>
+                    <input
+                      id="repo"
+                      type="url"
+                      value={repoUrl}
+                      onChange={(e) => handleRepoUrlChange(e.target.value)}
+                      placeholder="https://github.com/org/repo（或 …/tree/main/子目錄）"
+                      spellCheck={false}
+                      required
+                    />
+                    <span className="field__hint">
+                      {urlHint ?? '目前只支援公開 repo；可直接貼 repo 或 /tree/<分支>/<路徑> 網址。'}
+                    </span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="image-name">映像名稱</label>
+                    <input id="image-name" value={imageName} onChange={(e) => setImageName(e.target.value)} spellCheck={false} />
+                    <span className="field__hint">建置完成後會以這個名稱推送到平台 registry。</span>
+                  </div>
                 </div>
               </div>
-              <details className="disclosure">
-                <summary>進階設定</summary>
-                <div className="disclosure__body grid-3">
+              <div className="form-section">
+                <h3 className="form-section__title">進階設定</h3>
+                <div className="grid-3">
                   <div className="field">
                     <label htmlFor="ref">分支或標籤</label>
                     <input id="ref" value={repoRef} onChange={(e) => setRepoRef(e.target.value)} spellCheck={false} />
@@ -281,7 +285,7 @@ export default function BuildsPage() {
                     <input id="df" value={dockerfile} onChange={(e) => setDockerfile(e.target.value)} placeholder="Dockerfile" spellCheck={false} />
                   </div>
                 </div>
-              </details>
+              </div>
               <div className="form-actions">
                 <button type="submit" className="btn" disabled={creating || !repoUrl.trim()}>
                   {creating ? '送出中…' : '開始建置'}
