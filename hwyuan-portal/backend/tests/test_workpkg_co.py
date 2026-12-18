@@ -450,3 +450,46 @@ def test_stack_service_public_host_only_for_web_services(client, tenant):
     assert list(got["service_urls"]) == ["web"]
     assert got["service_urls"]["web"].startswith("web-shop-")
     assert got["service_urls"]["web"].endswith(".apps.hwyuan.uk")
+
+
+def test_stack_services_get_app_rows(client_and_db=None):
+    """sync_service_apps：每個服務一列 App，被拿掉的服務軟刪除。"""
+    from app.db import SessionLocal
+    from app.models import App, Stack, Tenant
+    from app.services import stack_deploy
+
+    db = SessionLocal()
+    try:
+        tenant = db.query(Tenant).first()
+        if tenant is None:
+            tenant = Tenant(username="alice", cognito_sub="sub-x", namespace="t-alice")
+            db.add(tenant)
+            db.flush()
+        stack = Stack(
+            tenant_id=tenant.id,
+            name="shop",
+            status="running",
+            definition={
+                "services": [
+                    {"name": "web", "image": "nginx", "container_ports": [80]},
+                    {"name": "db", "image": "mysql", "container_ports": [3306]},
+                ]
+            },
+        )
+        db.add(stack)
+        db.commit()
+        ids = stack_deploy.sync_service_apps(db, tenant, stack)
+        assert set(ids) == {"web", "db"}
+        web = db.get(App, ids["web"])
+        assert web.name == "shop-web" and web.subdomain
+        assert db.get(App, ids["db"]).subdomain is None
+        stack.definition = {"services": [stack.definition["services"][0]]}
+        db.commit()
+        ids2 = stack_deploy.sync_service_apps(db, tenant, stack)
+        assert set(ids2) == {"web"}
+        assert db.get(App, ids["db"]).deleted_at is not None
+        from app.services.app_reconciler import spec_for
+
+        assert spec_for(db, web) is None
+    finally:
+        db.close()

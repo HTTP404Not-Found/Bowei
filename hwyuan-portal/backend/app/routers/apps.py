@@ -1013,6 +1013,11 @@ def update_app(
     app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
     if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=404, detail="應用不存在")
+    if (app.run_options or {}).get("stack_id"):
+        raise HTTPException(
+            status_code=409,
+            detail="此應用屬於堆疊「"+str((app.run_options or {}).get("stack_name",""))+"」，請到「我的應用 → 堆疊服務」編輯或刪除",
+        )
 
     # 1.53: PATCH applies the same guards as :preview — HPA blocks manual
     # replica changes and candidate values must fit the tenant quota.
@@ -1134,6 +1139,11 @@ def delete_app(app_id: str, principal: CurrentPrincipal, db: Session = Depends(g
     app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
     if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=404, detail="應用不存在")
+    if (app.run_options or {}).get("stack_id"):
+        raise HTTPException(
+            status_code=409,
+            detail="此應用屬於堆疊「"+str((app.run_options or {}).get("stack_name",""))+"」，請到「我的應用 → 堆疊服務」編輯或刪除",
+        )
 
     from datetime import datetime, timezone
 

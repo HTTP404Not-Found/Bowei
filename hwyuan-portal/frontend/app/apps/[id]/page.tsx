@@ -1104,7 +1104,7 @@ export default function AppDetailPage() {
         ) : (
           <p className="muted">
             這個應用不對外開放，沒有公開網址。要開放的話到{' '}
-            <Link href={`/apps/${app.id}?tab=scaling`} className="linkbtn">
+            <Link href={app.run_options?.stack_id ? '/apps' : `/apps/${app.id}?tab=scaling`} className="linkbtn">
               設定連接埠
             </Link>
             。
@@ -1120,6 +1120,17 @@ export default function AppDetailPage() {
           <span>{MODE_LABEL[app.mode] ?? app.mode}</span>
         </p>
       </div>
+
+      {Boolean(app.run_options?.stack_id) && (
+        <Notice tone="info">
+          這個應用屬於堆疊「{String(app.run_options.stack_name ?? '')}」。終端、日誌、事件與用量都能在這裡看；
+          要改設定或刪除，請回{' '}
+          <Link href="/apps" className="linkbtn">
+            我的應用 → 堆疊服務
+          </Link>
+          。
+        </Notice>
+      )}
 
       {restartMsg && <Notice tone={restartMsg.ok ? 'ok' : 'err'}>{restartMsg.text}</Notice>}
 
