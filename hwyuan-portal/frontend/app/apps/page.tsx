@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import AppState from '@/components/AppState';
+import StackToolbar, { deleteStackService } from '@/components/StackToolbar';
 import StackServiceEditor from '@/components/StackServiceEditor';
 import TenantSetup from '@/components/TenantSetup';
 import { Empty, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
@@ -301,6 +302,7 @@ export default function AppsPage() {
                             <span className="table__sub">
                               {services.length} 個服務 · 最後更新 {fmtDate(s.updated_at)}
                             </span>
+                            <StackToolbar stack={s} onChanged={() => setStacksTick((t) => t + 1)} />
                           </td>
                           <td>
                             <Status tone={statusTone}>{statusLabel}</Status>
@@ -333,7 +335,24 @@ export default function AppsPage() {
                                   }
                                 >
                                   {editingSvc === `${s.id}/${svc.name}` ? '收起設定' : '設定'}
-                                </button>
+                                </button>{' '}
+                                {services.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="linkbtn linkbtn--danger"
+                                    onClick={async () => {
+                                      if (!window.confirm(`確定要從堆疊「${s.name}」刪除服務「${svc.name}」？它會停止並移除。`)) return;
+                                      try {
+                                        await deleteStackService(s, svc.name);
+                                        setStacksTick((t) => t + 1);
+                                      } catch (e) {
+                                        window.alert(e instanceof Error ? `刪除失敗：${e.message}` : '刪除失敗。');
+                                      }
+                                    }}
+                                  >
+                                    刪除
+                                  </button>
+                                )}
                                 <span className="table__sub mono">{svc.image}</span>
                               </td>
                               <td>

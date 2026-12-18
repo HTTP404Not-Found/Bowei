@@ -310,6 +310,11 @@ def update_stack(
             (changed if cur_services[name] != new_services[name] else unchanged).append(name)
         stack.definition = {**stack.definition, "services": services}
 
+    # 被拿掉的服務：移除叢集端 Application，否則它會繼續在叢集裡跑。
+    apps_deleted, app_delete_error = stack_deploy.delete_service_applications(
+        tenant, stack.name, removed
+    )
+
     retained_volumes: list[str] = []
     if body.volumes is not None:
         volumes = [v.model_dump() for v in body.volumes]
@@ -339,6 +344,8 @@ def update_stack(
                 "changed": changed,
                 "unchanged": unchanged,
                 "retained_volumes": retained_volumes,
+                "applications_deleted": apps_deleted,
+                "application_delete_error": app_delete_error,
             },
         )
     )
