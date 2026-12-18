@@ -233,6 +233,8 @@ export interface ApiNode {
   /** WORKPKG-W3（UA10-B1）pod requests 加總；舊後端可能未回傳，以 0 預設。 */
   cpu_requested_millicores?: number;
   memory_requested_mb?: number;
+  /** 支援 KVM（Kata 隔離）＝可跑租戶容器；舊後端未回傳視為 false。 */
+  kvm?: boolean;
   zone: string | null;
 }
 
@@ -281,6 +283,9 @@ export interface ApiNodePod {
   memory_mb: number;
   app_id: string | null;
   tenant_id: string | null;
+  /** 租戶帳號名／應用名（舊後端可能未回傳）。 */
+  tenant_name?: string | null;
+  app_name?: string | null;
 }
 
 /** GET /v1/admin/nodes/{node_id}/pods — 需要營運者 token；非營運者回 403。

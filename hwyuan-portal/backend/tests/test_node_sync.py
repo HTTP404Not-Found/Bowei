@@ -413,3 +413,31 @@ def test_tenants_list_endpoint(client, db_session, tenant):
             assert field in row
     finally:
         _teardown_operator(client)
+
+def test_sync_sets_kvm_flag_from_node_labels(db_session):
+    """有 KVM label 的節點 kvm=True，其餘 False（只有 KVM 節點能跑租戶容器）。"""
+    nodes = json.dumps(
+        {
+            "items": [
+                {
+                    "metadata": {"name": "kvm-node", "labels": {"node-restriction.kubernetes.io/kvm": "true"}},
+                    "spec": {},
+                    "status": {"capacity": {"cpu": "2", "memory": "8Gi"}},
+                },
+                {
+                    "metadata": {"name": "plain-node", "labels": {}},
+                    "spec": {},
+                    "status": {"capacity": {"cpu": "2", "memory": "8Gi"}},
+                },
+            ]
+        }
+    )
+
+    def runner(argv, *a, **k):
+        if argv[:3] == ["kubectl", "get", "nodes"]:
+            return nodes
+        raise ClusterCommandError("skip")
+
+    sync_nodes(db_session, runner=runner)
+    flags = {n.name: n.kvm for n in db_session.query(Node).all()}
+    assert flags == {"kvm-node": True, "plain-node": False}

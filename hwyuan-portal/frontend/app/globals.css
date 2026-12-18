@@ -1139,3 +1139,16 @@ a.tabs__tab { text-decoration: none; }
 .guide__list dt { font-weight: 600; }
 .guide__list dd { color: var(--muted); max-width: 70ch; line-height: 1.55; margin: 0; }
 @media (max-width: 40rem) { .guide__list { grid-template-columns: minmax(0, 1fr); } }
+
+/* 節點頁：卡片格狀、容器清單 */
+.nodegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin: 1.25rem 0 2rem; }
+.nodegrid .node { display: flex; flex-direction: column; gap: 0.85rem; padding: 1.1rem 1.2rem; border: 1px solid var(--rule); border-radius: calc(var(--radius) * 1.5); background: var(--paper); }
+.nodename { overflow-wrap: anywhere; }
+.nodekvm { margin: 0; }
+.nodeactions { flex-wrap: wrap; gap: 0.5rem; margin-top: auto; }
+.guide__steps { margin: 0.5rem 0 0 1.2rem; display: flex; flex-direction: column; gap: 0.4rem; font-size: var(--step-caption); line-height: 1.6; }
+.podlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.podlist__item { padding: 0.7rem 0; border-top: 1px solid var(--rule); }
+.podlist__name { overflow-wrap: anywhere; word-break: break-all; font-weight: 600; }
+.podlist__meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.2rem; color: var(--muted); }
+.podlist__meta strong { color: var(--ink); }
