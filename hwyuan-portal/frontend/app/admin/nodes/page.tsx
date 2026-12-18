@@ -109,6 +109,8 @@ export default function AdminNodesPage() {
   const [nodes, setNodes] = useState<ApiNode[]>([]);
   const [apiError, setApiError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  // 最後一次成功取得節點資料的時間（自動更新與手動重整都會更新）
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   // WORKPKG-V3：手動 cluster→DB 同步（POST /v1/admin/nodes:sync）狀態
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -143,6 +145,7 @@ export default function AdminNodesPage() {
         setNodes(nodeList);
         setSource('api');
         setApiError(null);
+        setUpdatedAt(new Date());
       } catch (e) {
         if (cancelled) return;
         setApiError(e instanceof ApiError ? e.message : '發生錯誤。');
@@ -153,6 +156,27 @@ export default function AdminNodesPage() {
       cancelled = true;
     };
   }, [reloadTick]);
+
+  // 每 30 秒靜默更新節點資料：只換資料，不顯示載入中、不動打開的容器視窗；
+  // 分頁在背景時不打 API；失敗就保留舊資料（下一輪再試）。
+  const podNodeId = podNode?.id ?? null;
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const list = await fetchAdminNodes();
+        setNodes(list);
+        setUpdatedAt(new Date());
+        if (podNodeId) {
+          const pods = await fetchNodePods(podNodeId);
+          setPodState((cur) => (cur && cur.status === 'loading' ? cur : { status: 'api', pods }));
+        }
+      } catch {
+        /* 保留舊資料 */
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [podNodeId]);
 
   // WORKPKG-W3（UA10-B4）：進頁載入全部 ASG（GET /v1/admin/autoscaling/groups）
   useEffect(() => {
@@ -285,7 +309,7 @@ export default function AdminNodesPage() {
     <AdminShell>
       <PageHead
         title="節點"
-        lead="節點就是跑容器的主機（EC2）。這頁告訴你：哪幾台能跑租戶的應用、還有沒有空位、上面跑了什麼。"
+        lead={`節點就是跑容器的主機（EC2）。這頁告訴你：哪幾台能跑租戶的應用、還有沒有空位、上面跑了什麼。每 30 秒自動更新${updatedAt ? `（最後更新 ${updatedAt.toLocaleTimeString('zh-TW', { hour12: false })}）` : ''}。`}
         actions={
           <>
             <button type="button" className="btn btn--ghost" onClick={runSync} disabled={syncBusy} data-testid="nodes-sync-button">
