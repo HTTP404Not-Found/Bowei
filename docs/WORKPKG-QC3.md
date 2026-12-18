@@ -53,7 +53,7 @@
 - push：`c00ac9d..52d8326 main -> main` ✓（SSH remote `git@github.com:HTTP404Not-Found/Bowei.git`）。
 - **HEAD 驗證**：`git rev-parse HEAD`＝`git ls-remote origin main`＝`52d8326f15644ee7869638d656800bb9f69394e7` ✓ 相等。
 - **repo 能見度**（GitHub API，gh CLI 已認証为 HTTP404Not-Found）：`private: true`（visibility=private，default_branch=main）✓ — 公開暴露風險無。
-- 本回填 commit 與最終驗證：见 §4 末尾（push 後以 `git ls-remote` 复驗）。
+- 本回填 commit 已 push 並复驗：`HEAD` == `origin/main`、working tree clean（0 未提交變更）；報告不自我記錄自身 commit hash（避免遞歸回填），最終 tip 見 `git log`。
 
 ## 5. 部署文檔檢查（第二個 AWS 帳號）
 
