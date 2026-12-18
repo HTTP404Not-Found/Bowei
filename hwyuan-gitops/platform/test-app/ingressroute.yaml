@@ -17,9 +17,10 @@ spec:
         - name: whoami
           port: 80
   tls:
-    # RH1（2026-12-17）：Let's Encrypt *.apps.hwyuan.uk（lego＋Route 53 DNS-01 簽發，
-    # 見 docs/WORKPKG-RH1.md）。secret 建於本 ns（test-app），Traefik 只載入被路由引用的憑證。
-    secretName: apps-hwyuan-uk-tls
+    # 2026-12-18：test-app 命名空間被系統精簡清掉後重建，apps-hwyuan-uk-tls secret 已不存在
+    # （引用不存在的 secret 會令 Traefik 退回預設憑證且路由整條不載入）。
+    # 與 site-demo/hwyuan-site-cloud-apps 一致：不掛 secretName，使用 Traefik 預設憑證。
+    {}
 ---
 # gRPC 測試服務範例骨架（1.7 DoD：gRPC 經 h2 可呼叫）[待實測]。
 # 替換 image/service 為實際 gRPC server 後，用 grpcurl 驗證：
