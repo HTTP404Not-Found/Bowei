@@ -43,7 +43,7 @@ body.home {
     radial-gradient(60rem 28rem at 85% -10%, rgba(91, 124, 255, 0.45), transparent 60%),
     radial-gradient(40rem 24rem at 5% 110%, rgba(45, 212, 167, 0.22), transparent 60%),
     var(--navy);
-  padding: clamp(4rem, 3rem + 6vw, 8rem) 0 clamp(4rem, 3rem + 4vw, 7rem);
+  padding: clamp(2.5rem, 2rem + 3vw, 4.5rem) 0 clamp(2.5rem, 2rem + 3vw, 4.5rem);
 }
 .home .hero h1 { max-width: 20ch; font-size: clamp(2.5rem, 1.6rem + 4.2vw, 4.75rem); letter-spacing: -0.01em; }
 .home .hero__lead { color: #B5C0D8; max-width: 40em; font-size: 1.15rem; }
@@ -74,7 +74,7 @@ body.home {
 .home .dot { background: var(--accent-2); }
 
 /* ---------- 區塊共用 ---------- */
-.home .plain, .home .band { padding: clamp(3.5rem, 2.5rem + 5vw, 7rem) 0; background: transparent; }
+.home .plain, .home .band { padding: clamp(2.5rem, 2rem + 2.5vw, 4.5rem) 0; background: transparent; }
 .home .band { background: #fff; border-block: 1px solid var(--line); }
 .home h2 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem); letter-spacing: -0.005em; }
 .home .intro { color: var(--muted); max-width: 44em; margin-top: 1rem; }
@@ -100,19 +100,19 @@ body.home {
 .home .band .faq details { background: var(--soft); box-shadow: none; }
 
 /* ---------- 組員 ---------- */
-.home .team { margin-top: 2.5rem; gap: 1.25rem; }
+.home .team { margin-top: 1.75rem; gap: 1.25rem; }
 .home .team li { padding: 1.75rem 1rem 1.5rem; }
 .home .team__photo { width: 8rem; height: 8rem; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--accent); }
 .home .team h3 { font-size: 1.1rem; }
 
 /* ---------- 動機、功能：三欄卡片 ---------- */
-.home .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr)); gap: 1.25rem; margin-top: 2.5rem; }
+.home .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr)); gap: 1.25rem; margin-top: 1.75rem; }
 .home .features div { padding: 1.6rem; border-top: 3px solid var(--accent); }
 .home .features dt { font-size: 1.1rem; }
 .home .features dd { max-width: none; font-size: 0.97rem; }
 
 /* ---------- 步驟：大數字卡片 ---------- */
-.home .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.25rem; margin-top: 2.5rem; padding: 0; list-style: none; counter-reset: s; }
+.home .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.25rem; margin-top: 1.75rem; padding: 0; list-style: none; counter-reset: s; }
 .home .steps li { position: relative; padding: 1.75rem 1.6rem 1.6rem; counter-increment: s; }
 .home .steps li::before {
   content: counter(s, decimal-leading-zero);
@@ -127,11 +127,11 @@ body.home {
 .home .steps p { color: var(--muted); margin-top: 0.4rem; font-size: 0.97rem; }
 
 /* ---------- 雲端服務卡片 ---------- */
-.home .svc-grid { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+.home .svc-grid { list-style: none; margin: 1.75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
 .home .svc-grid li { padding: 1.2rem 1.3rem; }
 .home .svc-grid h3 { font-family: var(--mono); font-size: 0.92rem; color: var(--link); margin-bottom: 0.35rem; }
 .home .svc-grid p { color: var(--muted); font-size: 0.93rem; line-height: 1.6; }
-.home .sub { margin-top: 3.5rem; font-size: 1.35rem; }
+.home .sub { margin-top: 2.25rem; font-size: 1.35rem; }
 .home .checks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 1rem; margin-top: 1.25rem; }
 .home .checks--cards li { padding: 1.2rem 1.3rem; border-top: 0; }
 .home .checks--cards li::before { display: none; }
@@ -163,7 +163,7 @@ body.home {
 .home .refs a:hover { border-color: var(--accent); }
 
 /* ---------- 結尾與頁尾 ---------- */
-.home .closing { background: var(--navy); color: #fff; padding: clamp(3.5rem, 2.5rem + 4vw, 6rem) 0; text-align: center; }
+.home .closing { background: var(--navy); color: #fff; padding: clamp(2.5rem, 2rem + 2.5vw, 4rem) 0; text-align: center; }
 .home .closing__inner { display: flex; flex-direction: column; align-items: center; gap: 1.75rem; }
 .home .foot { background: var(--navy); color: #8A97B3; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .home .foot a { color: #B5C0D8; }
@@ -181,7 +181,7 @@ body.home {
   background:
     radial-gradient(50rem 20rem at 90% -20%, rgba(91, 124, 255, 0.4), transparent 60%),
     var(--navy);
-  padding: clamp(3rem, 2rem + 4vw, 5.5rem) 0 clamp(2.5rem, 2rem + 2vw, 3.5rem);
+  padding: clamp(2rem, 1.5rem + 2.5vw, 3.5rem) 0 clamp(1.75rem, 1.5rem + 1.5vw, 2.5rem);
 }
 .home .pagehead h1 { font-size: clamp(2rem, 1.4rem + 2.6vw, 3.25rem); }
 .home .pagehead__lead { color: #B5C0D8; }
