@@ -3704,11 +3704,8 @@ spec:
     spec:
       serviceAccountName: velero
       automountServiceAccountToken: true
-      # WORKPKG-GX: tolerate control-plane taint so node-agent keeps coverage on CP nodes
-      tolerations:
-        - key: "node-role.kubernetes.io/control-plane"
-          operator: "Exists"
-          effect: "NoSchedule"
+      # 精簡系統 Pod：移除 control-plane toleration（租戶 Pod/PV 不會排到控制節點，
+      # 該節點的 node-agent 無備份對象）。WORKPKG-GX 原先加此項僅為「覆蓋一致」。
       securityContext:
         runAsUser: 0
       terminationGracePeriodSeconds: 3600
