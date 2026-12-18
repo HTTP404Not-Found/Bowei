@@ -37,6 +37,12 @@ function isPubliclyReachable(a: ApiApp): boolean {
   return portsToSpecs(ports, typeof a.run_options?.primary_port === 'number' ? a.run_options.primary_port : null).some((p) => p.expose !== 'only-cluster');
 }
 
+/** 映像字串縮短：去掉內部鏡像網域前綴，digest 只留前 8 碼（完整值放 title）。 */
+function shortImage(image: string): string {
+  const noHost = image.replace(/^[^/]+\.amazonaws\.com\/(?:docker-hub\/(?:library-)?)?/, '');
+  return noHost.replace(/@sha256:([0-9a-f]{8})[0-9a-f]+/, '@$1…');
+}
+
 export default function AppsPage() {
   const [apps, setApps] = useState<ApiApp[]>([]);
   const [source, setSource] = useState<'loading' | 'api' | 'unauthorized' | 'no-tenant' | 'error'>('loading');
@@ -244,15 +250,14 @@ export default function AppsPage() {
         </div>
       )}
 
-      {/* WORKPKG-QE4：堆疊服務（GET /v1/stacks，非 deleted）。服務列似 app 列，
-          但**不**連 /apps/{id}（堆疊不在 apps 表，連了會 404）；管理去 /compose。 */}
+      {/* 堆疊服務：每個服務就是一個應用——有網址、狀態、資源與設定；堆疊只是把它們分組。 */}
       {source === 'api' && (
         <Section
           title="堆疊服務"
-          hint="Compose 部署的多服務堆疊。服務狀態與堆疊部署狀態一致；編輯、重部署與刪除請到 Compose 頁。"
+          hint="用 Compose 一次部署的一組應用。每個服務都是獨立的應用，有自己的網址與設定。"
           actions={
             <Link href="/compose" className="linkbtn">
-              到 Compose 管理堆疊
+              貼上 compose 建立新堆疊
             </Link>
           }
         >
@@ -267,128 +272,93 @@ export default function AppsPage() {
               貼上 compose 檔，建立第一個多服務堆疊。
             </p>
           )}
-          {stacks !== null && stacks.length > 0 && (
-            <div className="table-scroll">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>堆疊／服務</th>
-                    <th>狀態</th>
-                    <th>網址</th>
-                    <th className="num">副本</th>
-                    <th>每個副本</th>
-                    <th className="num">本月費用</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stacks.map((s) => {
-                    const services = stackServices(s.definition);
-                    const collapsed = collapsedStacks.has(s.id);
-                    const statusLabel = STACK_STATUS_LABEL[s.status] ?? s.status;
-                    const statusTone = stackStatusTone(s.status);
-                    return (
-                      <Fragment key={s.id}>
-                        <tr>
-                          <td>
-                            <span className="table__main">{s.name}</span>{' '}
+          <div className="stackcards">
+            {(stacks ?? []).map((s) => {
+              const services = stackServices(s.definition);
+              const statusLabel = STACK_STATUS_LABEL[s.status] ?? s.status;
+              const statusTone = stackStatusTone(s.status);
+              return (
+                <article key={s.id} className="stackcard">
+                  <header className="stackcard__head">
+                    <div>
+                      <h3 className="stackcard__name">{s.name}</h3>
+                      <span className="caption muted">
+                        {services.length} 個服務 · 最後更新 {fmtDate(s.updated_at)}
+                      </span>
+                    </div>
+                    <Status tone={statusTone}>{statusLabel}</Status>
+                  </header>
+                  <StackToolbar stack={s} onChanged={() => setStacksTick((t) => t + 1)} />
+                  <ul className="svclist">
+                    {services.map((svc) => {
+                      const key = `${s.id}/${svc.name}`;
+                      const host = s.service_urls?.[svc.name];
+                      return (
+                        <li key={key} className="svc">
+                          <div className="svc__main">
+                            <span className="svc__name">{svc.name}</span>
+                            <Status tone={statusTone}>{statusLabel}</Status>
+                          </div>
+                          <div className="svc__url">
+                            {host ? (
+                              <a href={`https://${host}`} target="_blank" rel="noreferrer" className="mono">
+                                https://{host}
+                              </a>
+                            ) : (
+                              <span className="muted">
+                                只在叢集內使用（不對外）·{' '}
+                                <button type="button" className="linkbtn" onClick={() => setEditingSvc(key)}>
+                                  到設定加連接埠
+                                </button>
+                              </span>
+                            )}
+                          </div>
+                          <div className="svc__meta caption muted">
+                            <span title={svc.image}>映像 {shortImage(svc.image)}</span>
+                            <span>
+                              {svc.replicas} 副本 · {svc.cpu_millicores / 1000} vCPU · {svc.memory_mb} MiB
+                            </span>
+                          </div>
+                          <div className="svc__actions">
                             <button
                               type="button"
                               className="linkbtn"
-                              aria-expanded={!collapsed}
-                              onClick={() => toggleStack(s.id)}
+                              aria-expanded={editingSvc === key}
+                              onClick={() => setEditingSvc(editingSvc === key ? null : key)}
                             >
-                              {collapsed ? '展開服務' : '收合服務'}
+                              {editingSvc === key ? '收起設定' : '設定'}
                             </button>
-                            <span className="table__sub">
-                              {services.length} 個服務 · 最後更新 {fmtDate(s.updated_at)}
-                            </span>
-                            <StackToolbar stack={s} onChanged={() => setStacksTick((t) => t + 1)} />
-                          </td>
-                          <td>
-                            <Status tone={statusTone}>{statusLabel}</Status>
-                          </td>
-                          <td>
-                            <span className="muted">—</span>
-                          </td>
-                          <td className="num">
-                            <span className="muted">—</span>
-                          </td>
-                          <td>
-                            <span className="muted">—</span>
-                          </td>
-                          <td className="num">
-                            <span className="muted">—</span>
-                          </td>
-                        </tr>
-                        {!collapsed &&
-                          services.map((svc) => (
-                            <Fragment key={`${s.id}-${svc.name}`}>
-                            <tr className="table__subrow">
-                              <td className="table__indent">
-                                <span className="table__main">{svc.name}</span>{' '}
-                                <button
-                                  type="button"
-                                  className="linkbtn"
-                                  aria-expanded={editingSvc === `${s.id}/${svc.name}`}
-                                  onClick={() =>
-                                    setEditingSvc(editingSvc === `${s.id}/${svc.name}` ? null : `${s.id}/${svc.name}`)
+                            {services.length > 1 && (
+                              <button
+                                type="button"
+                                className="linkbtn linkbtn--danger"
+                                onClick={async () => {
+                                  if (!window.confirm(`確定要從堆疊「${s.name}」刪除服務「${svc.name}」？它會停止並移除。`)) return;
+                                  try {
+                                    await deleteStackService(s, svc.name);
+                                    setStacksTick((t) => t + 1);
+                                  } catch (e) {
+                                    window.alert(e instanceof Error ? `刪除失敗：${e.message}` : '刪除失敗。');
                                   }
-                                >
-                                  {editingSvc === `${s.id}/${svc.name}` ? '收起設定' : '設定'}
-                                </button>{' '}
-                                {services.length > 1 && (
-                                  <button
-                                    type="button"
-                                    className="linkbtn linkbtn--danger"
-                                    onClick={async () => {
-                                      if (!window.confirm(`確定要從堆疊「${s.name}」刪除服務「${svc.name}」？它會停止並移除。`)) return;
-                                      try {
-                                        await deleteStackService(s, svc.name);
-                                        setStacksTick((t) => t + 1);
-                                      } catch (e) {
-                                        window.alert(e instanceof Error ? `刪除失敗：${e.message}` : '刪除失敗。');
-                                      }
-                                    }}
-                                  >
-                                    刪除
-                                  </button>
-                                )}
-                                <span className="table__sub mono">{svc.image}</span>
-                              </td>
-                              <td>
-                                <Status tone={statusTone}>{statusLabel}</Status>
-                              </td>
-                              <td>
-                                <span className="muted">—</span>
-                              </td>
-                              <td className="num">{svc.replicas}</td>
-                              <td className="nowrap">
-                                {svc.cpu_millicores / 1000} vCPU · {svc.memory_mb} MiB
-                              </td>
-                              <td className="num">
-                                <span className="muted">—</span>
-                              </td>
-                            </tr>
-                            {editingSvc === `${s.id}/${svc.name}` && (
-                              <tr className="table__subrow">
-                                <td colSpan={6} className="table__indent">
-                                  <StackServiceEditor
-                                    stack={s}
-                                    serviceName={svc.name}
-                                    onSaved={() => setStacksTick((t) => t + 1)}
-                                  />
-                                </td>
-                              </tr>
+                                }}
+                              >
+                                刪除
+                              </button>
                             )}
-                            </Fragment>
-                          ))}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                          </div>
+                          {editingSvc === key && (
+                            <div className="svc__editor">
+                              <StackServiceEditor stack={s} serviceName={svc.name} onSaved={() => setStacksTick((t) => t + 1)} />
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </article>
+              );
+            })}
+          </div>
         </Section>
       )}
     </AppShell>

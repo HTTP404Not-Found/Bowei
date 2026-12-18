@@ -92,6 +92,48 @@ def service_app_name(tenant: Tenant, stack_name: str, service_name: str) -> str:
     return f"{tenant.username}--{stack}-{svc}"
 
 
+#: 資料庫／快取／訊息佇列等常見內部埠：不對外開放公開網址。
+PRIVATE_PORTS = frozenset(
+    {22, 1433, 3306, 5432, 5672, 6379, 9042, 9200, 11211, 15672, 27017}
+)
+
+
+def _int_ports(svc: dict) -> list[int]:
+    out: list[int] = []
+    for p in svc.get("container_ports") or []:
+        try:
+            out.append(int(p))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def public_port(svc: dict) -> int | None:
+    """服務的對外 HTTP 埠：第一個不是資料庫／SSH 類內部埠的容器埠；沒有則 None。"""
+    for p in _int_ports(svc):
+        if p not in PRIVATE_PORTS:
+            return p
+    return None
+
+
+def service_public_host(tenant: Tenant, stack_name: str, svc: dict) -> str:
+    """服務的公開網址主機名：``<服務>-<堆疊>-<帳號>.<平台網域>``；內部服務回空字串。"""
+    if public_port(svc) is None:
+        return ""
+    from app.config import settings
+
+    label = "-".join(
+        part
+        for part in (
+            sanitize_dns_label(str(svc.get("name") or "")),
+            sanitize_dns_label(stack_name),
+            sanitize_dns_label(tenant.username),
+        )
+        if part
+    )[:63].strip("-")
+    return f"{label}.{settings.subdomain_base_domain}" if label else ""
+
+
 def _chart_size(size_mb: object) -> str:
     """size_mb → chart ``volumes[].size`` 字串（1024→``1Gi``，其余 ``<n>Mi``）。"""
     try:
@@ -155,6 +197,11 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
     # command 欄位；舊 build_spec 不傳 → db 等服務 env 全丢（MARIADB_ROOT_PASSWORD
     # 缺失 → CrashLoopBackOff）。env 值一律轉字串（chart schema 收 string）。
     run_options: dict = {"ports": ports}
+    # 有對外 HTTP 埠的服務拿公開網址；資料庫等內部服務維持僅叢集內可連。
+    host = service_public_host(tenant, stack.name, svc)
+    web_port = public_port(svc)
+    if host and web_port is not None:
+        run_options["primary_port"] = web_port
     env = svc.get("env")
     if isinstance(env, dict) and env:
         run_options["env"] = {str(k): "" if v is None else str(v) for k, v in env.items()}
@@ -182,7 +229,7 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
             "persistent": any(v["type"] == "persistent" for v in vols),
             "namespace": tenant.namespace,
             "app_id": f"stack:{stack.id}:{svc.get('name')}",
-            "subdomain": None,
+            "subdomain": host or None,
         },
     )
 

@@ -70,6 +70,18 @@ def _get_stack(db: Session, tenant: Tenant, stack_id: str) -> Stack:
     return stack
 
 
+def _stack_out(stack: Stack, tenant: Tenant) -> StackOut:
+    """StackOut＋各服務的公開網址（內部服務不含）。"""
+    out = StackOut.model_validate(stack)
+    urls: dict[str, str] = {}
+    for svc in (stack.definition or {}).get("services", []):
+        host = stack_deploy.service_public_host(tenant, stack.name, svc)
+        if host and svc.get("name"):
+            urls[str(svc["name"])] = host
+    out.service_urls = urls
+    return out
+
+
 def _validate_services(services: list) -> None:
     names = [s["name"] for s in services]
     if len(names) != len(set(names)):
@@ -210,12 +222,13 @@ def list_stacks(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return (
+    stacks = (
         db.query(Stack)
         .filter(Stack.tenant_id == tenant.id, Stack.deleted_at.is_(None))
         .order_by(Stack.created_at)
         .all()
     )
+    return [_stack_out(s, tenant) for s in stacks]
 
 
 @router.get("/{stack_id}", response_model=StackOut)
@@ -225,7 +238,7 @@ def get_stack(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return _get_stack(db, tenant, stack_id)
+    return _stack_out(_get_stack(db, tenant, stack_id), tenant)
 
 
 # ---------- deploy（WORKPKG-BZ7：202 非同步重部署） ----------
@@ -351,7 +364,7 @@ def update_stack(
     )
     db.commit()
     db.refresh(stack)
-    return stack
+    return _stack_out(stack, tenant)
 
 
 # ---------- diff ----------
