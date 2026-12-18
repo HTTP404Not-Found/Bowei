@@ -14,13 +14,13 @@ const PRIMARY = [
   { href: '/admin/nodes', label: '節點' },
   { href: '/admin/tenants', label: '租戶' },
   { href: '/admin/abuse', label: '濫用處理' },
+  { href: '/admin/dns', label: 'DNS' },
 ];
 const MORE = [
   { href: '/admin/audit', label: '稽核紀錄' },
   { href: '/admin/cost-guard', label: '成本保護' },
   { href: '/admin/legal-holds', label: '法律保留' },
   { href: '/admin/retention', label: '保留政策' },
-  { href: '/admin/dns', label: 'DNS' },
 ];
 
 export default function AdminShell({ children }: { children: React.ReactNode }) {

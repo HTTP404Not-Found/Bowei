@@ -151,8 +151,8 @@ const STACK_STATUS: Record<string, string> = {
 };
 
 export default function ComposePage() {
-  const [stackName, setStackName] = useState('my-stack');
-  const [composeText, setComposeText] = useState(SAMPLE);
+  const [stackName, setStackName] = useState('');
+  const [composeText, setComposeText] = useState('');
   const [envText, setEnvText] = useState('');
   const [busy, setBusy] = useState(false);
   const [convertError, setConvertError] = useState<string | null>(null);
@@ -397,6 +397,10 @@ export default function ComposePage() {
   }
 
   async function handleCreate() {
+    if (!stackName.trim()) {
+      setMsg({ ok: false, text: '請先填寫堆疊名稱。' });
+      return;
+    }
     setBusy(true);
     setConvertError(null);
     setMsg(null);
@@ -413,7 +417,7 @@ export default function ComposePage() {
         return;
       }
       const created = await createStack({
-        name: stackName.trim() || 'my-stack',
+        name: stackName.trim(),
         services: out.definition.services,
         volumes: out.definition.volumes,
       });
@@ -583,9 +587,9 @@ export default function ComposePage() {
             <div className="row row--top">
               <div className="field grow">
                 <label htmlFor="stack-name">堆疊名稱</label>
-                <input id="stack-name" value={stackName} onChange={(e) => setStackName(e.target.value)} autoComplete="off" spellCheck={false} />
+                <input id="stack-name" value={stackName} onChange={(e) => setStackName(e.target.value)} placeholder="例如 blog、shop" autoComplete="off" spellCheck={false} />
                 <span className="field__hint">
-                  每個對外服務的網址會是 <span className="mono">服務-{stackName.trim() || 'my-stack'}-帳號.apps.hwyuan.uk</span>
+                  每個對外服務的網址會是 <span className="mono">服務-{stackName.trim() || '堆疊名稱'}-帳號.apps.hwyuan.uk</span>
                 </span>
               </div>
               <div className="field">
@@ -602,6 +606,7 @@ export default function ComposePage() {
               <textarea
                 id="compose-text"
                 value={composeText}
+                placeholder={'貼上你的 docker-compose.yml，或按右側範例的「載入」。'}
                 onChange={(e) => setComposeText(e.target.value)}
                 rows={18}
                 spellCheck={false}

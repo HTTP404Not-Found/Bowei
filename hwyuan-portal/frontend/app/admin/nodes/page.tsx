@@ -267,7 +267,7 @@ export default function AdminNodesPage() {
     <AdminShell>
       <PageHead
         title="節點"
-        lead="依可用區列出工作節點。點容器方塊可以看每個容器屬於哪個租戶。"
+        lead="每台工作節點（EC2 主機）目前有多忙、還剩多少空間。下面的卡片依可用區分組。"
         actions={
           <>
             <button type="button" className="btn btn--ghost" onClick={runSync} disabled={syncBusy} data-testid="nodes-sync-button">
@@ -282,6 +282,28 @@ export default function AdminNodesPage() {
 
       {syncMsg && <Notice testId="nodes-sync-msg">{syncMsg}</Notice>}
       {nodeOpError && <Notice tone="err" testId="node-op-error">{nodeOpError}</Notice>}
+      <details className="panel guide" open>
+        <summary className="strong">這頁怎麼看？</summary>
+        <dl className="guide__list">
+          <dt>實際使用</dt>
+          <dd>節點此刻真的用掉多少 CPU 與記憶體，會隨流量上下跳動。</dd>
+          <dt>已預留</dt>
+          <dd>
+            所有容器「申請」的資源加總（Kubernetes 的 requests）。就算容器閒著沒用，這些資源也已經被占住、不能再分給別人。
+            新容器能不能排進來，看的是「已預留」，不是「實際使用」，所以實際使用很低但已預留很高，節點一樣會被視為滿了。
+          </dd>
+          <dt>容器（Pod）</dt>
+          <dd>跑在這台節點上的容器數量。點下去可以看每一個屬於哪個租戶；灰色是平台自己的元件，彩色是租戶的應用。</dd>
+          <dt>只有 KVM 節點能跑租戶容器</dt>
+          <dd>
+            租戶的容器要放進 Kata 虛擬機隔離執行，這需要節點支援 KVM（巢狀虛擬化）。
+            沒有 KVM 的節點只能跑平台元件，租戶容器排不上去，所以那些節點即使很空也幫不上租戶。
+          </dd>
+          <dt>封鎖／排空</dt>
+          <dd>「封鎖」＝不再接新容器，原有的繼續跑；「排空」＝把上面的容器搬到別台，之後可以安全維護或關機。</dd>
+        </dl>
+      </details>
+
       {source === 'loading' && <LoadingBox />}
       {source === 'error' && <ErrorBox message={apiError ?? '發生錯誤。'} onRetry={() => setReloadTick((t) => t + 1)} testId="nodes-error" />}
       {source === 'api' && nodes.length === 0 && (
@@ -307,6 +329,8 @@ export default function AdminNodesPage() {
                 const st = NODE_STATUS[n.status] ?? { label: n.status, tone: 'off' as const };
                 const reqCpu = n.cpu_requested_millicores ?? 0;
                 const reqMem = n.memory_requested_mb ?? 0;
+                const reqCpuPct = n.cpu_capacity_millicores > 0 ? Math.round((reqCpu / n.cpu_capacity_millicores) * 100) : 0;
+                const reqMemPct = n.memory_capacity_mb > 0 ? Math.round((reqMem / n.memory_capacity_mb) * 100) : 0;
                 return (
                   <article key={n.id} className="node" data-testid="node-card">
                     <div className="row row--between">
@@ -317,21 +341,35 @@ export default function AdminNodesPage() {
                       <Status tone={st.tone}>{st.label}</Status>
                     </div>
                     <Meter
-                      label="CPU"
+                      label="CPU 實際使用"
                       pct={cpuPctN}
                       detail={`${((n.cpu_used_millicores ?? 0) / 1000).toFixed(1)}／${(n.cpu_capacity_millicores / 1000).toFixed(0)} vCPU`}
                     />
                     <Meter
-                      label="記憶體"
+                      label="記憶體實際使用"
                       pct={memPctN}
                       detail={`${((n.memory_used_mb ?? 0) / 1024).toFixed(1)}／${(n.memory_capacity_mb / 1024).toFixed(0)} GiB`}
                     />
+                    <Meter
+                      label="CPU 已預留"
+                      pct={reqCpuPct}
+                      detail={`${(reqCpu / 1000).toFixed(1)}／${(n.cpu_capacity_millicores / 1000).toFixed(0)} vCPU`}
+                    />
+                    <Meter
+                      label="記憶體已預留"
+                      pct={reqMemPct}
+                      detail={`${(reqMem / 1024).toFixed(1)}／${(n.memory_capacity_mb / 1024).toFixed(0)} GiB`}
+                    />
                     <p className="caption muted" data-testid="node-requests">
-                      已要求 {reqCpu > 0 ? `${(reqCpu / 1000).toFixed(1)} vCPU` : '—'} · {reqMem > 0 ? `${(reqMem / 1024).toFixed(1)} GiB` : '—'}
+                      {reqCpuPct >= 90 || reqMemPct >= 90
+                        ? '預留已接近上限：就算實際用量低，新容器也排不進來。'
+                        : cpuPctN >= 90 || memPctN >= 90
+                          ? '實際用量偏高，容器可能變慢。'
+                          : '還有空間可以排新容器。'}
                     </p>
 
                     <button type="button" className="pods" onClick={() => loadPods(n)} aria-expanded={!!podState} data-testid="node-pods-toggle">
-                      <span className="pods__label">容器 {n.pod_count ?? 0}</span>
+                      <span className="pods__label">容器 {n.pod_count ?? 0}{n.pod_count_user != null ? `（租戶 ${n.pod_count_user}・平台 ${n.pod_count_system ?? 0}）` : ''}</span>
                       <span className="pods__grid" aria-hidden="true">
                         {podState?.status === 'api'
                           ? podState.pods.slice(0, 40).map((p) => (
@@ -407,7 +445,7 @@ export default function AdminNodesPage() {
         </div>
       )}
 
-      <Section title="Auto Scaling 群組" hint="調整每個群組的最少、最多與期望節點數。">
+      <Section title="自動擴縮群組（節點數量）" hint="控制叢集一共有幾台節點：「最少」是縮到最低會留幾台、「最多」是最多能長到幾台、「期望」是現在要維持幾台。改「期望」會立刻開機或關掉節點，會產生費用。">
         {asgListError && <Notice tone="err" testId="asg-list-error">{asgListError}</Notice>}
         <div className="table-scroll">
           <table className="table">
@@ -417,7 +455,7 @@ export default function AdminNodesPage() {
                 <th className="num">最少</th>
                 <th className="num">最多</th>
                 <th className="num">期望</th>
-                <th>節點</th>
+                <th>目前包含的節點</th>
                 <th className="actions">
                   <span className="sr-only">操作</span>
                 </th>

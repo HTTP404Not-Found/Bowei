@@ -26,7 +26,7 @@ export default function TemplateCard({
           {template.portLabel ? ` · ${template.portLabel}` : ''}
         </p>
         <div className="item__actions">
-          <Link href={`/deploy?image=${encodeURIComponent(template.image ?? template.id)}&step=2`}>部署</Link>
+          <Link href={`/deploy?image=${encodeURIComponent(template.image ?? template.id)}`}>部署</Link>
           {onDetails ? (
             <button type="button" className="linkbtn" onClick={onDetails}>
               詳情

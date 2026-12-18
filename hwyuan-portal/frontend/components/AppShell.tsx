@@ -6,8 +6,9 @@ import { usePathname } from 'next/navigation';
 import { clearAuthToken, decodeJwtPayload, displayNameFromClaims, getStoredToken, isLoggedIn, isOperator } from '@/lib/auth';
 import { fetchBalance, formatDollars } from '@/lib/api';
 
-/** 主要導覽：最常用的四項；其餘收進「更多」。帳單與帳號放右上角。 */
+/** 主要導覽：最常用的幾項（映像建置排第一）；其餘收進「更多」。帳單與帳號放右上角。 */
 const PRIMARY = [
+  { href: '/builds', label: '映像建置' },
   { href: '/', label: '商店' },
   { href: '/apps', label: '我的應用' },
   { href: '/deploy', label: '部署' },
@@ -15,7 +16,6 @@ const PRIMARY = [
 ];
 const MORE = [
   { href: '/domains', label: '自訂網域' },
-  { href: '/builds', label: '映像建置' },
   { href: '/registries', label: '私有 Registry' },
   { href: '/usage', label: '用量儀表板' },
   { href: '/billing', label: '帳單' },

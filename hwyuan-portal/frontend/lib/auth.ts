@@ -281,12 +281,15 @@ export function displayNameFromClaims(claims: JwtClaims | null): string {
 /**
  * 從 JWT claims 推導建租戶用的 username（WORKPKG-RN）。
  * 規則對齊後端 validate_username：[a-z0-9]{3,20}、不含 '-'。
- * 優先序：cognito:username → email 本地部分；不合法時以 sub（去 '-'）補綴。
+ * 優先序：email 本地部分（@ 前面）→ cognito:username；不合法時以 sub（去 '-'）補綴。
  */
 export function suggestTenantUsername(claims: JwtClaims | null): string {
-  const raw = String(claims?.['cognito:username'] ?? claims?.email ?? '');
-  const local = raw.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (local.length >= 3 && local.length <= 20) return local;
+  const clean = (v: unknown) => String(v ?? '').split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+  const fromEmail = clean(claims?.email);
+  if (fromEmail.length >= 3 && fromEmail.length <= 20) return fromEmail;
+  const fromUser = clean(claims?.['cognito:username']);
+  if (fromUser.length >= 3 && fromUser.length <= 20) return fromUser;
+  const local = fromEmail || fromUser;
   const sub = String(claims?.sub ?? '').replace(/-/g, '').toLowerCase();
   const base = local || 'user';
   return (base + sub).slice(0, 20).padEnd(3, '0');
