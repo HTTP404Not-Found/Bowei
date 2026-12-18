@@ -1,0 +1,222 @@
+/* 介紹頁（首頁）專用樣式：只作用在 body.home，不影響架構圖與狀態頁。
+   深色主視覺＋卡片式區塊。無外部資源、無 JavaScript。 */
+
+body.home {
+  --navy: #0A1020;
+  --navy-2: #121B33;
+  --accent: #5B7CFF;
+  --accent-2: #2DD4A7;
+  --card: #FFFFFF;
+  --soft: #F5F7FB;
+  --line: #E3E8F1;
+  --radius: 16px;
+  --shadow: 0 1px 2px rgba(10, 16, 32, 0.04), 0 8px 24px rgba(10, 16, 32, 0.06);
+  background: var(--soft);
+  color: var(--ink);
+}
+
+/* ---------- 頂部：深色、固定 ---------- */
+.home .top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(10, 16, 32, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.home .brand { color: #fff; }
+.home .top__nav { gap: 1.1rem; flex-wrap: wrap; font-size: 0.92rem; }
+.home .top__nav a { color: #A9B4CC; }
+.home .top__nav a:hover { color: #fff; }
+.home .link-quiet { color: #CBD5EA; }
+.home .link-quiet:hover { color: #fff; }
+.home .btn { background: var(--accent); border-color: var(--accent); border-radius: 999px; }
+.home .btn:hover { background: #7C96FF; border-color: #7C96FF; color: #fff; }
+.home .btn--ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.35); }
+.home .btn--ghost:hover { background: rgba(255, 255, 255, 0.08); border-color: #fff; color: #fff; }
+
+/* ---------- 主視覺 ---------- */
+.home .hero {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  background:
+    radial-gradient(60rem 28rem at 85% -10%, rgba(91, 124, 255, 0.45), transparent 60%),
+    radial-gradient(40rem 24rem at 5% 110%, rgba(45, 212, 167, 0.22), transparent 60%),
+    var(--navy);
+  padding: clamp(4rem, 3rem + 6vw, 8rem) 0 clamp(4rem, 3rem + 4vw, 7rem);
+}
+.home .hero h1 { max-width: 20ch; font-size: clamp(2.5rem, 1.6rem + 4.2vw, 4.75rem); letter-spacing: -0.01em; }
+.home .hero__lead { color: #B5C0D8; max-width: 40em; font-size: 1.15rem; }
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 0.75rem;
+}
+.eyebrow--hero { color: var(--accent-2); margin-bottom: 1.25rem; }
+
+.home .url {
+  margin-top: 3rem;
+  padding: clamp(1.25rem, 1rem + 2vw, 2.25rem);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.04);
+}
+.home .url__scheme { color: #7C89A6; }
+.home .seg__text { color: #8FA6FF; }
+.home .seg--host .seg__text { color: #fff; }
+.home .seg__tag { color: #A9B4CC; border-top-color: #54627F; }
+.home .seg__tag::before, .home .seg__tag::after { background: #54627F; }
+.home .url__status { color: #CBD5EA; }
+.home .sep { background: #3A476A; }
+.home .dot { background: var(--accent-2); }
+
+/* ---------- 區塊共用 ---------- */
+.home .plain, .home .band { padding: clamp(3.5rem, 2.5rem + 5vw, 7rem) 0; background: transparent; }
+.home .band { background: #fff; border-block: 1px solid var(--line); }
+.home h2 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem); letter-spacing: -0.005em; }
+.home .intro { color: var(--muted); max-width: 44em; margin-top: 1rem; }
+
+/* 卡片通用 */
+.home .features div,
+.home .steps li,
+.home .svc-grid li,
+.home .team li,
+.home .checks--cards li,
+.home .faq details,
+.home .compose__file,
+.home .compose__result {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.home .band .features div,
+.home .band .steps li,
+.home .band .svc-grid li,
+.home .band .checks--cards li,
+.home .band .faq details { background: var(--soft); box-shadow: none; }
+
+/* ---------- 組員 ---------- */
+.home .team { margin-top: 2.5rem; gap: 1.25rem; }
+.home .team li { padding: 1.75rem 1rem 1.5rem; }
+.home .team__photo { width: 8rem; height: 8rem; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--accent); }
+.home .team h3 { font-size: 1.1rem; }
+
+/* ---------- 動機、功能：三欄卡片 ---------- */
+.home .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr)); gap: 1.25rem; margin-top: 2.5rem; }
+.home .features div { padding: 1.6rem; border-top: 3px solid var(--accent); }
+.home .features dt { font-size: 1.1rem; }
+.home .features dd { max-width: none; font-size: 0.97rem; }
+
+/* ---------- 步驟：大數字卡片 ---------- */
+.home .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.25rem; margin-top: 2.5rem; padding: 0; list-style: none; counter-reset: s; }
+.home .steps li { position: relative; padding: 1.75rem 1.6rem 1.6rem; counter-increment: s; }
+.home .steps li::before {
+  content: counter(s, decimal-leading-zero);
+  display: block;
+  font-family: var(--mono);
+  font-size: 2rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 0.6rem;
+}
+.home .steps h3 { font-size: 1.1rem; }
+.home .steps p { color: var(--muted); margin-top: 0.4rem; font-size: 0.97rem; }
+
+/* ---------- 雲端服務卡片 ---------- */
+.home .svc-grid { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+.home .svc-grid li { padding: 1.2rem 1.3rem; }
+.home .svc-grid h3 { font-family: var(--mono); font-size: 0.92rem; color: var(--link); margin-bottom: 0.35rem; }
+.home .svc-grid p { color: var(--muted); font-size: 0.93rem; line-height: 1.6; }
+.home .sub { margin-top: 3.5rem; font-size: 1.35rem; }
+.home .checks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; margin-top: 1.25rem; }
+.home .checks--cards li { padding: 1.2rem 1.3rem; border-top: 0; }
+.home .checks--cards li::before { display: none; }
+.home .checks--cards strong { display: block; margin-bottom: 0.3rem; color: var(--ink); }
+
+/* ---------- compose 範例 ---------- */
+.home .compose { margin-top: 2.5rem; gap: 1.25rem; }
+.home .compose__file { background: var(--navy); color: #DCE4F5; border-color: var(--navy); }
+.home .compose__file pre, .home .compose__file code { background: transparent; color: #DCE4F5; }
+.home .compose__name { color: #8FA6FF; }
+.home .compose__result .compose__name { color: var(--muted); }
+.home .compose__file, .home .compose__result { padding: 1.5rem; }
+
+/* ---------- 安全 ---------- */
+.home .security { gap: clamp(1.5rem, 1rem + 3vw, 4rem); align-items: start; }
+.home .checks li { border-top-color: var(--line); }
+
+/* ---------- FAQ ---------- */
+.home .faq { max-width: 52rem; }
+.home .faq details { padding: 0 1.4rem; margin-top: 0.8rem; border-top: 1px solid var(--line); }
+.home .faq summary { padding: 1.1rem 0; font-weight: 600; cursor: pointer; }
+.home .faq details p { padding-bottom: 1.2rem; color: var(--muted); }
+.home .faq h2 { margin-bottom: 1.25rem; }
+
+/* ---------- 參考資料 ---------- */
+.home .refs { list-style: none; margin: 1.75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.75rem; }
+.home .refs li { padding: 0; }
+.home .refs a { display: block; padding: 0.85rem 1.1rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; text-decoration: none; font-weight: 500; }
+.home .refs a:hover { border-color: var(--accent); }
+
+/* ---------- 結尾與頁尾 ---------- */
+.home .closing { background: var(--navy); color: #fff; padding: clamp(3.5rem, 2.5rem + 4vw, 6rem) 0; text-align: center; }
+.home .closing__inner { display: flex; flex-direction: column; align-items: center; gap: 1.75rem; }
+.home .foot { background: var(--navy); color: #8A97B3; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.home .foot a { color: #B5C0D8; }
+
+@media (max-width: 860px) {
+  .home .top__inner { flex-wrap: wrap; row-gap: 0.5rem; padding-block: 0.6rem; }
+  .home .top__nav { order: 3; width: 100%; margin-right: 0; }
+  .home .security { grid-template-columns: 1fr; }
+}
+
+/* ---------- 內頁（架構圖、服務狀態、404）共用 ---------- */
+.home .top__nav a[aria-current="page"] { color: #fff; font-weight: 600; }
+.home .pagehead {
+  color: #fff;
+  background:
+    radial-gradient(50rem 20rem at 90% -20%, rgba(91, 124, 255, 0.4), transparent 60%),
+    var(--navy);
+  padding: clamp(3rem, 2rem + 4vw, 5.5rem) 0 clamp(2.5rem, 2rem + 2vw, 3.5rem);
+}
+.home .pagehead h1 { font-size: clamp(2rem, 1.4rem + 2.6vw, 3.25rem); }
+.home .pagehead__lead { color: #B5C0D8; }
+.home .pagehead__note { color: #8A97B3; }
+.home .pagehead code { background: rgba(255, 255, 255, 0.1); color: #E4EAF7; }
+.home .pagehead a { color: #8FA6FF; }
+.home .pagehead strong { color: #fff; }
+
+.home .toc { border-top: 0; padding-top: 0; }
+.home .toc > div { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem 1.4rem; box-shadow: var(--shadow); }
+.home .toc__title a { color: var(--ink); }
+.home .toc li a { font-size: 0.95rem; }
+.home .dgroup { border-top: 1px solid var(--line); }
+.home .dgroup h2 { margin-top: 0.25rem; }
+.home .dg__scroll { border-radius: var(--radius); box-shadow: var(--shadow); border-color: var(--line); }
+
+/* 服務狀態列表：卡片化 */
+.home .services { display: grid; gap: 0.75rem; }
+.home .services li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.2rem; box-shadow: var(--shadow); }
+.home .services li:first-child { padding-top: 1rem; }
+
+/* 404 */
+.home .notfound { color: #fff; background: radial-gradient(50rem 22rem at 85% -10%, rgba(91, 124, 255, 0.4), transparent 60%), var(--navy); min-height: 70vh; }
+.home .notfound p { color: #B5C0D8; }
+
+@media (max-width: 860px) {
+  .home .top__nav { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding-bottom: 0.3rem; scrollbar-width: none; }
+  .home .top__nav::-webkit-scrollbar { display: none; }
+}
+.home .pagehead .toc li a { color: var(--muted); }
+.home .pagehead .toc li a:hover { color: var(--link); }
+.home .pagehead .toc__title a { color: var(--ink); }
+@media (max-width: 860px) {
+  .home .top__nav { display: flex; }
+}
+@media (max-width: 480px) {
+  .home .top__nav { font-size: 0.88rem; }
+}
