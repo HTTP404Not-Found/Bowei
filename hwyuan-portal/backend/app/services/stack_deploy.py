@@ -220,9 +220,36 @@ def wait_for_applications(
         if not missing and all(by_name[n].health_status == "Healthy" for n in names):
             return True, ""
         if monotonic() >= deadline:
-            detail = f"missing={missing}" if missing else "health 未達 Healthy"
+            detail = (
+                f"missing={missing}"
+                if missing
+                else "health 未達 Healthy："
+                + ", ".join(f"{n}={by_name[n].health_status}" for n in names)
+            )
             return False, f"部署健康等待逾時（{timeout:g}s）：{detail}"[:500]
         sleep(interval)
+
+
+_ENV_REF = re.compile(r"\$\{[^}]*\}")
+
+
+def unresolved_env_refs(services: list[dict]) -> list[str]:
+    """回傳 env 值中殘留的 ``${VAR}`` 參照（``服務.KEY=值``）。
+
+    compose 的 ``${VAR}`` 不會在部署端展開；值原樣送進 ArgoCD helm 參數時，
+    ArgoCD 會把未定義的 ``${VAR}`` 展成空字串（實測：my-stack-db 的
+    ``MARIADB_ROOT_PASSWORD=${DB_PASSWORD}`` 變成 ``""`` → MariaDB 拒絕啟動、
+    CrashLoopBackOff 且部署逾時）。因此部署前先 fail-loud。
+    """
+    found: list[str] = []
+    for svc in services:
+        env = svc.get("env")
+        if not isinstance(env, dict):
+            continue
+        for key, val in env.items():
+            if isinstance(val, str) and _ENV_REF.search(val):
+                found.append(f"{svc.get('name')}.{key}={val}")
+    return found
 
 
 def _set_definition_image(stack: Stack, service_name: str, image: str) -> None:
@@ -288,6 +315,17 @@ def deploy_stack(
     ]
     if not services:
         _fail(db, stack, deployment, "stack definition 沒有服務")
+        return
+
+    bad_env = unresolved_env_refs(services)
+    if bad_env:
+        _fail(
+            db,
+            stack,
+            deployment,
+            "env 含未解析的 ${VAR}（請改填實際值，勿留 compose 變數）："
+            + "; ".join(bad_env),
+        )
         return
 
     deployment.status = "deploying"
