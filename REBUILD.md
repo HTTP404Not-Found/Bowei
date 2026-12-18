@@ -3,6 +3,7 @@
 > 本 repo 由 `/home/ubuntu/hwyuan` 工作區打包（WORKPKG-BX1，2026-12-17）。原工作區在 AWS Academy Learner Lab（帳號 175827184138、us-west-2）開發與驗收。
 > **本 repo 不含任何秘密**：金鑰／token／密碼／kubeconfig／tfstate／含 token 的 userdata 腳本已全部排除（清單見 §5）。
 > 本檔＝換到新帳號的重建步驟；工具安裝細節見 `docs/INSTALL.md`，秘密管理原則見 `docs/SECRETS-MANAGEMENT.md`。
+> 📘 **全流程 runbook（含人手步驟：tfvars 15 項、DNS 委派、ACM、Cognito）見 `docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`**（QC5，2026-12-19）。
 
 ## 1. repo 結構（可重建素材）
 
