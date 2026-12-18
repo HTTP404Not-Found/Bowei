@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Stack, StackDeployment, Tenant
+from app.models import App, AppStatus, AuditLog, Stack, StackDeployment, Tenant
 from app.services import image_mirror
 from app.services.app_reconciler import AppSpec, get_argocd_client
 from app.services.image_mirror import SCHEDULER_OPERATOR
@@ -90,6 +90,106 @@ def service_app_name(tenant: Tenant, stack_name: str, service_name: str) -> str:
     stack = sanitize_dns_label(stack_name) or "stack"
     svc = sanitize_dns_label(service_name) or "svc"
     return f"{tenant.username}--{stack}-{svc}"
+
+
+def service_app_row_name(stack_name: str, service_name: str) -> str:
+    """堆疊服務對應的 App 列名（去掉 ``<username>--`` 前綴後的部署名，≤63）。"""
+    stack = sanitize_dns_label(stack_name) or "stack"
+    svc = sanitize_dns_label(service_name) or "svc"
+    return f"{stack}-{svc}"[:63].strip("-")
+
+
+def stack_owned_apps(db: Session, tenant_id: str, stack_id: str) -> list[App]:
+    """屬於此堆疊的 App 列（run_options.stack_id 標記；未軟刪除）。"""
+    rows = (
+        db.query(App)
+        .filter(App.tenant_id == tenant_id, App.deleted_at.is_(None))
+        .all()
+    )
+    return [a for a in rows if (a.run_options or {}).get("stack_id") == stack_id]
+
+
+def sync_service_apps(
+    db: Session,
+    tenant: Tenant,
+    stack: Stack,
+    status: AppStatus | None = None,
+) -> dict[str, str]:
+    """讓堆疊的每個服務在 ``apps`` 表有對應列（"堆疊服務也是應用"）。
+
+    有了 App 列，應用詳情頁／終端／日誌／事件／指標等端點可直接沿用。
+    列以 ``run_options.stack_id`` 標記；已不在 definition 的服務其列軟刪除。
+    回傳 ``{服務名: app_id}``。
+    """
+    existing = {
+        (a.run_options or {}).get("stack_service"): a
+        for a in stack_owned_apps(db, tenant.id, stack.id)
+    }
+    wanted: dict[str, str] = {}
+    now = datetime.now(timezone.utc)
+    for svc in (stack.definition or {}).get("services", []):
+        sname = str(svc.get("name") or "")
+        if not sname:
+            continue
+        ports = [int(p) for p in (svc.get("container_ports") or []) if str(p).isdigit()]
+        opts: dict = {
+            "ports": ports,
+            "stack_id": stack.id,
+            "stack_name": stack.name,
+            "stack_service": sname,
+        }
+        env = svc.get("env")
+        if isinstance(env, dict) and env:
+            opts["env"] = {str(k): "" if v is None else str(v) for k, v in env.items()}
+        host = service_public_host(tenant, stack.name, svc)
+        if host and public_port(svc) is not None:
+            opts["primary_port"] = public_port(svc)
+        else:
+            host = ""
+        vols = chart_volumes(svc)
+        row = existing.pop(sname, None)
+        fields = dict(
+            image=str(svc.get("image") or "")[:512],
+            run_options=opts,
+            replicas=int(svc.get("replicas") or 1),
+            cpu_millicores=int(svc.get("cpu_millicores") or 100),
+            memory_mb=int(svc.get("memory_mb") or 256),
+            persistent=any(v["type"] == "persistent" for v in vols),
+            subdomain=host or None,
+        )
+        if row is None:
+            row = App(
+                tenant_id=tenant.id,
+                name=service_app_row_name(stack.name, sname),
+                status=status or AppStatus.CREATING,
+                **fields,
+            )
+            db.add(row)
+            db.flush()
+        else:
+            for k, v in fields.items():
+                setattr(row, k, v)
+            if status is not None:
+                row.status = status
+        wanted[sname] = row.id
+    for stale in existing.values():
+        stale.deleted_at = now
+    db.commit()
+    return wanted
+
+
+def soft_delete_stack_apps(db: Session, tenant: Tenant, stack: Stack) -> int:
+    """堆疊刪除時，連同它的服務應用列一起軟刪除。"""
+    now = datetime.now(timezone.utc)
+    rows = stack_owned_apps(db, tenant.id, stack.id)
+    for row in rows:
+        row.deleted_at = now
+    db.commit()
+    return len(rows)
+
+
+def is_stack_owned(app: App) -> bool:
+    return bool((app.run_options or {}).get("stack_id"))
 
 
 #: 資料庫／快取／訊息佇列等常見內部埠：不對外開放公開網址。
@@ -462,6 +562,12 @@ def deploy_stack(
     deployment.finished_at = now
     deployment.services = list(results)
     stack.status = "running"
+    try:
+        sync_service_apps(db, tenant, stack, AppStatus.RUNNING)
+    except Exception:  # noqa: BLE001 - 應用列同步失敗不影響部署結果
+        logger.exception("stack %s sync service apps failed", stack.id)
+        db.rollback()
+        stack.status = "running"
     db.add(
         AuditLog(
             tenant_id=stack.tenant_id,

@@ -274,7 +274,14 @@ def application_name(tenant: Tenant, app: App) -> str:
 
 
 def spec_for(db: Session, app: App) -> AppSpec | None:
-    """把一筆 App 記錄轉成 AppSpec；租戶不存在時回 None。"""
+    """把一筆 App 記錄轉成 AppSpec；租戶不存在時回 None。
+
+    堆疊服務對應的 App 列（run_options.stack_id）只是「檢視用」的鏡像：
+    實際規格由 stack_deploy 管理，這裡回 None，避免對帳／重啟時用不完整的
+    列覆蓋堆疊的設定（volumes 等）。
+    """
+    if (app.run_options or {}).get("stack_id"):
+        return None
     tenant = (
         db.query(Tenant).filter(Tenant.id == app.tenant_id).one_or_none()
     )
@@ -320,6 +327,8 @@ def sync_app(db: Session, app: App, operation: str, client: ArgoCDClient | None 
     client = client or get_argocd_client()
     spec = spec_for(db, app)
     if spec is None:
+        if (app.run_options or {}).get("stack_id"):
+            return {"synced": False, "reason": "stack_managed"}
         return {"synced": False, "reason": "tenant_missing"}
     tracks_readiness = bool(getattr(client, "waits_for_readiness", False))
     try:

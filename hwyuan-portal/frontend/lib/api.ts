@@ -986,6 +986,8 @@ export interface ApiStack {
   updated_at: string;
   /** 服務名 → 公開網址主機名；內部服務（資料庫等）不在其中。舊後端未回傳。 */
   service_urls?: Record<string, string>;
+  /** 服務名 → 對應應用 id（可開 /apps/{id}：終端、日誌、事件） */
+  service_app_ids?: Record<string, string>;
 }
 
 /** POST /v1/stacks:convert 輸出（docker-compose JSON → stack 定義）。 */

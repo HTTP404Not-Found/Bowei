@@ -567,6 +567,8 @@ class StackOut(BaseModel):
     updated_at: datetime
     # 服務名 → 公開網址主機名；內部服務（資料庫等）不在其中
     service_urls: dict[str, str] = Field(default_factory=dict)
+    # 服務名 → 對應的應用 id（可開 /apps/{id} 詳情頁、終端、日誌）
+    service_app_ids: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 

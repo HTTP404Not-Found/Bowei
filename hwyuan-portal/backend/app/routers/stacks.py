@@ -18,13 +18,13 @@ Endpoints:
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 import yaml
 
 from app.auth import CurrentPrincipal
 from app.db import get_db
-from app.models import AuditLog, Stack, StackDeployment, Tenant
+from app.models import AppStatus, AuditLog, Stack, StackDeployment, Tenant
 from app.schemas import (
     StackCreate,
     StackCreateAccepted,
@@ -79,6 +79,25 @@ def _stack_out(stack: Stack, tenant: Tenant) -> StackOut:
         if host and svc.get("name"):
             urls[str(svc["name"])] = host
     out.service_urls = urls
+    session = object_session(stack)
+    if session is not None and stack.deleted_at is None:
+        rows = stack_deploy.stack_owned_apps(session, tenant.id, stack.id)
+        if not rows and stack.status in ("running", "error"):
+            # 舊堆疊（應用列功能上線前部署）：第一次讀取時補建應用列。
+            try:
+                stack_deploy.sync_service_apps(
+                    session,
+                    tenant,
+                    stack,
+                    AppStatus.RUNNING if stack.status == "running" else AppStatus.ERROR,
+                )
+                rows = stack_deploy.stack_owned_apps(session, tenant.id, stack.id)
+            except Exception:  # noqa: BLE001 - 補建失敗不影響堆疊讀取
+                session.rollback()
+                rows = []
+        out.service_app_ids = {
+            str((r.run_options or {}).get("stack_service")): r.id for r in rows
+        }
     return out
 
 
@@ -364,6 +383,10 @@ def update_stack(
     )
     db.commit()
     db.refresh(stack)
+    if body.services is not None and stack_deploy.stack_owned_apps(
+        db, tenant.id, stack.id
+    ):
+        stack_deploy.sync_service_apps(db, tenant, stack)
     return _stack_out(stack, tenant)
 
 
@@ -543,6 +566,7 @@ def delete_stack(
         )
     )
     db.commit()
+    stack_deploy.soft_delete_stack_apps(db, tenant, stack)
     return StackDeleteOut(
         stack_id=stack.id, deleted=True, persistent_volumes=persistent
     )

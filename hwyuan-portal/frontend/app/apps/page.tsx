@@ -213,7 +213,7 @@ export default function AppsPage() {
                 </tr>
               </thead>
               <tbody>
-                {apps.map((a) => (
+                {apps.filter((a) => !a.run_options?.stack_id).map((a) => (
                   <tr key={a.id}>
                     <td>
                       <Link href={`/apps/${a.id}`} className="table__main">
@@ -296,7 +296,13 @@ export default function AppsPage() {
                       return (
                         <li key={key} className="svc">
                           <div className="svc__main">
-                            <span className="svc__name">{svc.name}</span>
+                            {s.service_app_ids?.[svc.name] ? (
+                              <Link href={`/apps/${s.service_app_ids[svc.name]}`} className="svc__name">
+                                {svc.name}
+                              </Link>
+                            ) : (
+                              <span className="svc__name">{svc.name}</span>
+                            )}
                             <Status tone={statusTone}>{statusLabel}</Status>
                           </div>
                           <div className="svc__url">
@@ -320,6 +326,11 @@ export default function AppsPage() {
                             </span>
                           </div>
                           <div className="svc__actions">
+                            {s.service_app_ids?.[svc.name] && (
+                              <Link href={`/apps/${s.service_app_ids[svc.name]}?tab=logs`} className="linkbtn">
+                                終端與日誌
+                              </Link>
+                            )}
                             <button
                               type="button"
                               className="linkbtn"
