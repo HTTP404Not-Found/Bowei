@@ -36,6 +36,7 @@ from app.services import app_reconciler
 from app.services import k8s_app_ops
 from app.services import quotas as quota_svc
 from app.services import subdomains as sub_svc
+from app.services import port_validation
 from app.services.plans_data import get_plan
 from app.services.abuse import check_high_risk_image
 from app.services.alerts import notify_alert
@@ -653,7 +654,22 @@ def update_app(
 
     changed_fields = []
     if body.run_options is not None:
-        app.run_options = body.run_options.model_dump()
+        # 階段 A：連接埠驗證（範圍／重複／HTTP 唯一／方案對外埠上限）
+        plan_id = (app.run_options or {}).get("plan") or tenant.plan_id or "shared-mini"
+        plan_entry = get_plan(plan_id) or {}
+        other_ext = sum(port_validation.external_count((a.run_options or {}).get("ports") or []) for a in others)
+        try:
+            port_validation.validate_ports(
+                body.run_options.ports,
+                max_external_ports=plan_entry.get("max_external_ports"),
+                other_external=other_ext,
+            )
+        except port_validation.PortValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        # 保留 PATCH 未帶的內部欄位（plan／dispatch 等），只覆寫使用者可設欄位
+        merged = dict(app.run_options or {})
+        merged.update(body.run_options.model_dump())
+        app.run_options = merged
         changed_fields.append("run_options")
     if body.replicas is not None:
         app.replicas = body.replicas

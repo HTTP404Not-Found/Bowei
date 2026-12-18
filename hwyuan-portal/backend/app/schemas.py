@@ -39,8 +39,22 @@ class TenantOut(BaseModel):
 
 
 # ---------- apps ----------
+class PortSpec(BaseModel):
+    """單一連接埠設定（階段 A：自訂連接埠）。
+
+    ``expose``：http＝經子網域 IngressRoute（每個應用最多 1 個）；tcp／udp＝
+    對外 TCP／UDP（受方案 max_external_ports 限制）；none＝僅叢集內 Service。
+    """
+
+    container_port: int = Field(ge=1, le=65535)
+    protocol: Literal["TCP", "UDP"] = "TCP"
+    expose: Literal["http", "tcp", "udp", "none"] = "none"
+    name: str | None = Field(default=None, pattern=r"^[a-z]([-a-z0-9]{0,13}[a-z0-9])?$")
+
+
 class RunOptions(BaseModel):
-    ports: list[int] = Field(default_factory=list)
+    # int＝舊格式（相容既有資料與部署精靈）；PortSpec＝自訂連接埠
+    ports: list[int | PortSpec] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: list[str] = Field(default_factory=list)
     command: list[str] | None = None

@@ -148,16 +148,27 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     # 其餘 expose=tcp（僅集群內 Service 存取）；使用者可顯式指定 primary_port。
     int_ports = [int(p) for p in ports if not isinstance(p, dict)]
     primary = resolve_primary_port(int_ports, run_options.get("primary_port"))
-    if primary is None and int_ports and mode in ("service", "interactive"):
+    has_spec_http = any(
+        isinstance(p, dict) and str(p.get("expose") or "") == "http" for p in ports
+    )
+    if primary is None and int_ports and mode in ("service", "interactive") and not has_spec_http:
         raise KubectlError(
             f"無法確定 HTTP 主埠：ports {int_ports} 全部是 SSH 埠（22），"
             "請指定 run_options.primary_port 或調整映像曝露埠"
         )
     for i, port in enumerate(ports):
+        protocol = "TCP"
         if isinstance(port, dict):
-            name = str(port.get("name") or "http")
-            container = int(port.get("containerPort") or port.get("port") or 80)
+            container = int(
+                port.get("container_port") or port.get("containerPort") or port.get("port") or 80
+            )
             expose = str(port.get("expose") or "http")
+            protocol = str(port.get("protocol") or "TCP").upper()
+            if protocol not in ("TCP", "UDP"):
+                protocol = "TCP"
+            # 名稱穩定且不衝突（chart IngressRoute 依 expose=http 的埠名稱引用）
+            default_name = "http" if expose == "http" else f"port-{container}-{protocol.lower()}"
+            name = str(port.get("name") or default_name)
         else:
             container = int(port)
             if primary is not None and container == primary:
@@ -166,7 +177,7 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
                 name, expose = f"port-{container}", "tcp"
         put(f"ports[{i}].name", name)
         put(f"ports[{i}].containerPort", container)
-        put(f"ports[{i}].protocol", "TCP")
+        put(f"ports[{i}].protocol", protocol)
         if expose in ("http", "tcp", "udp", "none"):
             put(f"ports[{i}].expose", expose)
     entry_point = _cfg("ARGOCD_ENTRY_POINT", DEFAULT_ENTRY_POINT)

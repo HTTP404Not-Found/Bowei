@@ -30,6 +30,17 @@ export class ApiError extends Error {
 export type BackendAppStatus = 'creating' | 'running' | 'stopped' | 'error' | 'deleting';
 
 /** 對應 backend/app/schemas.py AppOut。 */
+/** 對應 schemas.PortSpec（階段 A：自訂連接埠）。舊格式為純數字（不對外／由後端規則決定主埠）。 */
+export interface PortSpec {
+  container_port: number;
+  protocol: 'TCP' | 'UDP';
+  /** http＝子網域 IngressRoute（最多 1 個）；tcp／udp＝對外（受方案上限）；none＝僅叢集內 */
+  expose: 'http' | 'tcp' | 'udp' | 'none';
+  name?: string | null;
+}
+
+export type PortEntry = number | PortSpec;
+
 export interface ApiApp {
   id: string;
   tenant_id: string;
@@ -39,7 +50,7 @@ export interface ApiApp {
   mode: 'service' | 'job' | 'interactive';
   status: BackendAppStatus;
   run_options: {
-    ports: number[];
+    ports: PortEntry[];
     env: Record<string, string>;
     volumes: string[];
     command: string[] | null;
@@ -498,7 +509,7 @@ export interface AppCreatePayload {
   os?: 'linux' | 'windows';
   mode?: 'service' | 'job' | 'interactive';
   run_options?: {
-    ports?: number[];
+    ports?: PortEntry[];
     env?: Record<string, string>;
     volumes?: string[];
     command?: string[] | null;

@@ -32,6 +32,8 @@ import {
   type PlanLimits,
 } from '@/lib/api';
 import UsageCurve from '@/components/UsageCurve';
+import PortEditor, { EXPOSE_LABEL, toSpec, validatePorts } from '@/components/PortEditor';
+import type { PortSpec } from '@/lib/api';
 
 /**
  * 應用詳情頁（任務 1.43／1.43a／1.43d／IL）：
@@ -653,6 +655,30 @@ export default function AppDetailPage() {
     }
   }
 
+  // ---------- 連接埠（階段 A）：PATCH run_options.ports，後端驗證後同步 Argo CD ----------
+  const [portDraft, setPortDraft] = useState<PortSpec[] | null>(null);
+  const [portSaving, setPortSaving] = useState(false);
+  const [portMsg, setPortMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const savedPorts: PortSpec[] = (apiApp?.run_options.ports ?? []).map(toSpec);
+  const editingPorts = portDraft ?? savedPorts;
+  const portError = validatePorts(editingPorts);
+
+  async function savePorts() {
+    if (!apiApp || portError) return;
+    setPortSaving(true);
+    setPortMsg(null);
+    try {
+      await updateApp(id, { run_options: { ...apiApp.run_options, ports: editingPorts } as never });
+      setPortMsg({ ok: true, text: '✓ 已儲存；Argo CD 同步中，應用會滾動重啟（約數十秒）' });
+      setPortDraft(null);
+      await load();
+    } catch (e) {
+      setPortMsg({ ok: false, text: e instanceof ApiError ? e.message : '未知錯誤' });
+    } finally {
+      setPortSaving(false);
+    }
+  }
+
   async function handleDelete() {
     if (!window.confirm('確定刪除這個應用？此操作無法復原。')) return;
     setActionError(null);
@@ -732,6 +758,7 @@ export default function AppDetailPage() {
         {[
           { key: 'overview', label: '概覽' },
           { key: 'scaling', label: '擴縮與資源' },
+          { key: 'ports', label: '連接埠' },
           // WORKPKG-BK4（2026-12-17）：用量曲線分頁（GET /v1/apps/{id}/metrics）。
           { key: 'metrics', label: '用量曲線' },
           { key: 'logs', label: '日誌 / 終端 / attach' },
@@ -760,7 +787,7 @@ export default function AppDetailPage() {
             <dt>副本</dt><dd>{displayReplicas}</dd>
             <dt>可用區分佈</dt><dd>—（後端 AppOut 尚無此欄位）</dd>
             <dt>執行模式</dt><dd>{isApi && apiApp ? apiApp.mode : '—'}</dd>
-            <dt>對外方式</dt><dd>{isApi && apiApp ? (apiApp.run_options.ports.length ? apiApp.run_options.ports.join('、') : '不對外') : '—'}</dd>
+            <dt>對外方式</dt><dd>{isApi && apiApp ? (apiApp.run_options.ports.length ? apiApp.run_options.ports.map((p) => { const q = toSpec(p); return `${q.container_port}/${q.protocol}（${EXPOSE_LABEL[q.expose]}）`; }).join('、') : '不對外') : '—'}</dd>
             <dt>卷</dt><dd>{isApi && apiApp ? (apiApp.run_options.volumes.length ? apiApp.run_options.volumes.join('、') : '無') : '—'}</dd>
             <dt>持久化</dt><dd>{isApi && apiApp ? (apiApp.persistent ? '是' : '否') : '—'}</dd>
             <dt>建立時間</dt><dd>{isApi && apiApp ? apiApp.created_at : '—'}</dd>
@@ -826,6 +853,26 @@ export default function AppDetailPage() {
             用量曲線：WORKPKG-BK4 已接 GET /v1/apps/&#123;id&#125;/metrics?days=（計費週期聚合序列，見「用量曲線」分頁）；
             後端仍無即時叢集指標端點——日誌／終端／attach 已接 WS 端點，請見「日誌 / 終端 / attach」分頁。
           </p>
+        </section>
+      )}
+
+      {tab === 'ports' && (
+        <section style={{ background: 'var(--paper)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)', padding: 16 }}>
+          <h2>連接埠</h2>
+          <p style={{ color: 'var(--muted)' }}>
+            儲存後會滾動重啟應用。HTTP 對外埠最多 1 個（經 {displayUrl}）；對外 TCP/UDP 受方案上限限制。
+          </p>
+          <PortEditor value={editingPorts} onChange={setPortDraft} disabled={!isApi || portSaving} />
+          {portError && <p role="alert" style={{ color: 'var(--danger, #b00020)' }}>{portError}</p>}
+          {portMsg && <p role="status" style={{ color: portMsg.ok ? 'inherit' : 'var(--danger, #b00020)' }}>{portMsg.text}</p>}
+          <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+            <button type="button" disabled={!portDraft || !!portError || portSaving} onClick={savePorts}>
+              {portSaving ? '儲存中…' : '儲存連接埠'}
+            </button>
+            <button type="button" disabled={!portDraft || portSaving} onClick={() => { setPortDraft(null); setPortMsg(null); }}>
+              還原
+            </button>
+          </div>
         </section>
       )}
 
