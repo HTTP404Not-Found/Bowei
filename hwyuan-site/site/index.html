@@ -28,6 +28,7 @@
         <a href="#team">組員</a>
         <a href="#motivation">動機</a>
         <a href="#poc">POC</a>
+        <a href="#architecture">架構</a>
         <a href="#services">雲端服務</a>
         <a href="#how">運作方式</a>
         <a href="#security">安全</a>
@@ -127,9 +128,44 @@
       </div>
     </section>
 
-    <section class="band" id="services" aria-labelledby="services-title">
+    <section class="band" id="architecture" aria-labelledby="architecture-title">
       <div class="wrap">
-        <p class="eyebrow">04 · AWS SERVICES</p>
+        <p class="eyebrow">04 · ARCHITECTURE</p>
+        <h2 id="architecture-title">AWS 架構與請求流程</h2>
+        <p class="intro">圖中的編號對應一次請求經過的路徑。實線是已經部署的服務，虛線是被 Learner Lab 擋住、只標出位置的服務。</p>
+        <figure class="poster">
+          <div class="poster__scroll">
+            <img src="/assets/diagrams/aws-poster.svg" width="1500" height="850" alt="hwyuan Cloud 的 AWS 架構圖：使用者經 Route 53、ALB 加 WAF、Cognito 進入 RKE2 叢集上的 portal，資料存 RDS，映像存 ECR；另有 API Gateway、Lambda、DynamoDB、Step Functions 示範 API，以及 IAM、Secrets Manager、CloudTrail 等安全與營運服務。">
+          </div>
+          <figcaption><a href="/assets/diagrams/aws-poster.svg">開啟原尺寸圖片</a>，可放大查看。完整的 15 張流程圖在<a href="/architecture.html">架構圖頁</a>。</figcaption>
+        </figure>
+        <ol class="flow">
+          <li><strong>使用者連到網址</strong>：Route 53 解析 hwyuan.uk 網域。</li>
+          <li><strong>ALB 加 WAF</strong>：流量先經過 hwyuan-console-waf 的規則。</li>
+          <li><strong>Cognito 登入</strong>：租戶與營運者各有一個使用者池。</li>
+          <li><strong>進入叢集</strong>：轉給 RKE2 叢集上的 portal，租戶應用跑在 Kata microVM。</li>
+          <li><strong>資料庫</strong>：portal 讀寫 Multi-AZ 的 RDS PostgreSQL。</li>
+          <li><strong>映像</strong>：GitHub Actions 把映像推到 ECR，叢集再從 ECR 拉取。</li>
+          <li><strong>呼叫 API</strong>：用戶端呼叫 API Gateway 的 GET、POST /items。</li>
+          <li><strong>Lambda</strong>：API Gateway 以 AWS_PROXY 轉給 hwyuan-demo-items。</li>
+          <li><strong>DynamoDB</strong>：Lambda 把資料寫入由 CloudFormation 建立的資料表；Step Functions 也會呼叫同一個 Lambda。</li>
+        </ol>
+        <h3 class="sub">遇到的限制與我們的做法</h3>
+        <table class="obst">
+          <thead><tr><th scope="col">限制</th><th scope="col">做法</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">CloudFront 被 Lab 拒絕</th><td>入口改用 ALB 加 Cloudflare，介紹網站以映像部署在叢集內。</td></tr>
+            <tr><th scope="row">不能自建 IAM 角色與 IRSA</th><td>全部使用 LabRole 的暫時憑證，應用機密放 Secrets Manager。</td></tr>
+            <tr><th scope="row">Pricing API 被拒絕</th><td>用文件估算成本，費用以 Cost Explorer 腳本與 Budgets 追蹤。</td></tr>
+            <tr><th scope="row">Lab 重設後資源消失</th><td>基礎設施用 Terraform 描述，平台元件由 Argo CD 重新同步，重建步驟寫在 REBUILD.md。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="plain" id="services" aria-labelledby="services-title">
+      <div class="wrap">
+        <p class="eyebrow">05 · AWS SERVICES</p>
         <h2 id="services-title">使用的雲端服務與分工</h2>
         <ul class="svc-grid">
           <li><h3>EC2</h3><p>RKE2 控制節點與工作節點，租戶容器在 Kata microVM 內執行。</p></li>
@@ -152,9 +188,9 @@
       </div>
     </section>
 
-    <section class="plain" id="how" aria-labelledby="how-title">
+    <section class="band" id="how" aria-labelledby="how-title">
       <div class="wrap">
-        <p class="eyebrow">05 · HOW IT WORKS</p>
+        <p class="eyebrow">06 · HOW IT WORKS</p>
         <h2 id="how-title">三個步驟就上線</h2>
         <ol class="steps">
           <li>
@@ -208,9 +244,9 @@ volumes:
       </div>
     </section>
 
-    <section class="band" id="features" aria-labelledby="features-title">
+    <section class="plain" id="features" aria-labelledby="features-title">
       <div class="wrap">
-        <p class="eyebrow">06 · FEATURES</p>
+        <p class="eyebrow">07 · FEATURES</p>
         <h2 id="features-title">能做什麼</h2>
         <dl class="features">
           <div>
@@ -241,9 +277,9 @@ volumes:
       </div>
     </section>
 
-    <section class="plain" id="security" aria-labelledby="security-title">
+    <section class="band" id="security" aria-labelledby="security-title">
       <div class="wrap security">
-        <div class="security__head"><p class="eyebrow">07 · SECURITY</p>
+        <div class="security__head"><p class="eyebrow">08 · SECURITY</p>
         <h2 id="security-title">你的應用怎麼被保護</h2></div>
         <div>
         <ul class="checks">
@@ -257,9 +293,9 @@ volumes:
       </div>
     </section>
 
-    <section class="band" id="faq" aria-labelledby="faq-title">
+    <section class="plain" id="faq" aria-labelledby="faq-title">
       <div class="wrap faq">
-        <p class="eyebrow">08 · FAQ</p>
+        <p class="eyebrow">09 · FAQ</p>
         <h2 id="faq-title">常見問題</h2>
         <details>
           <summary>可以跑哪些映像？</summary>
@@ -286,7 +322,7 @@ volumes:
 
     <section class="plain" id="references" aria-labelledby="references-title">
       <div class="wrap">
-        <p class="eyebrow">09 · REFERENCES</p>
+        <p class="eyebrow">10 · REFERENCES</p>
         <h2 id="references-title">參考資料</h2>
         <ul class="refs">
           <li><a href="https://docs.rke2.io/">RKE2 Documentation</a></li>
