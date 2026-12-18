@@ -1681,6 +1681,22 @@ export function fetchTenantList(token?: string): Promise<ApiAdminTenant[]> {
   return request<ApiAdminTenant[]>('/v1/admin/tenants', { headers: authHeaders(token) });
 }
 
+/** DELETE /v1/admin/tenants/{id} — 刪除租戶：移除其所有應用與 Pod、登入帳號與資料。 */
+export interface ApiTenantDeleteResult {
+  tenant_id: string;
+  username: string;
+  apps_removed: number;
+  pods_deleted: number;
+  cognito_deleted: boolean;
+  errors: string[];
+}
+export function deleteTenant(id: string, token?: string): Promise<ApiTenantDeleteResult> {
+  return request<ApiTenantDeleteResult>(`/v1/admin/tenants/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  });
+}
+
 /** POST /v1/admin/nodes:sync — WORKPKG-V3（UA10-B3）：手動触发一輪
  *  cluster→DB 節點同步（背景排程器 NODE_SYNC_ENABLED 亦週期執行）。
  *  回傳 summary：created／updated／removed／usage_available／

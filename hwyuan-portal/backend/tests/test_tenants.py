@@ -86,7 +86,7 @@ def test_namespace_and_quota_ready(db_session):
     assert tenant.namespace == "t-bob"
     assert tenant.quota_apps == 5
     assert tenant.wallet is not None
-    assert tenant.wallet.balance_cents == 0
+    assert tenant.wallet.balance_cents == 2000
 
 
 def test_get_my_tenant(client, tenant):

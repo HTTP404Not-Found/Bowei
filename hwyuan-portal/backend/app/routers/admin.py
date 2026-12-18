@@ -173,6 +173,37 @@ def list_tenants(
     return db.query(Tenant).order_by(Tenant.created_at).all()
 
 
+@router.delete("/tenants/{tenant_id}")
+def delete_tenant(
+    tenant_id: str,
+    operator: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
+    """刪除租戶：移除其所有應用與 Pod、Cognito 帳號與資料庫資料。
+
+    叢集端為 best-effort（失敗列在 ``errors``），資料庫一定清掉；
+    有未解除法務保全回 409。
+    """
+    from app.services.tenant_purge import TenantPurgeBlocked, purge_tenant
+
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="租戶不存在")
+    try:
+        r = purge_tenant(db, tenant, operator.sub)
+    except TenantPurgeBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "tenant_id": r.tenant_id,
+        "username": r.username,
+        "namespace": r.namespace,
+        "apps_removed": r.apps_removed,
+        "pods_deleted": len(r.pods_deleted),
+        "cognito_deleted": r.cognito_deleted,
+        "errors": r.errors,
+    }
+
+
 # ---------- 1.54 nodes cordon / drain（工作包 CO） ----------
 def _get_node(db: Session, node_id: str) -> Node:
     node = db.query(Node).filter(Node.id == node_id).one_or_none()

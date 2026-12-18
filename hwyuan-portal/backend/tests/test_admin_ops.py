@@ -164,3 +164,49 @@ def test_rebalance_unknown_asg_404(client, db_session, tenant):
         assert resp.status_code == 404
     finally:
         _teardown_operator(client)
+
+# ---------- 刪除租戶／新用戶 20 美金 ----------
+def test_new_tenant_gets_20_usd(db_session):
+    from app.services.tenants import create_tenant
+
+    t = create_tenant(db_session, "carol", cognito_sub="sub-carol")
+    assert t.wallet.balance_cents == 2000
+
+
+def test_delete_tenant_requires_operator(client, tenant):
+    resp = client.delete(f"/v1/admin/tenants/{tenant.id}", headers={"X-Test-Sub": "test-sub-alice"})
+    assert resp.status_code == 403
+
+
+def test_delete_tenant_purges_everything(client, tenant, db_session):
+    from app.models import App, AuditLog, Tenant, Wallet
+
+    db_session.add(App(tenant_id=tenant.id, name="web", image="nginx"))
+    db_session.commit()
+    tid = tenant.id
+    _as_operator(client)
+    try:
+        resp = client.delete(f"/v1/admin/tenants/{tid}")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["username"] == "alice" and body["apps_removed"] == 1
+        assert client.delete(f"/v1/admin/tenants/{tid}").status_code == 404
+    finally:
+        _teardown_operator(client)
+    db_session.expire_all()
+    assert db_session.query(Tenant).count() == 0
+    assert db_session.query(App).count() == 0
+    assert db_session.query(Wallet).count() == 0
+    assert db_session.query(AuditLog).filter(AuditLog.action == "admin.tenant.delete").count() == 1
+
+
+def test_delete_tenant_blocked_by_legal_hold(client, tenant, db_session):
+    from app.models import LegalHold
+
+    db_session.add(LegalHold(case_number="C1", tenant_id=tenant.id, created_by="op"))
+    db_session.commit()
+    _as_operator(client)
+    try:
+        assert client.delete(f"/v1/admin/tenants/{tenant.id}").status_code == 409
+    finally:
+        _teardown_operator(client)
