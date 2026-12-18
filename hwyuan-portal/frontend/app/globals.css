@@ -470,6 +470,11 @@ input[type="range"] { accent-color: var(--link); width: 100%; }
 
 /* ---------- 表格 ---------- */
 .table-scroll { overflow-x: auto; }
+/* 表格內的機器字串不能用 overflow-wrap:anywhere：它讓欄位的最小寬度變成一個字元，
+   自動表格版面會把該欄壓到一字一行、把空間讓給別欄。改 break-word 保留正常最小寬度。 */
+.table .mono, .table code, .table .table__main { overflow-wrap: break-word; word-break: normal; }
+.table td { min-width: 4rem; }
+.table td.actions { min-width: max-content; }
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -1152,3 +1157,18 @@ a.tabs__tab { text-decoration: none; }
 .podlist__name { overflow-wrap: anywhere; word-break: break-all; font-weight: 600; }
 .podlist__meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.2rem; color: var(--muted); }
 .podlist__meta strong { color: var(--ink); }
+
+/* 堆疊服務卡片 */
+.stackcards { display: flex; flex-direction: column; gap: 1.25rem; }
+.stackcard { border: 1px solid var(--rule); border-radius: calc(var(--radius) * 1.5); background: var(--paper); padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; }
+.stackcard__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.stackcard__name { font-size: var(--step-1); font-weight: 600; }
+.svclist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.svc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 1rem; padding: 0.85rem 0; border-top: 1px solid var(--rule); }
+.svc__main { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.svc__name { font-weight: 600; }
+.svc__url { grid-column: 1; overflow-wrap: anywhere; }
+.svc__meta { grid-column: 1; display: flex; flex-wrap: wrap; gap: 0.2rem 1.25rem; overflow-wrap: anywhere; }
+.svc__actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 0.9rem; align-items: flex-start; }
+.svc__editor { grid-column: 1 / -1; padding-top: 0.5rem; }
+@media (max-width: 40rem) { .svc { grid-template-columns: minmax(0, 1fr); } .svc__actions { grid-column: 1; grid-row: auto; } }

@@ -430,3 +430,23 @@ def test_update_stack_removed_service_deletes_application(client, tenant, db_ses
     log = db_session.query(AuditLog).filter(AuditLog.action == "stack.update").one()
     assert log.detail["removed"] == ["db"]
     assert log.detail["applications_deleted"] == deleted
+
+
+def test_stack_service_public_host_only_for_web_services(client, tenant):
+    """有 HTTP 埠的服務拿公開網址；資料庫類內部埠不對外。"""
+    resp = client.post(
+        "/v1/stacks",
+        json={
+            "name": "shop",
+            "services": [
+                {"name": "web", "image": "nginx:latest", "container_ports": [80]},
+                {"name": "db", "image": "mariadb:11", "container_ports": [3306]},
+            ],
+        },
+        headers=HDRS,
+    )
+    assert resp.status_code == 202, resp.text
+    got = client.get(f"/v1/stacks/{resp.json()['id']}", headers=HDRS).json()
+    assert list(got["service_urls"]) == ["web"]
+    assert got["service_urls"]["web"].startswith("web-shop-")
+    assert got["service_urls"]["web"].endswith(".apps.hwyuan.uk")

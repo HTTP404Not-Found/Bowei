@@ -565,6 +565,8 @@ class StackOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    # 服務名 → 公開網址主機名；內部服務（資料庫等）不在其中
+    service_urls: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 
