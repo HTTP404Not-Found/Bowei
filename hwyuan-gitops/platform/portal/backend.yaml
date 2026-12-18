@@ -84,7 +84,10 @@ spec:
           # digest 取 ECR describe-images。實測：pb1-nginx digest ref inspect 成功。
           # PX1（2026-12-18）：映像重建含 app.services/jobs.pod_cleanup（PN1）
           # ＋admin /v1/admin/cleanup 端點；digest 见 ECR tag px1-20261218。
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:0ed5818fc0c999a475a453397b730ea15a0abf6606db7ed7d9db84eb97f84079  # PY1: py1-20261218（PR1 狀態同步＋反饋／PR3 hard refresh／PR5 compose volumes／PR6 自訂網域：dns_resolver・domain_routing・domain_sync・dnspython）
+          # QT1（2026-12-18）：shared-mini 对外 port 不設限——plans.yaml
+          # max_external_ports／services_nodeports 0 → 65535；拆 plans_data
+          # 「shared-mini must not allow ports」验证；digest 见 ECR tag qt1-20261218。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:f44939c06d2f1cb15b10d97266f282c0fe7c3ce27aca55788d923906155d93d0  # QD1: qd1-20261218（CPU 預設預留 250m→100m：compose_convert／stacks router／stack_deploy／schemas StackServiceIn 預設值）@sha256:f44939c0…（前值 QT1 @be1b1aba…）
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -264,6 +267,21 @@ spec:
               value: "300"
             - name: AWS_REGION
               value: "us-west-2"
+            # WORKPKG-QS1（2026-12-18）：admin/dns 接真 Route 53——
+            # ROUTE53_BACKEND=boto3 注入真 client（pod IAM role／IMDS，
+            # 已實測 list_hosted_zones OK；唔涉及任何金鑰檔）。三個委派
+            # zone（apps／tcp／node.hwyuan.uk）喺 Route 53；apex
+            # hwyuan.uk 仍係 Cloudflare authority（lab/DNS-CLOUDFLARE.md），
+            # 後台只顯示呢三個委派 zone。
+            - name: ROUTE53_BACKEND
+              value: "boto3"
+            - name: ROUTE53_AWS_REGION
+              value: "us-west-2"
+            # WORKPKG-QS1：刪 app 後 subdomain 即刻釋放（default 已係 0；
+            # env 明確列出穩陣）。現有 IN_RECOVERY rows 的 recoverable_at
+            # 已 UPDATE 到 now（見 docs/WORKPKG-QS1.md）。
+            - name: SUBDOMAIN_RELEASE_DAYS
+              value: "0"
           readinessProbe:
             httpGet:
               path: /health

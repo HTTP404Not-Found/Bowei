@@ -113,6 +113,11 @@ class RunOptions(BaseModel):
     # 通用規則預選，使用者可改）。None＝由後端以通用規則計算（HTTP 候選優先、
     # 不取 SSH）；deploy 端只接受「在 ports 內且非 SSH」的值，否則忽略改走通用規則。
     primary_port: int | None = None
+    # WORKPKG-QP1：CPU request 與 limit 拆分。request 只影響排程 reservation；
+    # limit 維持舊公式 min(cpu_millicores*2,32000)m（不動）——應用要用 CPU 時
+    # 照樣可以衝到 limit。未填（None）時 request=cpu_millicores（＝舊行為）。
+    # tenant shared pool（2000m/node）用 250m request 可塞更多應用。
+    cpu_request_millicores: int | None = Field(default=None, gt=0, le=65535)
 
 
 class AppCreate(BaseModel):
@@ -335,6 +340,10 @@ class NodeOut(BaseModel):
     cpu_used_millicores: int = 0
     memory_used_mb: int = 0
     pod_count: int = 0
+    # WORKPKG-QJ1：pod 計數分流——用戶 pod（租戶 ns ``t-`` 開頭）／系統 pod
+    # （其余）；optional、預設 0＝無資料，向後相容舊 client；總數＝pod_count
+    pod_count_user: int = 0
+    pod_count_system: int = 0
     # WORKPKG-W3（UA10-B1）：pod requests 加總（cluster 同步聚合；
     # optional、預設 0＝無資料，向後相容舊 client）
     cpu_requested_millicores: int = 0
@@ -508,7 +517,8 @@ class StackServiceIn(BaseModel):
     name: str
     image: str
     replicas: int = Field(default=1, ge=1, le=20)
-    cpu_millicores: int = Field(default=250, ge=50, le=32000)
+    # WORKPKG-QD1：stack 服務預設預留 250m→100m（limit 仍由公式 min(cpu*2,32000) 計算）。
+    cpu_millicores: int = Field(default=100, ge=50, le=32000)
     memory_mb: int = Field(default=256, ge=64, le=131072)
     # WORKPKG-BZ7：compose 的 command 可為字串或串列（definition 原樣保留）。
     command: list[str] | str | None = None

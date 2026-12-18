@@ -478,7 +478,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: ebs-gp3
+  storageClassName: gp3
   resources:
     requests:
       storage: 10Gi
@@ -761,7 +761,7 @@ spec:
 - Deployment sync wave：`cache`＝1、`db`＝1、`web`＝2（`web.dependsOn: [db, cache]` → 拓撲計算正確，1.58）
 - `web` 帶 `wait-for-deps` initContainer：`until nc -z cache 6379`／`until nc -z db 3306`（1.58）
 - headless Service（`clusterIP: None`）：`db`、`cache`、`web` 同名；`cache` 另有 `extraServiceNames` 产生的 `redis-primary`（1.60）
-- PVC `db-data`：10Gi／storageClass `ebs-gp3`／ReadWriteOnce（1.59）
+- PVC `db-data`：10Gi／storageClass `gp3`／ReadWriteOnce（1.59）
 - NetworkPolicy：`stack-baseline`（範例設 `allowSameNamespace: false` → 無同 namespace 規則，堆疊預設不互通）＋ `net-frontend`、`net-backend`（1.60）
 - 所有 workload：`enableServiceLinks: false`、`automountServiceAccountToken: false`、resources 自動含 ephemeral-storage（requests 1Gi／limits 4Gi）
 - 無卷／無 secrets 的服務不渲染空的 `volumeMounts:`／`volumes:`

@@ -73,6 +73,29 @@ def _pods_json(*node_names):
     return json.dumps({"items": items})
 
 
+def _pods_json_ns(*specs):
+    """WORKPKG-QJ1：specs 為 (nodeName, namespace) tuple，測用戶／系統分流。
+
+    另附一根 Succeeded pod（必須被排除，不計入任何分流）。
+    """
+    items = [
+        {
+            "metadata": {"namespace": ns},
+            "spec": {"nodeName": name},
+            "status": {"phase": "Running"},
+        }
+        for name, ns in specs
+    ]
+    items.append(
+        {
+            "metadata": {"namespace": specs[0][1]},
+            "spec": {"nodeName": specs[0][0]},
+            "status": {"phase": "Succeeded"},
+        }
+    )
+    return json.dumps({"items": items})
+
+
 def make_runner(nodes_out, top_out=None, pods_out=None):
     """fake runner：依 argv 路由；top／pods 為 None 時抛 ClusterCommandError
     （模拟 metrics.k8s.io 無 RBAC／pods 無权限的 graceful degradation）。"""
@@ -152,6 +175,63 @@ def test_sync_creates_nodes_with_usage(db_session):
     b = db_session.query(Node).filter(Node.name == "node-b").one()
     assert b.status == "cordoned"  # unschedulable=True
     assert b.pod_count == 1
+
+
+def test_sync_splits_user_and_system_pods(db_session):
+    """WORKPKG-QJ1：namespace 開頭 ``t-`` 計用戶 pod，其余計系統 pod；
+    總數＝pod_count（Succeeded 排除、分流亦排除）。"""
+    runner = make_runner(
+        _nodes_json(("node-a", False, "us-west-2a", "m5.large", "8", "16Gi")),
+        _top_json(("node-a", "1500m", "4Gi")),
+        _pods_json_ns(
+            ("node-a", "t-alice"),
+            ("node-a", "t-alice"),
+            ("node-a", "t-bob"),
+            ("node-a", "kube-system"),
+            ("node-a", "hwyuan-portal"),
+            ("node-a", "traefik"),
+        ),
+    )
+    summary = sync_nodes(db_session, runner=runner)
+    assert summary["pod_counts_available"] is True
+    node = db_session.query(Node).filter(Node.name == "node-a").one()
+    # fixture：6 根 Running pod（t-alice×2、t-bob×1、kube-system×1、
+    # hwyuan-portal×1、traefik×1）＋1 根 Succeeded（排除）
+    assert node.pod_count == 6
+    assert node.pod_count_user == 3  # t-alice ×2＋t-bob ×1
+    assert node.pod_count_system == 3  # kube-system＋hwyuan-portal＋traefik
+    assert node.pod_count_user + node.pod_count_system == node.pod_count
+
+
+def test_sync_pod_split_defaults_zero_on_missing_namespace(db_session):
+    """WORKPKG-QJ1：pod 無 metadata.namespace（如舊資料）→ 計系統，不丢计数。"""
+    runner = make_runner(
+        _nodes_json(("node-a", False, "us-west-2a", "m5.large", "8", "16Gi")),
+        _top_json(("node-a", "100m", "512Mi")),
+        _pods_json_ns(("node-a", "")),
+    )
+    sync_nodes(db_session, runner=runner)
+    node = db_session.query(Node).filter(Node.name == "node-a").one()
+    assert node.pod_count == 1
+    assert node.pod_count_user == 0
+    assert node.pod_count_system == 1
+
+
+def test_ensure_schema_adds_node_pod_split_columns():
+    """WORKPKG-QJ1：舊 nodes 表冪等補 pod_count_user／pod_count_system。"""
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.db import ensure_schema
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(
+            text("CREATE TABLE nodes (id VARCHAR(32) PRIMARY KEY, name VARCHAR(128), pod_count INTEGER DEFAULT 0)")
+        )
+    ensure_schema(engine)
+    cols = {c["name"] for c in inspect(engine).get_columns("nodes")}
+    assert {"pod_count_user", "pod_count_system"} <= cols
+    ensure_schema(engine)  # 冪等（第二次不报错）
 
 
 def test_sync_idempotent_updates(db_session):
@@ -306,6 +386,9 @@ def test_list_nodes_returns_synced_data(client, db_session):
         assert data[0]["cpu_used_millicores"] == 1500
         assert data[0]["memory_used_mb"] == 4096
         assert data[0]["pod_count"] == 1
+        # WORKPKG-QJ1：分流欄位隨 NodeOut 回傳（無 namespace 的 fake pod→系統）
+        assert data[0]["pod_count_user"] == 0
+        assert data[0]["pod_count_system"] == 1
         assert data[0]["zone"] == "us-west-2a"
     finally:
         _teardown_operator(client)

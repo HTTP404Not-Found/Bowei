@@ -12,7 +12,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: {{ .storageClass | default "ebs-gp3" }}
+  storageClassName: {{ .storageClass | default "gp3" }}
   resources:
     requests:
       storage: {{ .size | default "10Gi" }}

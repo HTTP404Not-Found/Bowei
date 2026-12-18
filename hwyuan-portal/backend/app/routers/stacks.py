@@ -114,7 +114,8 @@ def convert_compose(
                 "replicas": int(spec.get("deploy", {}).get("replicas", 1) or 1)
                 if isinstance(spec.get("deploy"), dict)
                 else int(spec.get("scale", 1) or 1),
-                "cpu_millicores": 250,
+                # WORKPKG-QD1：預設預留 250m→100m（與 convert-advanced 一致）。
+                "cpu_millicores": 100,
                 "memory_mb": 256,
                 "command": spec.get("command") or None,
                 "env": {str(k): str(v) for k, v in env.items()},

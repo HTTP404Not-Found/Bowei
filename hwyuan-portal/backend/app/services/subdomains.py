@@ -7,8 +7,10 @@ Rules come from architecture.md <介面定義 1> (v0.11):
 - reserved labels refused (www, api, console, admin, mail, ...)
 - uniqueness enforced by DB unique index; on conflict an automatic
   numeric suffix is appended
-- after app deletion the subdomain enters a recovery period (30 days,
-  [待確認] in the plan) before it can be reused
+- after app deletion the subdomain enters a recovery period before it
+  can be reused. WORKPKG-QS1（2026-12-18）：default 即刻釋放
+  （SUBDOMAIN_RELEASE_DAYS=0 → recoverable_at = now）；回收期長度仍可
+  經 env 配置，released_at／recoverable_at 保留供審計。
 """
 from __future__ import annotations
 
@@ -157,6 +159,22 @@ def allocate_subdomain(
         if attempt > 0:
             candidate = f"{base}-{attempt + 1}"  # base-2, base-3, ...
         if _label_available(db, candidate):
+            # WORKPKG-QS1：label「可用」但有舊 row（IN_RECOVERY 且回收期已過）
+            # → 原地重用該 row。若插入新 row 會撞 label unique index →
+            # IntegrityError → 永遠退回 suffix label，舊網址無法真正重用。
+            # released_at／recoverable_at 保留舊值供審計（status 已回 ACTIVE）。
+            existing = (
+                db.query(Subdomain)
+                .filter(Subdomain.label == candidate)
+                .one_or_none()
+            )
+            if existing is not None:
+                existing.tenant_id = tenant.id
+                existing.app_id = app.id
+                existing.fqdn = f"{candidate}.{settings.subdomain_base_domain}"
+                existing.status = SubdomainStatus.ACTIVE
+                db.flush()
+                return existing
             sub = Subdomain(
                 label=candidate,
                 fqdn=f"{candidate}.{settings.subdomain_base_domain}",
@@ -188,7 +206,13 @@ def check_subdomain(db: Session, label: str) -> ValidationResult:
 
 
 def release_subdomain(db: Session, sub: Subdomain) -> Subdomain:
-    """Move a subdomain into the recovery period (30 days by default)."""
+    """Move a subdomain into the recovery period.
+
+    WORKPKG-QS1：``settings.subdomain_release_days`` default 0 →
+    ``recoverable_at = now``，刪 app 後網址即刻可重用；回收期長度仍可由
+    env 配置（>0 時恢復既有視窗行為）。``released_at``／``recoverable_at``
+    保留供審計。
+    """
     now = datetime.now(timezone.utc)
     sub.status = SubdomainStatus.IN_RECOVERY
     sub.released_at = now

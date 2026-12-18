@@ -18,8 +18,8 @@ hostname（IngressRoute Host 規則，可含點）不渲染進 spec.hostname（�
           app.kubernetes.io/name: test-app
       strategy:
         rollingUpdate:
-          maxSurge: 25%
-          maxUnavailable: 25%
+          maxSurge: 0
+          maxUnavailable: 1
         type: RollingUpdate
       template:
         metadata:

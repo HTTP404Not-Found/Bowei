@@ -129,11 +129,14 @@ def test_shared_mini_must_not_require_verification():
         pc.validate_plan(plan)
 
 
-def test_shared_mini_must_have_zero_nodeports():
+def test_shared_mini_may_have_nodeports():
+    # WORKPKG-QT1（2026-12-18）：对外 port 不設限——shared-mini
+    # services_nodeports 不再必須為 0（原本抛 PlanError）
     plan = _make_plan()
+    plan["quota"]["services_nodeports"] = 65535
+    pc.validate_plan(plan)  # 不拋錯即通過
     plan["quota"]["services_nodeports"] = 3
-    with pytest.raises(pc.PlanError, match="nodeports"):
-        pc.validate_plan(plan)
+    pc.validate_plan(plan)
 
 
 def test_dedicated_plan_requires_verification():

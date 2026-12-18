@@ -142,7 +142,9 @@ metadata:
   labels:
     app: cluster-autoscaler
 spec:
-  replicas: 1
+  # QA1（2026-12-18）：scale 落 0——集群無任何 ASG（0 autoscaling groups），
+  # autoscaler 無嘢可做，純佔資源（1 pod）。保留 manifests 以便日后接入 ASG 時翻返 1。
+  replicas: 0
   selector:
     matchLabels:
       app: cluster-autoscaler

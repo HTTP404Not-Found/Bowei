@@ -54,8 +54,11 @@ class Settings:
     subdomain_base_domain: str = field(
         default_factory=lambda: os.environ.get("SUBDOMAIN_BASE_DOMAIN", "apps.hwyuan.uk")
     )
+    # WORKPKG-QS1（2026-12-18）：刪 app 後 subdomain 即刻釋放——default 30→0
+    # （recoverable_at = now，IN_RECOVERY 即刻可重用；released_at／
+    # recoverable_at 欄位保留供審計）。要恢復回收期請設 SUBDOMAIN_RELEASE_DAYS。
     subdomain_release_days: int = field(
-        default_factory=lambda: _int_env("SUBDOMAIN_RELEASE_DAYS", 30)
+        default_factory=lambda: _int_env("SUBDOMAIN_RELEASE_DAYS", 0)
     )
     # Custom domain (task 2.4): CNAME target that tenant records must point
     # at (platform ingress / NLB DNS name). No default — unset means CNAME

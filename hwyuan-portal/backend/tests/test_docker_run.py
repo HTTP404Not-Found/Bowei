@@ -138,7 +138,9 @@ def test_create_app_without_command_keeps_run_options(client, tenant):
     # WORKPKG-CW1：RunOptions 新增 stdin／tty／args（保持終端開關與 args 傳遞）。
     assert ro == {"ports": [80], "env": {"K": "V"}, "volumes": [], "command": None,
                   "stdin": False, "tty": False, "args": None,
-                  "primary_port": None}  # WORKPKG-BQ1：主埠欄位
+                  "primary_port": None,  # WORKPKG-BQ1：主埠欄位
+                  # WORKPKG-QP1：CPU request／limit 拆分新欄位（未填＝None＝舊行為）。
+                  "cpu_request_millicores": None}
 
 
 def test_create_app_host_command_assigned_dedicated(client, tenant):

@@ -19,6 +19,7 @@ from app.services.k8s_app_ops import (
     AppOpsError,
     KubectlAppOps,
     MockAppOps,
+    RestartTimeoutError,
     build_apply_job_command,
     build_delete_pod_command,
     build_get_deployments_command,
@@ -442,6 +443,24 @@ def test_restart_kubectl_error_raises():
 
     with pytest.raises(AppOpsError, match="Forbidden"):
         ops.restart(_app(), "t-test")
+
+
+def test_restart_rollout_status_timeout_reports_pending():
+    """QF1：rollout status 逾時 → RestartTimeoutError（非 raw kubectl error），worker 報重啟中／pending。"""
+    fake = FakeKubectl()
+    fake.expect("get deployments", {"items": [_deployment()]})
+    fake.expect("get pods", _pods_payload(_pod(uid="old-uid")))
+    fake.expect("rollout restart", {"rc": 0, "stdout": "", "stderr": ""})
+    fake.expect(
+        "rollout status",
+        {"rc": 1, "stdout": "", "stderr": "error: timed out waiting for the condition"},
+    )
+    ops = KubectlAppOps(runner=fake)
+
+    with pytest.raises(RestartTimeoutError, match="等待節點資源"):
+        ops.restart(_app(), "t-test", timeout_s=90)
+    # 仍為 AppOpsError  subclass：通用捕捉（router 502／worker fallback）不受影響
+    assert issubclass(RestartTimeoutError, AppOpsError)
 
 
 # ---------------------------------------------------------------------------

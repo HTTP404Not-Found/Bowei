@@ -80,4 +80,4 @@
             resources:
               requests:
                 storage: 20Gi
-            storageClassName: ebs-gp3
+            storageClassName: gp3

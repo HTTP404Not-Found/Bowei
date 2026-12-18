@@ -23,11 +23,15 @@ import {
   checkSubdomain,
   checkQuota,
   fetchPlanDetail,
+  // WORKPKG-QD4：「從已建置映像選擇」——GET /v1/builds succeeded 清單。
+  fetchBuilds,
+  getAuthToken,
   ApiError,
   type ApiPlan,
   type ApiRegistry,
   type ApiCheckImage,
   type ApiHighRiskImage,
+  type ApiBuild,
   type SubdomainCheckOut,
   type QuotaCheckResult,
   type ApiImageInspect,
@@ -93,6 +97,17 @@ function platformText(p: { os?: string | null; architecture?: string | null; var
   return `${p.os ?? '?'}/${p.architecture ?? '?'}${p.variant ? `/${p.variant}` : ''}`;
 }
 
+/** WORKPKG-QD4：已建置映像的顯示名稱——GitHub repo 短名（owner/repo），
+ *  與 builds 頁 repoShort 同規則；非 GitHub URL 時退回完整 URL。 */
+function builtImageName(b: ApiBuild): string {
+  return b.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '') || b.repo_url;
+}
+
+/** WORKPKG-QD4：短 digest（sha256:＋前 12 字元），「從已建置映像選擇」清單顯示用。 */
+function shortDigest(digest: string): string {
+  return digest.startsWith('sha256:') ? `sha256:${digest.slice(7, 19)}` : digest.slice(0, 19);
+}
+
 export default function DeployWizard() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -105,7 +120,10 @@ export default function DeployWizard() {
   const [step, setStep] = useState(
     Number.isFinite(qStep) && qStep >= 1 && qStep <= 5 ? qStep : 1,
   );
-  const [appName, setAppName] = useState(initialImage);
+  // 工作包 QI1：應用名稱永遠不預填——映像字串不是合法名稱，也不該直接當名稱。
+  // （原本 useState(initialImage) 会让 ?image=nginx 進入時名稱＝「nginx」映像字串。）
+  // docker run 解析有明確 --name 時仍會填入（handleParse，見下）。
+  const [appName, setAppName] = useState('');
   // 工作包 BH1：步驟 1 映像引用輸入（可改貼其他映像／digest 重新解析）
   const [imageRefInput, setImageRefInput] = useState(initialImage);
   const currentImage = imageRefInput.trim() || initialImage;
@@ -167,6 +185,13 @@ export default function DeployWizard() {
   const [imageInspect, setImageInspect] = useState<ApiImageInspect | null>(null);
   const [imageInspectLoading, setImageInspectLoading] = useState(false);
   const [imageInspectError, setImageInspectError] = useState<string | null>(null);
+  // WORKPKG-QD4：步驟 1「從已建置映像選擇」——GET /v1/builds 只列 status=succeeded
+  // （按 created_at desc，最新在上）。null＝尚未載入；[]＝租戶尚無成功建置。
+  // pickedBuiltId＝下拉目前揀選的 build（手動改映像欄时清空，避免顯示过期揀選）。
+  const [builtImages, setBuiltImages] = useState<ApiBuild[] | null>(null);
+  const [builtImagesLoading, setBuiltImagesLoading] = useState(false);
+  const [builtImagesError, setBuiltImagesError] = useState<string | null>(null);
+  const [pickedBuiltId, setPickedBuiltId] = useState<string | null>(null);
   // WORKPKG-BQ1: 主埠（通用規則預選：HTTP 候選優先、不取 SSH；步驟 1 可改）。
   const [primaryPort, setPrimaryPort] = useState<number | null>(null);
   // WORKPKG-PA3：PortEditor 完整的 port 清單（受控 state）。portsCustomized＝使用者
@@ -469,6 +494,64 @@ export default function DeployWizard() {
     }
   }
 
+  // WORKPKG-QD4：進入步驟 1 時載入「已建置映像」清單（GET /v1/builds，只取
+  // status=succeeded、按 created_at desc 最新在上）。fetchBuilds 需登入 token：
+  // 未登入不發請求、直接提示；載入失敗不擋手動輸入（Notice 顯示原因）。
+  useEffect(() => {
+    if (step !== 1) return;
+    if (!getAuthToken()) {
+      setBuiltImages(null);
+      setBuiltImagesError('登入後才能讀取已建置映像。');
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setBuiltImagesLoading(true);
+      setBuiltImagesError(null);
+      try {
+        const list = await fetchBuilds();
+        if (cancelled) return;
+        setBuiltImages(
+          list
+            .filter((b) => b.status === 'succeeded')
+            .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)),
+        );
+      } catch (e) {
+        if (cancelled) return;
+        setBuiltImages(null);
+        setBuiltImagesError(
+          e instanceof ApiError && e.status === 401
+            ? '登入後才能讀取已建置映像。'
+            : e instanceof Error
+              ? e.message
+              : '無法載入已建置映像。',
+        );
+      } finally {
+        if (!cancelled) setBuiltImagesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [step]);
+
+  /** WORKPKG-QD4：揀選已建置映像→填入映像欄，並走與手動輸入＋Enter 相同的
+   *  inspect／abuse-check 流程。後端 ``image_uri`` 已是完整 ECR 引用
+   *  （registry/tenants/<ns>/<image>@<digest>，digest 已釘選）；舊後端無此欄
+   *  時退回 ``image_name``（與 builds 頁 deployHref 同一退回規則）。 */
+  function handlePickBuiltImage(buildId: string) {
+    const b = (builtImages ?? []).find((x) => x.id === buildId);
+    if (!b) {
+      setPickedBuiltId(null);
+      return;
+    }
+    const ref = b.image_uri || b.image_name;
+    setPickedBuiltId(b.id);
+    setImageRefInput(ref);
+    runImageInspect(ref);
+    runImageCheck(ref);
+  }
+
   /** 把解析結果轉成 dispatch-engine 的 image_info（os＋architectures 清單）。 */
   function toImageInfo(info: ApiImageInspect | null): Record<string, unknown> | null {
     if (!info) return null;
@@ -528,6 +611,9 @@ export default function DeployWizard() {
     const result = parseDockerRun(dockerCmd);
     setParsed(result);
     setDispatch(null);
+    // 工作包 QI1：只在 docker run 指令明確帶 --name 時才回填名稱
+    // （parseDockerRun 的 result.name 僅來自 --name，見 lib/docker-run.ts）；
+    // 映像字串永不用作名稱。
     if (!result.error && result.name) setAppName(result.name);
     // 2.3（工作包 IZ）：解析出的映像也過高風險清單檢制
     if (!result.error && result.image) runImageCheck(result.image);
@@ -582,7 +668,9 @@ export default function DeployWizard() {
       portsCustomized && portSpecs.length > 0 ? portSpecs : legacyPorts;
     try {
       const created = await createApp({
-        name: appName || rawImage,
+        // 工作包 QI1：名稱必须是真的應用名稱（不再 fallback 到 rawImage）；
+        // 未填名稱時「下一步／部署」已 disabled（見 form-actions gating）。
+        name: appName.trim(),
         image,
         mode,
         // WORKPKG-CW1: 保持終端 → 副本固定 1（终端 session 绑单一 pod）。
@@ -599,6 +687,11 @@ export default function DeployWizard() {
           ports: sentPorts,
           env: parsed?.env ?? {},
           volumes: parsed?.volumes ?? [],
+          // WORKPKG-QP1／QD1：CPU request＝所選值两成（limit 維持 2×cpu 不变）——
+          // QD1：預設預留 250m→100m（0.5 vCPU → request 100m／limit 1000m）；
+          // tenant shared pool 塞更多應用，應用要用 CPU 時照樣可以衝到 limit。
+          // 下限 50m（對齊 cpu 下限）。
+          cpu_request_millicores: Math.max(50, Math.round(cpuVcpu * 200)),
           command: parsed && parsed.command.length > 0 ? parsed.command : null,
           // WORKPKG-CW1: 保持終端開關 → stdin＋tty（後端映射 chart stdin/tty；
           // 副本固定 1、停用自動擴縮、不自動補 80 埠）。
@@ -735,7 +828,11 @@ export default function DeployWizard() {
                     id="image"
                     className="mono"
                     value={imageRefInput}
-                    onChange={(e) => setImageRefInput(e.target.value)}
+                    onChange={(e) => {
+                      setImageRefInput(e.target.value);
+                      // WORKPKG-QD4：手動改映像欄→清空「從已建置映像選擇」的揀選。
+                      setPickedBuiltId(null);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         runImageInspect(imageRefInput.trim());
@@ -760,6 +857,42 @@ export default function DeployWizard() {
                     {imageInspectLoading ? '讀取中…' : '讀取映像'}
                   </button>
                 </div>
+              </div>
+
+              {/* WORKPKG-QD4：從已建置映像選擇——GET /v1/builds 的 succeeded 清單
+                  （最新在上）；揀選即填入上方映像欄並自動讀取映像資訊。保留手動輸入。 */}
+              <div className="field">
+                <label htmlFor="built-image">從已建置映像選擇</label>
+                {builtImagesLoading && <Loading text="正在載入已建置映像…" />}
+                {builtImagesError && !builtImagesLoading && (
+                  <Notice tone="err">{builtImagesError}</Notice>
+                )}
+                {!builtImagesLoading && !builtImagesError && builtImages && builtImages.length === 0 && (
+                  <p className="caption muted">
+                    尚未有已建置映像——可手動輸入映像，或到 <Link href="/builds">映像建置</Link>{' '}
+                    從 GitHub repo 建置。
+                  </p>
+                )}
+                {!builtImagesLoading && !builtImagesError && builtImages && builtImages.length > 0 && (
+                  <>
+                    <select
+                      id="built-image"
+                      value={pickedBuiltId ?? ''}
+                      onChange={(e) => handlePickBuiltImage(e.target.value)}
+                    >
+                      <option value="">— 選擇已建置映像 —</option>
+                      {builtImages.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {builtImageName(b)}
+                          {b.image_digest ? ` ＠ ${shortDigest(b.image_digest)}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="field__hint">
+                      只列建置完成的映像，最新在上；揀選後會自動填入並讀取映像資訊。
+                    </span>
+                  </>
+                )}
               </div>
 
               {!hasImage && (
@@ -907,6 +1040,8 @@ export default function DeployWizard() {
                   id="app-name"
                   value={appName}
                   onChange={(e) => setAppName(e.target.value)}
+                  // 工作包 QI1：placeholder 只示例格式，不从映像推算名稱。
+                  placeholder="例如 my-app"
                   autoComplete="off"
                   spellCheck={false}
                   aria-describedby="app-name-hint"
@@ -1218,7 +1353,8 @@ export default function DeployWizard() {
             <div className="stack">
               <KV
                 rows={[
-                  ['應用名稱', appName || currentImage],
+                  // 工作包 QI1：不再 fallback 到 currentImage——未填時明示「未填寫」。
+                  ['應用名稱', appName.trim() || <span key="n" className="text-down">未填寫，請回步驟 2 輸入</span>],
                   ['映像', <span key="i" className="mono">{deployImage}</span>],
                   ['執行模式', MODES.find((m) => m.value === mode)?.title ?? mode],
                   ['方案', selectedPlan ? selectedPlan.name : <span key="p" className="text-down">方案未載入，無法部署</span>],
@@ -1256,13 +1392,19 @@ export default function DeployWizard() {
                 type="button"
                 className="btn"
                 // 工作包 CV1：步驟 1 未輸入映像時「下一步」disabled
-                disabled={step === 1 && !hasImage}
+                // 工作包 QI1：步驟 2 未輸入應用名稱時「下一步」disabled
+                // （hint「請輸入名稱…」在名稱欄下方同步顯示）。
+                disabled={
+                  (step === 1 && !hasImage) ||
+                  (step === 2 && !appName.trim())
+                }
                 onClick={() => setStep((s) => s + 1)}
               >
                 下一步：{STEPS[step]}
               </button>
             ) : (
-              <button type="button" className="btn" disabled={!agreed || submitting || selectedPlanId == null || blocked || !deployImage.trim()} onClick={handleDeploy}>
+              // 工作包 QI1：部署鈕加 !appName.trim()——名稱必填，不用映像字串代稱。
+              <button type="button" className="btn" disabled={!agreed || submitting || selectedPlanId == null || blocked || !deployImage.trim() || !appName.trim()} onClick={handleDeploy}>
                 {submitting ? '部署中…' : '部署'}
               </button>
             )}

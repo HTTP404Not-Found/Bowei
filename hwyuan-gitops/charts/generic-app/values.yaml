@@ -52,7 +52,7 @@ volumes: []
 # 範例：
 # volumes:
 #   - { path: /var/cache/nginx, type: emptyDir }
-#   - { path: /var/lib/postgresql/data, type: persistent, size: 20Gi, storageClass: ebs-gp3 }
+#   - { path: /var/lib/postgresql/data, type: persistent, size: 20Gi, storageClass: gp3 }
 
 # ephemeral-storage 未填时 chart 会注入默认值（requests 1Gi / limits 4Gi，对应 1.11a 的方案上限）
 resources:
@@ -82,8 +82,14 @@ rebalance:
   enabled: false             # true → Pod 加 label platform.hwyuan.uk/rebalance: "allowed"（僅無持久卷時；
                              # 對齊 architecture.md 動態調整分配表與 platform/descheduler policy，見 tests/rebalance_test.yaml）
 updateStrategy:
-  maxSurge: 25%              # Deployment rolling update 預設
-  maxUnavailable: 25%
+  # QQ1（2026-12-18）：預設留空（nil）→ 由 template 按副本數決定：
+  #   replicas≤1 → maxSurge: 0 / maxUnavailable: 1（先殺舊再起新）
+  #   replicas>1 → maxSurge: "25%" / maxUnavailable: "25%"
+  # 原因：25% 在 replicas=1 時 truncate 成 maxUnavailable=0 → 舊 pod 永不終止，
+  # 共享池 CPU 排不入新 pod → rolling-update 死結（2026-12-18 租戶 6 apps 實測）。
+  # 顯式設值（含 0）永遠優先，nil 判斷見 templates/deployment.yaml。
+  maxSurge:
+  maxUnavailable:
 podDisruptionBudget:
   enabled: true
   maxUnavailable: 1          # 有效副本 ≥2 時才渲染（沿用 1.21 行為）

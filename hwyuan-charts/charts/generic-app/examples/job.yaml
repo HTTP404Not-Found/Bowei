@@ -22,7 +22,7 @@ volumes:
   - path: /backup
     type: persistent
     size: 5Gi
-    storageClass: ebs-gp3
+    storageClass: gp3
     # BUG-IE-3 修（WORKPKG-LT）：busybox 映像無 /backup → seed initContainer 的
     # [ -d ] guard 自動跳過複製（先前無條件 cp -a 造成 Init:Error），本範例原样可 install。
 

@@ -100,7 +100,7 @@ volumes: {}
 # volumes:
 #   db-data:
 #     size: 10Gi
-#     storageClass: ebs-gp3
+#     storageClass: gp3
 
 # 自訂 networks → NetworkPolicy：只有同網路的服務互通（1.60）
 # 網路名稱需為合法 label 前綴（轉換器 1.57 負責 sanitize）

@@ -3,8 +3,8 @@
 
 每 5 分鐘（ns site-demo 的 CronJob hwyuan-status-check）執行一次：
 叫用 status_check.check_all() 探測端點（清單見 status_check.ENDPOINTS，
-WORKPKG-PF1 起為 31 項），渲染三份產物，經 in-cluster
-Kubernetes API（strategic-merge patch，ServiceAccount token）寫入
+WORKPKG-QE1 起為 7 個對外端點；NodePort 探測已移除），渲染三份產物，經
+in-cluster Kubernetes API（strategic-merge patch，ServiceAccount token）寫入
 ConfigMap hwyuan-site 的三個按鍵，由既有 nginx 直接服務（服務器端渲染、
 無 JavaScript、無外部資源）：
 
@@ -33,7 +33,6 @@ import datetime
 import html
 import json
 import os
-import re
 import ssl
 import sys
 import urllib.request
@@ -109,16 +108,11 @@ _PAGE_TAIL = """  </main>
 </html>
 """
 
-_NODEPORT_RE = re.compile(r"^(NodePort \d+) \((.+)\)$")
-
-
 def _dot_class(state: str) -> str:
     if state == status_check.STATE_DOWN:
         return "dot dot--down"
     if state == status_check.STATE_DEGRADED:
         return "dot dot--warn"
-    if state == status_check.STATE_BY_DESIGN:
-        return "dot dot--muted"  # WORKPKG-PF1：如設計（不對外）＝中性灰
     return "dot"
 
 
@@ -143,11 +137,7 @@ def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
         for r in items:
             name, url_disp = r["name"], r["url"]
             extra = []
-            m = _NODEPORT_RE.match(name)
-            if m:  # NodePort：名稱只留埠號，服務名併入 URL 行（避免窄欄爆行）
-                name = m.group(1)
-                url_disp = f"{url_disp}（{m.group(2)}）"
-            elif r["note"] and r["note"] not in url_disp:
+            if r["note"] and r["note"] not in url_disp:
                 extra.append(r["note"])
             if r["error"]:
                 extra.append(f"錯誤：{r['error']}")
@@ -182,9 +172,9 @@ def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
     note = (
         f"<span class=\"{_overall_dot(summary)}\" aria-hidden=\"true\"></span>"
         f"{html.escape(summary['overall'])}｜最近檢查：{html.escape(ts)}｜"
-        f"健康 {summary['ok']}／如設計 {summary['expected']}／不對外 {summary['by_design']}"
+        f"健康 {summary['ok']}／如設計 {summary['expected']}"
         f"／非預期 {summary['degraded']}／不可達 {summary['down']}"
-        f"（共 {summary['total']}）｜"
+        f"（共 {summary['total']} 個對外端點）｜"
         f"機器可讀：<a href=\"/status-report.json\">/status-report.json</a>｜"
         f"報告頁：<a href=\"/status-report.html\">/status-report.html</a>")
     closing = (
@@ -193,9 +183,8 @@ def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
         "        <h2 id=\"about-title\">關於本頁</h2>\n"
         "        <p class=\"pagehead__note\">量測方式：urllib GET、不跟隨轉址、connect timeout 5s／"
         "max 15s、TLS 驗證關閉（對應 <code>docs/FINAL-URLS.md</code> 之 <code>curl -sk</code>）。"
-        "NodePort 公網 IP 預設由 <code>resolve_nodes()</code> 動態查詢 AWS"
-        "（查不到才用 <code>_NODES_FALLBACK</code> 硬編碼備援）；Lab 重啟後如仍有變動，"
-        "請更新 <code>tools/status_check.py</code> 之備援清單。"
+        "WORKPKG-QE1：已移除 24 個 NodePort 探測（節點 SG 不對外、demo namespace 已刪、"
+        "Lab 重啟節點 IP 會變動），僅保留 7 個對外端點。"
         "本頁由 CronJob 自動更新（WORKPKG-SC）；repo 內 <code>site/status.html</code> 為靜態設計基準。</p>\n"
         "      </div>\n"
         "    </section>")

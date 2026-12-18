@@ -333,7 +333,9 @@ def convert_compose_advanced(compose: dict) -> dict:
                     if isinstance(spec.get("deploy"), dict)
                     else spec.get("scale", 1) or 1
                 ),
-                "cpu_millicores": 250,
+                # WORKPKG-QD1：compose 服務預設預留 250m→100m（cpu request 基準；
+                # limit 仍由公式 min(cpu*2,32000) 計算，公式不动）。
+                "cpu_millicores": 100,
                 "memory_mb": 256,
                 "command": spec.get("command") or None,
                 "env": {str(k): str(v) for k, v in env.items()},

@@ -54,10 +54,52 @@ tests:
           path: spec.replicas
           value: 1
 
-  - it: "rolling update 預設 maxSurge/maxUnavailable 25%"
+  - it: "rolling update 預設（replicas=1）→ maxSurge: 0 / maxUnavailable: 1（QQ1：25% 会 truncate 成 0 造成死結）"
     set:
       image:
         repository: registry.example.com/app
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+
+  - it: "rolling update 預設（replicas>1）→ 维持 25%/25%"
+    set:
+      image:
+        repository: registry.example.com/app
+      replicas: 3
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: "25%"
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: "25%"
+
+  - it: "mode: interactive 强制 replicas: 1 → 預設 strategy 都係 0/1（QQ1：有效副本數先決）"
+    set:
+      mode: interactive
+      image:
+        repository: registry.example.com/app
+      replicas: 5
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 1
+
+  - it: "顯式 updateStrategy 值優先於副本數預設（replicas=1 但显式 25% 照渲染）"
+    set:
+      image:
+        repository: registry.example.com/app
+      updateStrategy:
+        maxSurge: "25%"
+        maxUnavailable: "25%"
     asserts:
       - equal:
           path: spec.strategy.rollingUpdate.maxSurge

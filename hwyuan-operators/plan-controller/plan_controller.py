@@ -106,16 +106,16 @@ def validate_plan(plan: dict) -> None:
         raise PlanError(f"{pid}: requests_cpu > limits_cpu")
     if quota["limits_memory_mib"] < quota["requests_memory_mib"]:
         raise PlanError(f"{pid}: requests_memory_mib > limits_memory_mib")
-    # 信任分級：shared-mini 免驗證且 0 埠；其他方案需驗證
+    # 信任分級：shared-mini 免驗證；其他方案需驗證
+    # WORKPKG-QT1（2026-12-18）：对外 port 不設限——移除原本
+    # 「shared-mini services_nodeports 必須為 0」與「未驗證共享方案不得開對外埠」
+    # 兩條限制（portal plans.yaml shared-mini 已改 65535）；nodeports 數值本身
+    # 仍由 REQUIRED_QUOTA_KEYS／build_quota_hard 處理，不另設上限。
     if pid == "shared-mini":
         if plan.get("requires_verification") is not False:
             raise PlanError("shared-mini: requires_verification 必須為 false")
-        if quota["services_nodeports"] != 0:
-            raise PlanError("shared-mini: services_nodeports 必須為 0")
     elif plan.get("requires_verification") is not True:
         raise PlanError(f"{pid}: 非 shared-mini 方案 requires_verification 必須為 true")
-    if plan.get("tier") == "shared" and plan.get("requires_verification") is False and quota["services_nodeports"] != 0:
-        raise PlanError(f"{pid}: 未驗證共享方案不得開對外埠")
 
 
 def _cpu_to_cores(v: Any) -> float:

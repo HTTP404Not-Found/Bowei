@@ -7,9 +7,17 @@ import AppShell from '@/components/AppShell';
 import AppState from '@/components/AppState';
 import UsageCurve from '@/components/UsageCurve';
 import { LogViewer, TerminalPanel, type TermLine } from '@/components/Console';
+import PortEditor from '@/components/PortEditor';
 import { AppUrl, Empty, KV, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import { openSseStream, type SseMessage } from '@/lib/sse';
 import { eventTypeLabel, eventDetailText } from '@/lib/event-message';
+import {
+  formatPortLabel,
+  portsToSpecs,
+  selectPrimaryPort,
+  validatePortSpecs,
+  type PortSpec,
+} from '@/lib/port-policy';
 import {
   fetchApp,
   previewAppChange,
@@ -35,6 +43,9 @@ import {
   type QuotaCheck,
   type PlanLimits,
   type ApiAppPod,
+  fetchAppPorts,
+  type ApiAppPortsStatus,
+  fetchPlans,
 } from '@/lib/api';
 
 /**
@@ -155,6 +166,218 @@ function AutoScalingPanel({
           {enabled && /HPA/.test(error) ? ' 開啟自動擴縮時不能手動改副本數，請先關閉。' : ''}
         </Notice>
       )}
+    </div>
+  );
+}
+
+/** WORKPKG-QH1：埠編輯狀態簽名（忽略 name——PortEditor 不允許改 name；供 dirty 偵測）。 */
+function portSig(list: PortSpec[], primaryPort: number | null): string {
+  return JSON.stringify([list.map((s) => [s.container_port, s.protocol, s.expose]), primaryPort]);
+}
+
+/** WORKPKG-QH1：運行中應用的連接埠編輯（scaling 分頁「連接埠」區）。
+ *  - 重用 PortEditor：與 DeployWizard 同一組驗證規則（HTTP 主埠候選、SSH 不可為
+ *    主埠／HTTP、對外埠配額 maxExternalPorts、每列對外網址＋複製——PA4 命名：
+ *    主埠 <subdomain>、其他 <port>-<subdomain>）。
+ *  - 初值由 app.run_options.ports 轉成 PortSpec[]（兼容舊 int[] 格式；
+ *    primary_port 缺失時回落 selectPrimaryPort，與後端 resolve_primary_port 同語意）。
+ *  - 儲存 → PATCH /v1/apps/{id} run_options.ports：後端 validate_ports（422 附
+ *    欄位路徑）→ AuditLog diff → app.updated 事件 → Argo sync 生效；成功後
+ *    re-fetch app＋重取生效狀態。未改動或有驗證錯誤時 button disabled。
+ *  - 生效狀態讀 GET /v1/apps/{id}/ports（kubectl 唯讀；失敗 graceful 降級，不擋編輯）。
+ *  - 注意：後端 PATCH 對 run_options 係整包覆寫（只收 schema 欄位），故必须把
+ *    env／volumes／command／stdin／tty／args 一併帶回，否則會被重設為預設值；
+ *    schema 外的鍵（plan 等）會因整覆而遺失——見 docs/WORKPKG-QH1.md「已知限制」。 */
+function PortsPanel({ app, onSaved }: { app: ApiApp; onSaved: () => Promise<void> }) {
+  const ro = app.run_options;
+  const roPorts = ro?.ports ?? [];
+  const serverPrimary =
+    typeof ro?.primary_port === 'number' && Number.isFinite(ro.primary_port)
+      ? ro.primary_port
+      : selectPrimaryPort(roPorts.map((p) => (typeof p === 'number' ? p : { port: p.container_port })));
+  const serverSpecs = portsToSpecs(roPorts, serverPrimary);
+  const serverSig = portSig(serverSpecs, serverPrimary);
+
+  const [specs, setSpecs] = useState<PortSpec[]>(serverSpecs);
+  const [primaryPort, setPrimaryPort] = useState<number | null>(serverPrimary);
+  const [lastServerSig, setLastServerSig] = useState(serverSig);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+
+  // 生效狀態（GET /v1/apps/{id}/ports）：app.updated_at 變動（儲存／重載後）重新拉；
+  // statusTick 供手動「重新整理」。
+  const [status, setStatus] = useState<ApiAppPortsStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusTick, setStatusTick] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const s = await fetchAppPorts(app.id);
+        if (!cancelled) {
+          setStatus(s);
+          setStatusError(null);
+        }
+      } catch (e) {
+        if (!cancelled) setStatusError(e instanceof Error ? e.message : '讀取失敗。');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [app.id, app.updated_at, statusTick]);
+
+  // 伺服器端埠設定變動（儲存成功／重載）→ 同步編輯狀態，避免留著舊本地值。
+  useEffect(() => {
+    if (serverSig !== lastServerSig) {
+      setLastServerSig(serverSig);
+      setSpecs(serverSpecs);
+      setPrimaryPort(serverPrimary);
+    }
+  }, [serverSig, lastServerSig, serverSpecs, serverPrimary]);
+
+  // 对外埠配額（ApiPlan.max_external_ports）：後端 validate_ports 用同序解析
+  // （run_options.plan → tenant plan → shared-mini 回落）；前端由 /v1/plans（公開
+  // 端點、無需 token）抓取，僅供顯示與預擋——最終以後端 422 為準。
+  const [maxExternalPorts, setMaxExternalPorts] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await fetchPlans();
+        if (cancelled) return;
+        const pid = typeof app.run_options?.plan === 'string' ? (app.run_options.plan as string) : null;
+        const plan =
+          (pid ? list.plans.find((p) => p.id === pid) : undefined) ??
+          list.plans.find((p) => p.id === 'shared-mini') ??
+          null;
+        setMaxExternalPorts(plan?.max_external_ports ?? null);
+      } catch {
+        if (!cancelled) setMaxExternalPorts(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [app.id]);
+
+  const dirty = portSig(specs, primaryPort) !== serverSig;
+  const issues = validatePortSpecs(specs, primaryPort, { maxExternalPorts });
+  const effective = status?.effective;
+  const svcPorts = effective?.service?.ports ?? [];
+  const ingRoutes = effective?.ingress_route?.routes ?? [];
+
+  async function handleSave() {
+    setSaving(true);
+    setError(null);
+    setOk(null);
+    try {
+      await updateApp(app.id, {
+        run_options: {
+          ports: specs,
+          // 後端整包覆寫 run_options（schema 欄位）：把現有 env／volumes／command／
+          // stdin／tty／args 一併帶回，否則會被重設為預設值（QH1）。
+          env: ro?.env ?? {},
+          volumes: ro?.volumes ?? [],
+          command: ro?.command ?? null,
+          stdin: typeof ro?.stdin === 'boolean' ? ro.stdin : undefined,
+          tty: typeof ro?.tty === 'boolean' ? ro.tty : undefined,
+          args: Array.isArray(ro?.args) ? (ro.args as string[]) : null,
+          primary_port: specs.some((s) => s.container_port === primaryPort) ? primaryPort : null,
+        },
+      });
+      setOk('已儲存連接埠設定。後端正在驗證，稍後經 GitOps sync 生效（生效狀態約數秒後更新）。');
+      await onSaved();
+    } catch (e) {
+      if (e instanceof ApiError && e.fields && e.fields.length > 0) {
+        // 422 欄位級錯誤（validate_ports：欄位路徑＋原因）。
+        setError(`連接埠設定有誤：${e.fields.map((f) => `${f.loc.join('.')}: ${f.msg}`).join('；')}`);
+      } else {
+        setError(e instanceof Error ? e.message : '儲存失敗，請稍後再試。');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <PortEditor
+        ports={specs}
+        primaryPort={primaryPort}
+        onChange={(nextPorts, nextPrimary) => {
+          setSpecs(nextPorts);
+          setPrimaryPort(nextPrimary);
+        }}
+        maxExternalPorts={maxExternalPorts ?? null}
+        subdomain={app.subdomain}
+      />
+      <div className="form-actions">
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={handleSave}
+          disabled={saving || !dirty || issues.length > 0}
+        >
+          {saving ? '儲存中…' : '儲存連接埠設定'}
+        </button>
+        {!dirty && <span className="caption muted">與目前設定相同。</span>}
+      </div>
+      {ok && (
+        <Notice tone="ok" testId="ports-ok">
+          {ok}
+        </Notice>
+      )}
+      {error && (
+        <Notice tone="err" testId="ports-error">
+          {error}
+        </Notice>
+      )}
+
+      <div className="stack--tight">
+        <div className="row row--between">
+          <span className="field__label">生效狀態（集群實時讀取）</span>
+          <button type="button" className="btn btn--quiet btn--small" onClick={() => setStatusTick((t) => t + 1)}>
+            重新整理
+          </button>
+        </div>
+        {statusError && <span className="caption muted">讀不到生效狀態：{statusError}</span>}
+        {!statusError && !status && <span className="caption muted">正在讀取生效狀態…</span>}
+        {status && effective && effective.available === false && (
+          <span className="caption muted">
+            尚未部署或無權限讀取，僅顯示期望設定。
+            {effective.error ? `（${effective.error}）` : ''}
+          </span>
+        )}
+        {status && effective && effective.available && svcPorts.length > 0 && (
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Service 埠</th>
+                  <th>協定</th>
+                  <th>目標埠</th>
+                  <th>IngressRoute</th>
+                </tr>
+              </thead>
+              <tbody>
+                {svcPorts.map((sp, i) => {
+                  const route = ingRoutes.find((r) => (r.services ?? []).some((s) => s.port === sp.port));
+                  return (
+                    <tr key={`${sp.port ?? 'p'}-${sp.protocol ?? 'TCP'}-${i}`}>
+                      <td className="mono">{sp.port ?? '—'}</td>
+                      <td>{sp.protocol ?? 'TCP'}</td>
+                      <td className="mono">{sp.target_port ?? '—'}</td>
+                      <td className="mono">{route?.match ?? '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -835,6 +1058,9 @@ export default function AppDetailPage() {
 
   const app = apiApp;
   const ports = app.run_options?.ports ?? [];
+  // WORKPKG-QH1：概覽埠标签需要主埠資訊（formatPortLabel 標记 HTTP 主埠）。
+  const overviewPrimaryPort =
+    typeof app.run_options?.primary_port === 'number' ? app.run_options?.primary_port : null;
   const volumes = app.run_options?.volumes ?? [];
   const quotaOk = preview?.quota_checks.every((q: QuotaCheck) => q.ok) ?? false;
   const changed = replicas !== app.replicas || cpuMillicores !== app.cpu_millicores || memMb !== app.memory_mb;
@@ -905,7 +1131,7 @@ export default function AppDetailPage() {
             <KV
               rows={[
                 ['執行模式', MODE_LABEL[app.mode] ?? app.mode],
-                ['連接埠', ports.length ? <span className="mono">{ports.join('、')}</span> : '不對外'],
+                ['連接埠', ports.length ? <span className="mono">{ports.map((p) => formatPortLabel(p, overviewPrimaryPort)).join('、')}</span> : '不對外'],
                 ['儲存空間', volumes.length ? <span className="mono">{volumes.join('、')}</span> : '無'],
                 ['資料保存', app.persistent ? '重啟後保留' : '重啟後清空'],
                 ['作業系統', app.os === 'windows' ? 'Windows' : 'Linux'],
@@ -1088,6 +1314,11 @@ export default function AppDetailPage() {
 
             <Section title="自動調整">
               <AutoScalingPanel runOptions={app.run_options} onSave={saveAutoScaling} />
+            </Section>
+
+            {/* WORKPKG-QH1：運行中應用調整連接埠（加／改／刪 → PATCH run_options.ports → Argo sync 生效）。 */}
+            <Section title="連接埠" hint="新增、修改或刪除連接埠；儲存後後端驗證並經 GitOps sync 生效（生效狀態約數秒後更新）。">
+              <PortsPanel app={app} onSaved={load} />
             </Section>
           </div>
 

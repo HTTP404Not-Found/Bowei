@@ -1,13 +1,12 @@
 {
-  "timestamp": "2026-12-18 05:46:34 UTC+08:00",
+  "timestamp": "2026-12-18 13:22:17 UTC+08:00",
   "source": "cronjob:hwyuan-status-check",
   "interval_seconds": 300,
-  "endpoint_count": 31,
+  "endpoint_count": 7,
   "summary": {
-    "total": 31,
+    "total": 7,
     "ok": 2,
     "expected": 5,
-    "by_design": 24,
     "degraded": 0,
     "down": 0,
     "overall": "🟢 Operational（對外端點全數健康或如設計）"
@@ -23,7 +22,7 @@
         200
       ],
       "status_code": 200,
-      "time_ms": 117,
+      "time_ms": 143,
       "error": null,
       "state": "🟢 健康"
     },
@@ -37,7 +36,7 @@
         308
       ],
       "status_code": 308,
-      "time_ms": 111,
+      "time_ms": 101,
       "error": null,
       "state": "🟢 如設計"
     },
@@ -51,7 +50,7 @@
         302
       ],
       "status_code": 302,
-      "time_ms": 182,
+      "time_ms": 86,
       "error": null,
       "state": "🟢 如設計"
     },
@@ -65,7 +64,7 @@
         200
       ],
       "status_code": 200,
-      "time_ms": 153,
+      "time_ms": 94,
       "error": null,
       "state": "🟢 健康"
     },
@@ -79,7 +78,7 @@
         301
       ],
       "status_code": 301,
-      "time_ms": 55,
+      "time_ms": 76,
       "error": null,
       "state": "🟢 如設計"
     },
@@ -93,7 +92,7 @@
         403
       ],
       "status_code": 403,
-      "time_ms": 81,
+      "time_ms": 82,
       "error": null,
       "state": "🟢 如設計"
     },
@@ -107,345 +106,9 @@
         404
       ],
       "status_code": 404,
-      "time_ms": 72,
+      "time_ms": 74,
       "error": null,
       "state": "🟢 如設計"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://44.255.78.177:30080/",
-      "group": "NodePort／control",
-      "note": "44.255.78.177（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15046,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://44.255.78.177:30081/",
-      "group": "NodePort／control",
-      "note": "44.255.78.177（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15022,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://44.255.78.177:30082/",
-      "group": "NodePort／control",
-      "note": "44.255.78.177（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15019,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://44.255.78.177:30090/",
-      "group": "NodePort／control",
-      "note": "44.255.78.177（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15024,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://34.210.13.1:30080/",
-      "group": "NodePort／worker-1",
-      "note": "34.210.13.1（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15020,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://34.210.13.1:30081/",
-      "group": "NodePort／worker-1",
-      "note": "34.210.13.1（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15019,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://34.210.13.1:30082/",
-      "group": "NodePort／worker-1",
-      "note": "34.210.13.1（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15020,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://34.210.13.1:30090/",
-      "group": "NodePort／worker-1",
-      "note": "34.210.13.1（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15016,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://35.165.176.222:30080/",
-      "group": "NodePort／worker-2",
-      "note": "35.165.176.222（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15019,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://35.165.176.222:30081/",
-      "group": "NodePort／worker-2",
-      "note": "35.165.176.222（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15016,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://35.165.176.222:30082/",
-      "group": "NodePort／worker-2",
-      "note": "35.165.176.222（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://35.165.176.222:30090/",
-      "group": "NodePort／worker-2",
-      "note": "35.165.176.222（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15019,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://184.36.72.83:30080/",
-      "group": "NodePort／worker-3",
-      "note": "184.36.72.83（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://184.36.72.83:30081/",
-      "group": "NodePort／worker-3",
-      "note": "184.36.72.83（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15039,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://184.36.72.83:30082/",
-      "group": "NodePort／worker-3",
-      "note": "184.36.72.83（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15018,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://184.36.72.83:30090/",
-      "group": "NodePort／worker-3",
-      "note": "184.36.72.83（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://44.243.71.111:30080/",
-      "group": "NodePort／worker-kvm",
-      "note": "44.243.71.111（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15013,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://44.243.71.111:30081/",
-      "group": "NodePort／worker-kvm",
-      "note": "44.243.71.111（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://44.243.71.111:30082/",
-      "group": "NodePort／worker-kvm",
-      "note": "44.243.71.111（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15009,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://44.243.71.111:30090/",
-      "group": "NodePort／worker-kvm",
-      "note": "44.243.71.111（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30080 (demo/nginx)",
-      "url": "http://35.90.107.92:30080/",
-      "group": "NodePort／worker-kvm-2",
-      "note": "35.90.107.92（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15011,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30081 (demo/whoami)",
-      "url": "http://35.90.107.92:30081/",
-      "group": "NodePort／worker-kvm-2",
-      "note": "35.90.107.92（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15014,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30082 (site-demo/hwyuan-site)",
-      "url": "http://35.90.107.92:30082/",
-      "group": "NodePort／worker-kvm-2",
-      "note": "35.90.107.92（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15016,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
-    },
-    {
-      "id": null,
-      "name": "NodePort 30090 (hwyuan-portal/frontend)",
-      "url": "http://35.90.107.92:30090/",
-      "group": "NodePort／worker-kvm-2",
-      "note": "35.90.107.92（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
-      "expected": [
-        200
-      ],
-      "status_code": null,
-      "time_ms": 15017,
-      "error": "URLError: <urlopen error timed out>",
-      "state": "⚪ 如設計（不對外）"
     }
   ]
 }

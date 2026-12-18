@@ -85,6 +85,15 @@ class PodNotFoundError(AppOpsError):
     """DB1：請求的 pod 不存在或不屬於此應用（router 映射為 404）。"""
 
 
+class RestartTimeoutError(AppOpsError):
+    """QF1：重啟已觸發成功、但等待逾時未完成（例如 pod Pending 等節點資源）。
+
+    這不是失敗：rollout 已觸發，pod 稍後可能自行就緒。router／背景 worker
+    應以此回報「重啟中／pending」（``app.restart_pending``），而非記
+    「重啟失敗」（``app.restart_failed``）＋raw kubectl error。
+    """
+
+
 def restart_timeout_s() -> int:
     """重啟等待上限：環境變數 ``K8S_RESTART_TIMEOUT_S`` 可覆寫。"""
     raw = os.environ.get("K8S_RESTART_TIMEOUT_S", "")
@@ -616,8 +625,11 @@ class KubectlAppOps:
     ) -> dict:
         """等待 trigger_restart 觸發的重啟完成，並驗證 pod 真的重建（UID 換新）。
 
-        逾時／UID 没換 → AppOpsError（背景 worker 記 app.restart_failed）。
-        供 restart()（同步相容路徑）與 CH1 背景 worker 共用。
+        QF1：等待逾時（rollout status timeout／pod 重建逾時）→ ``RestartTimeoutError``
+        ——重啟已觸發、pod 可能还在等節點資源，背景 worker 應回報
+        ``app.restart_pending``（重啟中），而非「重啟失敗」。
+        其他失敗（UID 没換、无 Running pod 等）→ ``AppOpsError``（worker 記
+        app.restart_failed）。供 restart()（同步相容路徑）與 CH1 背景 worker 共用。
         """
         sleeper = sleep or self._sleep
         method = trigger.get("method")
@@ -626,10 +638,20 @@ class KubectlAppOps:
 
         if method == "rollout-restart":
             name = trigger["deployment"]
-            self._run(
-                build_rollout_status_command(name, namespace, timeout_s, self._kubectl_bin),
-                timeout_s=timeout_s + 30,
-            )
+            try:
+                self._run(
+                    build_rollout_status_command(name, namespace, timeout_s, self._kubectl_bin),
+                    timeout_s=timeout_s + 30,
+                )
+            except AppOpsError as exc:
+                msg = str(exc)
+                if "timed out waiting for the condition" in msg or "kubectl 逾時" in msg:
+                    # QF1：rollout status 逾時≠重啟失敗——pod 可能係 Pending 等節點
+                    # 資源，稍後會自行就緒。報 pending，worker 寫 app.restart_pending。
+                    raise RestartTimeoutError(
+                        f"重啟等待逾時（{timeout_s}s）：pod 尚未就緒（可能等待節點資源，稍後會自動完成）"
+                    ) from exc
+                raise
             refs_after = pod_refs(
                 filter_app_pods(
                     parse_pods(self._get_json(build_get_pods_command(namespace, self._kubectl_bin))),
@@ -677,7 +699,9 @@ class KubectlAppOps:
             if time.monotonic() >= deadline:
                 break
             sleeper(self._poll_interval_s)
-        raise AppOpsError(f"等待 pod 重建逾時（{timeout_s}s），UID 未換新")
+        raise RestartTimeoutError(
+            f"重啟等待逾時（{timeout_s}s）：pod 重建未完成（可能仍在等待節點資源）"
+        )
 
     def restart(
         self,

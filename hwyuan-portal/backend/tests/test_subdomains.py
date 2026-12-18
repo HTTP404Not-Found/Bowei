@@ -83,17 +83,58 @@ def test_unique_index_enforced(db_session, tenant):
 
 
 # ---------- recovery period ----------
+def _with_window(monkeypatch, days: int):
+    """WORKPKG-QS1：default release_days=0（即刻釋放）；回收期視窗行為
+    的測試以 dataclasses.replace 把 settings 設為指定天數（conftest 同款模式）。"""
+    import dataclasses
+
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(
+        svc, "settings", dataclasses.replace(app_settings, subdomain_release_days=days)
+    )
+
+
 def test_release_enters_recovery(db_session, tenant):
     app = _make_app(db_session, tenant, "web")
     sub = svc.allocate_subdomain(db_session, tenant, app)
     svc.release_subdomain(db_session, sub)
     assert sub.status == SubdomainStatus.IN_RECOVERY
     assert sub.released_at is not None
+    # WORKPKG-QS1：default SUBDOMAIN_RELEASE_DAYS=0 → 刪 app 後即刻釋放
+    # （recoverable_at == released_at）；欄位保留供審計。
+    assert sub.recoverable_at - sub.released_at == timedelta(0)
+
+
+def test_release_with_configured_window(db_session, tenant, monkeypatch):
+    _with_window(monkeypatch, 30)
+    app = _make_app(db_session, tenant, "web")
+    sub = svc.allocate_subdomain(db_session, tenant, app)
+    svc.release_subdomain(db_session, sub)
+    assert sub.status == SubdomainStatus.IN_RECOVERY
     delta = sub.recoverable_at - sub.released_at
     assert delta == timedelta(days=30)
 
 
-def test_label_not_reusable_during_recovery(db_session, tenant):
+def test_release_immediate_reuse_by_default(db_session, tenant):
+    """WORKPKG-QS1：default（0 天）→ release 後網址即刻可用／可重用。"""
+    app = _make_app(db_session, tenant, "web")
+    sub = svc.allocate_subdomain(db_session, tenant, app)
+    svc.release_subdomain(db_session, sub)
+    assert svc.is_reusable(sub)
+    assert svc._label_available(db_session, "web-alice")
+    vr = svc.check_subdomain(db_session, "web-alice")
+    assert vr.ok, vr.reason
+    # 同名新 app 重用原 label（唔加 suffix）。
+    app2 = _make_app(db_session, tenant, "web")
+    s2 = svc.allocate_subdomain(db_session, tenant, app2)
+    assert s2.label == "web-alice"
+    assert s2.id == sub.id  # 原地重用舊 row（unique index 唔會逼出 suffix）
+    assert s2.status == SubdomainStatus.ACTIVE
+
+
+def test_label_not_reusable_during_recovery(db_session, tenant, monkeypatch):
+    _with_window(monkeypatch, 30)
     app = _make_app(db_session, tenant, "web")
     sub = svc.allocate_subdomain(db_session, tenant, app)
     svc.release_subdomain(db_session, sub)
@@ -106,7 +147,8 @@ def test_label_not_reusable_during_recovery(db_session, tenant):
     assert s2.label == "web-alice-2"
 
 
-def test_label_reusable_after_recovery_window(db_session, tenant):
+def test_label_reusable_after_recovery_window(db_session, tenant, monkeypatch):
+    _with_window(monkeypatch, 30)
     app = _make_app(db_session, tenant, "web")
     sub = svc.allocate_subdomain(db_session, tenant, app)
     svc.release_subdomain(db_session, sub)
@@ -116,12 +158,13 @@ def test_label_reusable_after_recovery_window(db_session, tenant):
     assert svc._label_available(db_session, "web-alice", now=future)
 
 
-def test_label_available_handles_naive_db_roundtrip(db_session, tenant):
+def test_label_available_handles_naive_db_roundtrip(db_session, tenant, monkeypatch):
     """Regression（生产 2026-12-16 POST /v1/apps 500）：SQLite round-trip 給 naive datetime。
 
     DELETE app 後同名 POST 重用 label；``recoverable_at``（naive，自 DB 載入）
     與 ``now``（aware）直接比較會拋 TypeError → 500。修復後不得例外。
     """
+    _with_window(monkeypatch, 30)
     app = _make_app(db_session, tenant, "web")
     sub = svc.allocate_subdomain(db_session, tenant, app)
     svc.release_subdomain(db_session, sub)

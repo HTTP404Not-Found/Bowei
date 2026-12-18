@@ -186,7 +186,9 @@ export default function AdminPage() {
   const totalMem = nodes.reduce((s, n) => s + n.memory_capacity_mb, 0);
   const usedCpu = nodes.reduce((s, n) => s + (n.cpu_used_millicores ?? 0), 0);
   const usedMem = nodes.reduce((s, n) => s + (n.memory_used_mb ?? 0), 0);
-  const totalPods = nodes.reduce((s, n) => s + (n.pod_count ?? 0), 0);
+  // WORKPKG-QJ1：用戶／系統 pod 分流總數（admin 頁分开統計；總數＝原 pod_count）
+  const totalUserPods = nodes.reduce((s, n) => s + (n.pod_count_user ?? 0), 0);
+  const totalSystemPods = nodes.reduce((s, n) => s + (n.pod_count_system ?? 0), 0);
   const zoneCount = new Set(nodes.map((n) => n.zone ?? 'unknown')).size;
   const cpuPct = totalCpu > 0 ? Math.round((usedCpu / totalCpu) * 100) : 0;
   const memPct = totalMem > 0 ? Math.round((usedMem / totalMem) * 100) : 0;
@@ -299,7 +301,9 @@ export default function AdminPage() {
         <Stats
           items={[
             { label: '工作節點', value: nodes.length, note: `${activeCount} 台可用 · ${zoneCount} 個可用區` },
-            { label: '容器', value: totalPods, note: 'Pod 總數' },
+            // WORKPKG-QJ1：「容器」卡拆成用戶／系統兩格（總數＝原 pod_count）
+            { label: '用戶 Pods', value: totalUserPods, note: '租戶應用' },
+            { label: '系統 Pods', value: totalSystemPods, note: '平台元件' },
             { label: 'CPU 使用率', value: `${cpuPct}%`, note: `${(usedCpu / 1000).toFixed(1)}／${(totalCpu / 1000).toFixed(0)} vCPU` },
             { label: '記憶體使用率', value: `${memPct}%`, note: `${(usedMem / 1024).toFixed(1)}／${(totalMem / 1024).toFixed(0)} GiB` },
           ]}

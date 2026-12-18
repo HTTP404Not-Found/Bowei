@@ -12,7 +12,7 @@ set:
     - path: /var/lib/postgresql/data
       type: persistent
       size: 20Gi
-      storageClass: ebs-gp3
+      storageClass: gp3
 tests:
   - it: "渲染 StatefulSet 並含 volumeClaimTemplates"
     asserts:
@@ -29,7 +29,7 @@ tests:
           value: 20Gi
       - equal:
           path: spec.volumeClaimTemplates[0].spec.storageClassName
-          value: ebs-gp3
+          value: gp3
       - matchSnapshot: {}
 
   - it: "volume-seed initContainer：同一映像複製映像原目錄內容到空卷；含 [ -d ] 存在性 guard（BUG-IE-3 回規）、以 root 執行（BUG-IE-4 回規）、新卷清理 lost+found（BUG-IE-2 回規）"
@@ -63,7 +63,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: "persistent 卷未填 size/storageClass 時預設 10Gi 与 ebs-gp3"
+  - it: "persistent 卷未填 size/storageClass 時預設 10Gi 与 gp3"
     set:
       volumes:
         - path: /data
@@ -74,7 +74,7 @@ tests:
           value: 10Gi
       - equal:
           path: spec.volumeClaimTemplates[0].spec.storageClassName
-          value: ebs-gp3
+          value: gp3
 
   - it: "emptyDir 卷不產生 volumeClaimTemplates（僅 persistent 卷）"
     set:

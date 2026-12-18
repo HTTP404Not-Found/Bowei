@@ -17,13 +17,18 @@ spec:
     matchLabels:
       {{- include "generic-app.selectorLabels" . | nindent 6 }}
   {{/* 1.52：rolling update 預設。
+       QQ1（2026-12-18）：replicas≤1 時預設 maxSurge: 0 / maxUnavailable: 1（先殺舊再起新）——
+       25% 在 replicas=1 時 truncate 成 maxUnavailable=0，舊 pod 永不終止、新 pod 排不入
+       共享池 CPU → rolling-update 死結（租戶 6 apps 實測）。replicas>1 維持 25%/25%。
        注意：不可用 `| default` —— 整數 0 在 Go template 是 falsy，
        maxUnavailable: 0 會被吞掉渲染成 "25%"（BK 叢集實測發現）。改用 nil 判斷。 */}}
+  {{- $effReplicas := int (.Values.replicas | default 1) }}
+  {{- if eq .Values.mode "interactive" }}{{- $effReplicas = 1 }}{{ end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: {{ if ne .Values.updateStrategy.maxSurge nil }}{{ .Values.updateStrategy.maxSurge }}{{ else }}"25%"{{ end }}
-      maxUnavailable: {{ if ne .Values.updateStrategy.maxUnavailable nil }}{{ .Values.updateStrategy.maxUnavailable }}{{ else }}"25%"{{ end }}
+      maxSurge: {{ if ne .Values.updateStrategy.maxSurge nil }}{{ .Values.updateStrategy.maxSurge }}{{ else if le $effReplicas 1 }}0{{ else }}"25%"{{ end }}
+      maxUnavailable: {{ if ne .Values.updateStrategy.maxUnavailable nil }}{{ .Values.updateStrategy.maxUnavailable }}{{ else if le $effReplicas 1 }}1{{ else }}"25%"{{ end }}
   template:
     metadata:
       labels:

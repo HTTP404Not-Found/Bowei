@@ -116,6 +116,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      ttlSecondsAfterFinished: 3600  # QA1: auto-clean finished pods 1h
       backoffLimit: 2
       activeDeadlineSeconds: 300
       template:

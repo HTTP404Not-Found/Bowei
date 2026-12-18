@@ -155,11 +155,18 @@ def test_http_spec_plus_int_primary_conflict():
         validate_ports([{"containerPort": 8080, "expose": "http"}, 3000], 5)
 
 
-def test_external_quota_shared_mini_zero():
-    # 默认方案 shared-mini：max_external_ports=0 → 任何 expose=tcp/udp 超額
-    with pytest.raises(PortValidationError) as ei:
-        validate_ports([{"containerPort": 9000, "expose": "tcp"}], plan_id="shared-mini")
-    assert any("超過方案上限" in e["message"] for e in ei.value.errors)
+def test_external_quota_shared_mini_unlimited():
+    # WORKPKG-QT1（2026-12-18）：shared-mini max_external_ports 0 → 65535
+    # （不設限）→ 单个 expose=tcp 埠合法（原本会报「超過方案上限 0」）
+    validate_ports([{"containerPort": 9000, "expose": "tcp"}], plan_id="shared-mini")
+    validate_ports(
+        [
+            {"containerPort": 9000, "expose": "tcp"},
+            {"containerPort": 9001, "expose": "udp"},
+            {"containerPort": 9002, "expose": "tls"},
+        ],
+        plan_id="shared-mini",
+    )
 
 
 def test_external_quota_within_plan():
@@ -175,12 +182,13 @@ def test_external_quota_exceeded():
 
 # ---------- 方案解析 ----------
 def test_resolve_max_external_ports():
-    assert resolve_max_external_ports(plan_id="shared-mini") == 0
+    # WORKPKG-QT1：shared-mini 0 → 65535（不設限）；回落路徑同樣吃新值
+    assert resolve_max_external_ports(plan_id="shared-mini") == 65535
     assert resolve_max_external_ports(plan_id="shared-std") == 5
-    # 未知方案／DB UUID（不在 plans.yaml）→ 回落 DEFAULT_PLAN_ID（shared-mini=0）
-    assert resolve_max_external_ports(plan_id="no-such-plan") == 0
-    assert resolve_max_external_ports(tenant_plan_id="8f1e2d3c-0000-uuid") == 0
-    assert resolve_max_external_ports() == 0
+    # 未知方案／DB UUID（不在 plans.yaml）→ 回落 DEFAULT_PLAN_ID（shared-mini=65535）
+    assert resolve_max_external_ports(plan_id="no-such-plan") == 65535
+    assert resolve_max_external_ports(tenant_plan_id="8f1e2d3c-0000-uuid") == 65535
+    assert resolve_max_external_ports() == 65535
 
 
 # ---------- helpers ----------

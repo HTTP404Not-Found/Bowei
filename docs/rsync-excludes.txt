@@ -1,0 +1,60 @@
+# QC3 rsync excludes — 重建於 2026-12-18
+# 來源：PZ1 §1.2（53 條規則清單）＋ QC2 建議（.pytest_cache/）＋ 本次任務新增（*.db、*kubeconfig*、*token*.txt 等放寬比對）
+# 用法：rsync -a --exclude-from=/home/ubuntu/hwyuan/docs/rsync-excludes.txt \
+#         /home/ubuntu/hwyuan/ /home/ubuntu/hwyuan/.upload-bowei/
+# 注意：不使用 --delete（repo 內有 12 檔本地不存在：REBUILD.md、docs/WORKPKG-CY2.md、
+#       hwyuan-gitops/platform/{staging,test-app}/*——保留不刪，見 WORKPKG-QC3.md）
+# --- self / VCS ---
+.upload-bowei/
+.git/
+# --- build / deps / caches ---
+.terraform/
+node_modules/
+.next/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+# --- logs ---
+logs/
+*.log
+# --- k8s / cluster creds ---
+.kube/
+*kubeconfig*
+*userdata*.sh
+lab/tls/
+# --- terraform state / vars ---
+*.tfstate*
+*.tfvars
+!*.tfvars.example
+# --- tokens / passwords / creds ---
+*token*.txt
+*password*.txt
+token_meta.json
+bi1_token.json
+.sg_id
+pw_fingerprint.txt
+creds.json
+# --- env ---
+.env
+.env.*
+!.env.example
+# --- certs / private keys ---
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+# --- databases ---
+*.db
+*.sqlite
+# --- editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+# --- large binaries (CZ1/PZ1 precedent) ---
+lab/kata-ja-build/inspector/crane
+lab/kata-ja-build/importer/crane
+hwyuan-operators/node-attestor/cmd/node-attestor/node-attestor

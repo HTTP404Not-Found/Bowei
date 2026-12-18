@@ -226,6 +226,10 @@ export interface ApiNode {
   cpu_used_millicores?: number;
   memory_used_mb?: number;
   pod_count?: number;
+  /** WORKPKG-QJ1：pod 計數分流——用戶（租戶 ns ``t-*``）／系統（其余）；
+   *  舊後端可能未回傳，以 0 預設。 */
+  pod_count_user?: number;
+  pod_count_system?: number;
   /** WORKPKG-W3（UA10-B1）pod requests 加總；舊後端可能未回傳，以 0 預設。 */
   cpu_requested_millicores?: number;
   memory_requested_mb?: number;
@@ -592,6 +596,9 @@ export interface AppCreatePayload {
     args?: string[] | null;
     /** WORKPKG-BQ1: 精靈所選主埠（須在 ports 內且非 SSH；後端通用規則兜底）。 */
     primary_port?: number | null;
+    /** WORKPKG-QP1: CPU request／limit 拆分——request 只影響排程 reservation，
+     * limit 維持 2×cpu_millicores（應用要用 CPU 照樣衝上去）。未填＝request=cpu。 */
+    cpu_request_millicores?: number | null;
   };
   replicas?: number;
   cpu_millicores?: number;
@@ -691,23 +698,28 @@ export function fetchApp(appId: string, token?: string): Promise<ApiApp> {
   return request<ApiApp>(`/v1/apps/${encodeURIComponent(appId)}`, { headers: authHeaders(token) });
 }
 
-/** WORKPKG-PA3：GET /v1/apps/{app_id}/ports 的生效狀態（PA1 後端在建，型別先定義、
- *  欄位採寬鬆可選；404／未部署時呼叫端應 gracefully 降級為「尚無生效狀態」）。 */
+/** GET /v1/apps/{app_id}/ports 的生效狀態。WORKPKG-QH1：對齊 PA1 後端實際回應
+ *  （apps.py get_app_ports：configured／primary_port／effective）；PA3 暫定欄位
+ *  （desired／service_ports／synced 等）後端不存在，移除。404／未部署時呼叫端
+ *  應 gracefully 降級為「尚無生效狀態」。 */
 export interface ApiAppPortsStatus {
+  app_id?: string;
   /** 期望設定（run_options.ports 的原樣回傳，int 或 PortSpec）。 */
-  desired?: RunOptionPort[];
+  configured?: RunOptionPort[];
   primary_port?: number | null;
-  /** Service 實際 ports（kubectl 讀取）。 */
-  service_ports?: { name?: string | null; port?: number; protocol?: string; target_port?: number | null }[];
-  /** IngressRoute 目標（HTTP 主埠指向）。 */
-  ingressroute?: { host?: string | null; port?: number | null; protocol?: string | null }[] | null;
-  /** 對外端點（階段 B 後才有值）。 */
-  external_endpoints?: { port?: number; protocol?: string; host?: string; public_port?: number | null }[];
-  /** 是否已同步生效（Argo CD synced 且無殘留）。 */
-  synced?: boolean;
-  /** 生效時間／備註（後端自定）。 */
-  updated_at?: string | null;
-  note?: string | null;
+  /** kubectl 唯讀生效狀態；available=false＝未部署或無權限（降級、不擋請求）。 */
+  effective?: {
+    available?: boolean;
+    /** Service 實際 ports。 */
+    service?: { ports?: { name?: string | null; port?: number; protocol?: string; target_port?: number | null }[] } | null;
+    /** IngressRoute（HTTP 主埠路由目標）。 */
+    ingress_route?: {
+      entry_points?: string[];
+      routes?: { match?: string | null; services?: { name?: string | null; port?: number }[] }[];
+    } | null;
+    /** 降級原因（available=false 或讀取失敗時帶）。 */
+    error?: string | null;
+  } | null;
   [key: string]: unknown;
 }
 

@@ -32,6 +32,8 @@ def test_create_app_allocates_subdomain(client, tenant):
         # WORKPKG-CW1：RunOptions 新增 stdin／tty／args（保持終端開關與 args 傳遞）。
         "stdin": False, "tty": False, "args": None,
         "primary_port": None,  # WORKPKG-BQ1：主埠欄位（None＝後端通用規則計算）
+        # WORKPKG-QP1：CPU request／limit 拆分新欄位（未填＝None＝舊行為）。
+        "cpu_request_millicores": None,
     }
 
 
@@ -213,12 +215,42 @@ def test_patch_ports_ssh_as_http_422(client, tenant):
     assert resp.status_code == 422
 
 
-def test_patch_ports_over_external_quota_422(client, tenant):
-    # 默认方案 shared-mini → max_external_ports=0：expose=tcp 超額
+def test_patch_ports_shared_mini_tcp_allowed(client, tenant):
+    # WORKPKG-QT1（2026-12-18）：shared-mini max_external_ports 0 → 65535
+    # （不設限）→ 默认方案下 expose=tcp 不再回「超過方案上限 0」
     _create_app(client)
     resp = client.patch(
         f"/v1/apps/{_app_id(client)}",
         json={"run_options": {"ports": [{"containerPort": 9000, "expose": "tcp"}]}},
+        headers=HDRS,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_patch_ports_over_external_quota_422(client, tenant, db_session):
+    # 对外埠配額仍生效：shared-std 上限 5 → 6 個 expose=tcp 超額（QT1 只放寬
+    # shared-mini，其他方案配額不动）
+    from app.models import TrustLevel
+
+    tenant.trust_level = TrustLevel.STANDARD
+    db_session.commit()
+    client.post(
+        "/v1/apps",
+        json={
+            "name": "web",
+            "image": "nginx:latest",
+            "plan": "shared-std",
+            "run_options": {"ports": [80], "env": {"K": "V"}},
+            "replicas": 1,
+            "cpu_millicores": 250,
+            "memory_mb": 256,
+        },
+        headers=HDRS,
+    )
+    ports = [{"containerPort": 9000 + i, "expose": "tcp"} for i in range(6)]
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": ports}},
         headers=HDRS,
     )
     assert resp.status_code == 422

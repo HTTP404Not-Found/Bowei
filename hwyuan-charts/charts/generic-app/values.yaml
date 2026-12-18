@@ -52,7 +52,7 @@ volumes: []
 # 範例：
 # volumes:
 #   - { path: /var/cache/nginx, type: emptyDir }
-#   - { path: /var/lib/postgresql/data, type: persistent, size: 20Gi, storageClass: ebs-gp3 }
+#   - { path: /var/lib/postgresql/data, type: persistent, size: 20Gi, storageClass: gp3 }
 
 # ephemeral-storage 未填时 chart 会注入默认值（requests 1Gi / limits 4Gi，对应 1.11a 的方案上限）
 resources:

@@ -15,7 +15,7 @@ networkPolicy:
 volumes:
   db-data:
     size: 10Gi
-    storageClass: ebs-gp3
+    storageClass: gp3
 
 networks:
   frontend: {}

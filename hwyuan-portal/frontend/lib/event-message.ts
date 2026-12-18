@@ -21,6 +21,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   'app.reconcile_failed': '部署同步失敗',
   'app.restarted': '已重啟',
   'app.restart_started': '重啟中',
+  'app.restart_pending': '重啟中（等待節點資源）',
   'app.restart_failed': '重啟失敗',
   'app.job_queued': '工作已排程',
   'app.job_started': '工作執行中',

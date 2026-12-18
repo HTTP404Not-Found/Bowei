@@ -316,13 +316,15 @@
         "maxSurge": {
           "type": [
             "string",
-            "integer"
+            "integer",
+            "null"
           ]
         },
         "maxUnavailable": {
           "type": [
             "string",
-            "integer"
+            "integer",
+            "null"
           ]
         }
       }

@@ -161,8 +161,17 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     cpu = int(values.get("cpu_millicores") or 0)
     memory = int(values.get("memory_mb") or 0)
     if cpu > 0:
-        put("resources.requests.cpu", f"{cpu}m")
-        put("resources.limits.cpu", f"{min(cpu * 2, 32000)}m")
+        # WORKPKG-QP1：CPU request 與 limit 拆分。request 取
+        # run_options.cpu_request_millicores（新欄位；未填＝cpu_millicores，
+        # 與舊行為一致）；limit 維持舊公式 min(cpu*2,32000)m 不動——應用要用
+        # CPU 時照樣可以衝到 limit。request 只影響排程 reservation：tenant
+        # shared pool（2000m/node）250m request 比 500m 多塞一倍應用。
+        limit_cpu = min(cpu * 2, 32000)
+        req_cpu = int(run_options.get("cpu_request_millicores") or cpu)
+        # 防呆 clamp：request 不得超過 limit（request>limit 會被 API server 拒）。
+        req_cpu = max(1, min(req_cpu, limit_cpu))
+        put("resources.requests.cpu", f"{req_cpu}m")
+        put("resources.limits.cpu", f"{limit_cpu}m")
     if memory > 0:
         put("resources.requests.memory", f"{memory}Mi")
         put("resources.limits.memory", f"{min(memory * 2, 65536)}Mi")

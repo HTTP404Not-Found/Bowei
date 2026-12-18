@@ -310,6 +310,10 @@ class Node(Base):
     cpu_used_millicores: Mapped[int] = mapped_column(Integer, default=0)
     memory_used_mb: Mapped[int] = mapped_column(Integer, default=0)
     pod_count: Mapped[int] = mapped_column(Integer, default=0)
+    # WORKPKG-QJ1：pod 計數分流——用戶 pod（租戶 ns ``t-`` 開頭）與系統 pod
+    # （其余）；總數＝pod_count（向後相容，default 0＝尚未同步）
+    pod_count_user: Mapped[int] = mapped_column(Integer, default=0)
+    pod_count_system: Mapped[int] = mapped_column(Integer, default=0)
     # WORKPKG-W3（UA10-B1）：pod requests 加總（node_sync 聚合各 pod
     # resources.requests；0＝無資料／尚未同步，向後相容）
     cpu_requested_millicores: Mapped[int] = mapped_column(Integer, default=0)

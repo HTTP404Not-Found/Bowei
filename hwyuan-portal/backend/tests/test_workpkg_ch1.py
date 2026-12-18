@@ -158,3 +158,41 @@ def test_restart_worker_failure_records_audit_and_event(client, monkeypatch, ten
     assert "app.restart_failed" in audits
     types = [e.type for e in bus.history]
     assert "app.restart_failed" in types
+
+
+def test_restart_worker_timeout_records_pending_not_failed(client, monkeypatch, tenant, db_session):
+    """QF1：背景 worker 逾時（RestartTimeoutError）→ app.restart_pending（重啟中／pending），非 restart_failed。"""
+    import app.routers.apps as apps_router
+
+    class TimeoutOps:
+        implements_real_ops = True
+
+        def trigger_restart(self, app, namespace):
+            return {
+                "method": "rollout-restart",
+                "deployment": "d",
+                "pods_before": [],
+                "pods_after": [],
+                "pending": True,
+            }
+
+        def await_restart(self, app, namespace, trigger, timeout_s=90, sleep=None):
+            raise k8s_app_ops.RestartTimeoutError("重啟等待逾時（90s）：pod 尚未就緒（可能等待節點資源）")
+
+    monkeypatch.setattr(k8s_app_ops, "get_app_ops", lambda: TimeoutOps())
+    spawned = []
+    monkeypatch.setattr(apps_router, "_spawn_background", lambda fn, *args: spawned.append((fn, args)))
+    app_id = _mk_app(client)
+    resp = client.post(f"/v1/apps/{app_id}:restart", headers=HDRS)
+    assert resp.status_code == 202, resp.text
+    fn, args = spawned[0]
+    fn(*args, session_factory=lambda: db_session)
+    # audit 按本 app_id 過濾（不会被其他測試的事件污染）
+    audits = [a.action for a in db_session.query(AuditLog).filter(AuditLog.target == app_id).all()]
+    assert "app.restart_pending" in audits
+    assert "app.restart_failed" not in audits
+    # SSE 事件 payload：state=pending＋中文訊息（frontend event-message.ts 有對應標籤）
+    pend = [e for e in bus.history if e.type == "app.restart_pending"]
+    assert pend, "缺少 app.restart_pending 事件"
+    assert pend[-1].payload.get("state") == "pending"
+    assert "等待節點資源" in pend[-1].payload.get("message", "")

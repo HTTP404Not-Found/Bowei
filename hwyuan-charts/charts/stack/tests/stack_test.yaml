@@ -14,7 +14,7 @@ set:
   services.web.image.tag: "1"
   services.web.dependsOn.db.condition: service_started
   volumes.db-data.size: 10Gi
-  volumes.db-data.storageClass: ebs-gp3
+  volumes.db-data.storageClass: gp3
 tests:
   # ── 基本渲染開關 ───────────────────────────────────────────
   - it: "tenant／stack 留空時算繪不出任何資源"
@@ -230,7 +230,7 @@ tests:
           value: ReadWriteOnce
       - equal:
           path: spec.storageClassName
-          value: ebs-gp3
+          value: gp3
       - equal:
           path: spec.resources.requests.storage
           value: 10Gi

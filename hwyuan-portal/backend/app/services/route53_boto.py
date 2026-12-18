@@ -29,7 +29,32 @@ from app.services.route53 import (
 )
 
 # list_resource_record_sets 只轉出這些型別（與 DNSRecord.type 注釋一致）。
-_SUPPORTED_TYPES = ("A", "AAAA", "CNAME", "TXT")
+# WORKPKG-QS1：admin/dns 要顯示「現在的 DNS」——NS／SOA 等系統記錄一併
+# 列出（唯讀資訊；前端表單型別 MX／NS／SRV／CAA 亦涵蓋），不再只限
+# A／AAAA／CNAME／TXT。
+_SUPPORTED_TYPES = ("A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA", "SOA")
+
+
+def _unescape_name(name: str) -> str:
+    """Route 53 API 將 wildcard「*」escape 成「\\052」；轉回應用層格式。"""
+    return name.replace("\\052", "*")
+
+
+def _route53_error_from(exc: Exception):
+    """botocore ClientError → Route53Error（router 回 400 而非 500）。
+
+    其他例外回 None（原樣 re-raise）。botocore 未安裝時（離線測試）回 None。
+    """
+    try:
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return None
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error", {}) if isinstance(exc.response, dict) else {}
+        code = error.get("Code", "?")
+        message = error.get("Message", str(exc))
+        return Route53Error(f"Route 53 API 錯誤（{code}）：{message}")
+    return None
 
 
 def _normalize_values(record_type: str, values: list[str]) -> list[str]:
@@ -89,72 +114,100 @@ class BotoRoute53Client:
     # -- Protocol 實作 ------------------------------------------------------
     def upsert_record(self, zone: str, record: DNSRecord) -> None:
         _validate_zone(zone)
-        zone_id = self._hosted_zone_id(zone)
-        self._r53.change_resource_record_sets(
-            HostedZoneId=zone_id,
-            ChangeBatch={
-                "Changes": [
-                    {
-                        "Action": "UPSERT",
-                        "ResourceRecordSet": {
-                            "Name": record.name,
-                            "Type": record.type,
-                            "TTL": record.ttl,
-                            "ResourceRecords": [
-                                {"Value": v}
-                                for v in _normalize_values(record.type, record.values)
-                            ],
-                        },
-                    }
-                ]
-            },
-        )
-
-    def delete_record(self, zone: str, name: str, record_type: str) -> None:
-        _validate_zone(zone)
-        zone_id = self._hosted_zone_id(zone)
-        # Route 53 的 DELETE 需要完整 ResourceRecords；先查出既有值。
-        # 記錄不存在時為 no-op（與 in-memory 實作的冪等語義一致）。
-        existing = self._r53.list_resource_record_sets(
-            HostedZoneId=zone_id, StartRecordName=name, StartRecordType=record_type
-        )
-        for rrs in existing.get("ResourceRecordSets", []):
-            if rrs["Name"].rstrip(".") != name.rstrip(".") or rrs["Type"] != record_type:
-                continue
+        try:
+            zone_id = self._hosted_zone_id(zone)
             self._r53.change_resource_record_sets(
                 HostedZoneId=zone_id,
                 ChangeBatch={
                     "Changes": [
                         {
-                            "Action": "DELETE",
+                            "Action": "UPSERT",
                             "ResourceRecordSet": {
-                                "Name": rrs["Name"],
-                                "Type": rrs["Type"],
-                                "TTL": rrs.get("TTL", 300),
-                                "ResourceRecords": rrs.get("ResourceRecords", []),
+                                "Name": record.name,
+                                "Type": record.type,
+                                "TTL": record.ttl,
+                                "ResourceRecords": [
+                                    {"Value": v}
+                                    for v in _normalize_values(record.type, record.values)
+                                ],
                             },
                         }
                     ]
                 },
             )
-            return
+        except Exception as exc:
+            err = _route53_error_from(exc)
+            if err is not None:
+                raise err from exc
+            raise
+
+    def delete_record(self, zone: str, name: str, record_type: str) -> None:
+        _validate_zone(zone)
+        # Route 53 的 DELETE 需要完整 ResourceRecords；先查出既有值。
+        # 記錄不存在時為 no-op（與 in-memory 實作的冪等語義一致）。
+        try:
+            zone_id = self._hosted_zone_id(zone)
+            existing = self._r53.list_resource_record_sets(
+                HostedZoneId=zone_id, StartRecordName=name, StartRecordType=record_type
+            )
+            for rrs in existing.get("ResourceRecordSets", []):
+                if rrs["Name"].rstrip(".") != name.rstrip(".") or rrs["Type"] != record_type:
+                    continue
+                self._r53.change_resource_record_sets(
+                    HostedZoneId=zone_id,
+                    ChangeBatch={
+                        "Changes": [
+                            {
+                                "Action": "DELETE",
+                                "ResourceRecordSet": {
+                                    "Name": rrs["Name"],
+                                    "Type": rrs["Type"],
+                                    "TTL": rrs.get("TTL", 300),
+                                    "ResourceRecords": rrs.get("ResourceRecords", []),
+                                },
+                            }
+                        ]
+                    },
+                )
+                return
+        except Exception as exc:
+            err = _route53_error_from(exc)
+            if err is not None:
+                raise err from exc
+            raise
 
     def list_records(self, zone: str) -> list[DNSRecord]:
         _validate_zone(zone)
-        zone_id = self._hosted_zone_id(zone)
         records: list[DNSRecord] = []
-        paginator = self._r53.get_paginator("list_resource_record_sets")
-        for page in paginator.paginate(HostedZoneId=zone_id):
-            for rrs in page.get("ResourceRecordSets", []):
-                if rrs["Type"] not in _SUPPORTED_TYPES:
-                    continue
-                name = rrs["Name"].rstrip(".")
-                values = _unquote_values(
-                    rrs["Type"], [rv["Value"] for rv in rrs.get("ResourceRecords", [])]
-                )
-                records.append(
-                    DNSRecord(name=name, type=rrs["Type"], values=values, ttl=rrs.get("TTL", 300))
-                )
+        try:
+            zone_id = self._hosted_zone_id(zone)
+            paginator = self._r53.get_paginator("list_resource_record_sets")
+            for page in paginator.paginate(HostedZoneId=zone_id):
+                for rrs in page.get("ResourceRecordSets", []):
+                    if rrs["Type"] not in _SUPPORTED_TYPES:
+                        continue
+                    # WORKPKG-QS1：wildcard「*」在 API 回傳被 escape 成
+                    #「\052」→ 轉回「*」；alias 記錄（如 *.apps.hwyuan.uk
+                    # → NLB）無 ResourceRecords，以 AliasTarget.DNSName 顯示。
+                    name = _unescape_name(rrs["Name"].rstrip("."))
+                    alias = rrs.get("AliasTarget")
+                    if alias:
+                        values = [alias.get("DNSName", "").rstrip(".")]
+                        ttl = rrs.get("TTL") or 0  # alias 記錄無 TTL
+                    else:
+                        values = _unquote_values(
+                            rrs["Type"],
+                            [rv["Value"] for rv in rrs.get("ResourceRecords", [])],
+                        )
+                        ttl = rrs.get("TTL", 300)
+                    records.append(
+                        DNSRecord(name=name, type=rrs["Type"], values=values, ttl=ttl)
+                    )
+        except Exception as exc:
+            err = _route53_error_from(exc)
+            if err is not None:
+                raise err from exc
+            raise
         return records
 
 

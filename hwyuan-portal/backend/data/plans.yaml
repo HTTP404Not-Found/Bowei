@@ -27,7 +27,10 @@ plans:
     name: 共享池・入門（新帳號預設）
     tier: shared
     requires_verification: false
-    max_external_ports: 0
+    # WORKPKG-QT1（2026-12-18）：對外 port 不設限——0 → 65535（實質無上限；
+    # NodePort 範圍 1–65535，取最大值作為「不設限」語意）。使用者報障：
+    # 「对外 TCP／UDP／TLS 埠 1 個，超過本方案上限 0 個。」
+    max_external_ports: 65535
     image_max_size_mb: 512
     volume_max_size_gib: 5   # 單一卷上限【推定】，待確認
     max_custom_domains: 2    # 自訂網域數量上限【推定】，待 owner 確認
@@ -39,7 +42,7 @@ plans:
       limits_memory_mib: 2048     # GL R2（原 4096）
       pods: 5
       services: 5
-      services_nodeports: 0
+      services_nodeports: 65535   # WORKPKG-QT1：＝max_external_ports（不設限）
       services_loadbalancers: 0
       persistentvolumeclaims: 1
       requests_storage_gib: 1

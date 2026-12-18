@@ -91,8 +91,12 @@ spec:
       # 下方 RuntimeClass scheduling 早已要求同一 pool=shared 標籤，此補丁使
       # DS 與 RC 一致。集群側套用緩衝：平行包正在 kata 實測（避免 DS pod 變動中斷），
       # 且 DoD「節點上看得到 VM 程序」受 KVM 硬體阻擋（WORKPKG-FH 決策）。
+      # QA1（2026-12-18）：再加 kvm=true——Kata runtime-rs 建 VM 需要 /dev/kvm，
+      # 只有 KVM 節點（node-restriction.kubernetes.io/kvm=true，目前 2 台）有意義，
+      # 非 KVM 節點上的 kata-deploy pod 係純浪費（每 pod 75m CPU request）。
       nodeSelector:
         node-restriction.kubernetes.io/pool: shared
+        node-restriction.kubernetes.io/kvm: "true"
       # Allow SIGTERM cleanup (uninstall) to complete before force-kill.
       # Cleanup restarts the CRI runtime and waits for the node to become
       # ready again, which can take several minutes on k3s/rke2.

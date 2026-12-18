@@ -144,12 +144,51 @@ def test_delete_missing_record_is_noop(fake_r53):
     assert client.list_records("tcp.hwyuan.uk") == []
 
 
-def test_list_filters_to_supported_types(fake_r53):
+def test_list_includes_system_record_types(fake_r53):
+    """WORKPKG-QS1：NS／SOA 等系統記錄一併列出——admin/dns 要顯示「現在的 DNS」。"""
     fake_r53.zones["ZTCP"]["records"].append(
-        {"Name": "soa.tcp.hwyuan.uk.", "Type": "NS", "TTL": 172800, "ResourceRecords": [{"Value": "ns-1.awsdns-0.com."}]}
+        {"Name": "tcp.hwyuan.uk.", "Type": "NS", "TTL": 172800, "ResourceRecords": [{"Value": "ns-1.awsdns-0.com."}]}
+    )
+    fake_r53.zones["ZTCP"]["records"].append(
+        {"Name": "tcp.hwyuan.uk.", "Type": "SOA", "TTL": 900, "ResourceRecords": [{"Value": "ns-1.awsdns-0.com. hostmaster. 1 2 3 4 5"}]}
     )
     client = r53b.BotoRoute53Client(boto_client=fake_r53)
-    assert client.list_records("tcp.hwyuan.uk") == []  # NS 不在支援型別
+    types = {r.type for r in client.list_records("tcp.hwyuan.uk")}
+    assert {"NS", "SOA"} <= types
+
+
+def test_list_unescapes_wildcard_and_shows_alias_target(fake_r53):
+    """WORKPKG-QS1：wildcard「*」API 回傳係「\\052」→ 轉回「*」；
+    alias 記錄（*.apps.hwyuan.uk → NLB）無 ResourceRecords → 顯示 AliasTarget。"""
+    fake_r53.zones["ZAPPS"]["records"].append(
+        {
+            "Name": "\\052.apps.hwyuan.uk.",
+            "Type": "A",
+            "AliasTarget": {"HostedZoneId": "ZNLB", "DNSName": "nlb-1.example.com."},
+        }
+    )
+    client = r53b.BotoRoute53Client(boto_client=fake_r53)
+    records = client.list_records("apps.hwyuan.uk")
+    assert len(records) == 1
+    assert records[0].name == "*.apps.hwyuan.uk"
+    assert records[0].values == ["nlb-1.example.com"]
+    assert records[0].ttl == 0  # alias 記錄無 TTL
+
+
+def test_client_error_becomes_route53_error():
+    """WORKPKG-QS1：boto3 ClientError → Route53Error（router 回 400 而非 500）。"""
+    from botocore.exceptions import ClientError
+
+    class Boom:
+        def get_paginator(self, operation):
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "no permission"}},
+                operation,
+            )
+
+    client = r53b.BotoRoute53Client(boto_client=Boom())
+    with pytest.raises(r53.Route53Error):
+        client.list_records("apps.hwyuan.uk")
 
 
 def test_undelegated_zone_rejected(fake_r53):

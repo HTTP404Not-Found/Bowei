@@ -50,11 +50,13 @@ def test_all_plans_pass_schema_validation(plans):
         assert validate_plan(entry, i)["id"] == entry["id"]
 
 
-def test_shared_mini_is_default_and_portless(plans_by_id):
+def test_shared_mini_is_default_and_port_unlimited(plans_by_id):
+    # WORKPKG-QT1（2026-12-18）：對外 port 不設限——shared-mini
+    # max_external_ports／services_nodeports 由 0 改為 65535（實質無上限）
     mini = plans_by_id["shared-mini"]
     assert mini["requires_verification"] is False
-    assert mini["max_external_ports"] == 0
-    assert mini["quota"]["services_nodeports"] == 0
+    assert mini["max_external_ports"] == 65535
+    assert mini["quota"]["services_nodeports"] == 65535
     assert mini["image_max_size_mb"] == 512
 
 
@@ -65,8 +67,9 @@ def test_other_plans_require_verification(plans_by_id):
 
 
 def test_external_ports_match_nodeport_quota(plans_by_id):
+    # WORKPKG-QT1：shared-mini 0 → 65535（不設限）；其他方案不动
     expected_ports = {
-        "shared-mini": 0, "shared-std": 5, "shared-pro": 20,
+        "shared-mini": 65535, "shared-std": 5, "shared-pro": 20,
         "dedicated-linux": 50, "dedicated-gpu": 20, "dedicated-win2022": 20,
     }
     for pid, ports in expected_ports.items():
@@ -165,14 +168,25 @@ def test_bad_tier_rejected(tmp_path):
         load_plans(p)
 
 
-def test_shared_mini_with_ports_rejected(tmp_path):
+def test_shared_mini_with_ports_allowed(tmp_path):
+    # WORKPKG-QT1（2026-12-18）：原本「shared-mini 帶埠 → 拒绝」的驗證已移除；
+    # 任意 ≥0 的 max_external_ports（＝services_nodeports）都应通過验证
     def mutate(raw):
         raw["plans"][0]["max_external_ports"] = 3
         raw["plans"][0]["quota"]["services_nodeports"] = 3
     p = _mini_plans_file(tmp_path, mutate)
+    loaded = load_plans(p)
+    assert loaded[0]["max_external_ports"] == 3
+
+
+def test_nodeport_quota_must_match_max_external_ports(tmp_path):
+    # QT1 後仍保留的一致性檢查：services_nodeports ≠ max_external_ports → 拒绝
+    def mutate(raw):
+        raw["plans"][0]["max_external_ports"] = 3   # nodeports 留在 65535 → 不一致
+    p = _mini_plans_file(tmp_path, mutate)
     with pytest.raises(PlanSchemaError) as exc:
         load_plans(p)
-    assert "shared-mini" in str(exc.value)
+    assert "must equal max_external_ports" in str(exc.value)
 
 
 def test_loadbalancer_quota_must_be_zero(tmp_path):

@@ -116,8 +116,10 @@ def validate_plan(entry: Any, index: int) -> Dict[str, Any]:
         _require(entry["requires_verification"] is False,
                  pid, "requires_verification",
                  "shared-mini must be available without verification")
-        _require(entry["max_external_ports"] == 0,
-                 pid, "max_external_ports", "shared-mini must not allow ports")
+        # WORKPKG-QT1（2026-12-18）：對外 port 不設限——移除原本
+        # 「shared-mini max_external_ports 必須為 0」的限制；现在只需
+        # ≥0（上方已驗），配額一致性由 services_nodeports == max_external_ports
+        # 的檢查（下方）繼續保證。
     else:
         _require(entry["requires_verification"] is True,
                  pid, "requires_verification",

@@ -152,7 +152,8 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
             "os": "linux",
             "mode": "service",
             "run_options": {"ports": ports},
-            "cpu_millicores": int(svc.get("cpu_millicores") or 250),
+            # WORKPKG-QD1：stack 服務預設預留 250m→100m（definition 未填時）。
+            "cpu_millicores": int(svc.get("cpu_millicores") or 100),
             "memory_mb": int(svc.get("memory_mb") or 256),
             "volumes": vols,
             "persistent": any(v["type"] == "persistent" for v in vols),

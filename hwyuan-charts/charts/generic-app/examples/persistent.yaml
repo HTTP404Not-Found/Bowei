@@ -25,7 +25,7 @@ volumes:
   - path: /var/lib/postgresql/data
     type: persistent
     size: 20Gi
-    storageClass: ebs-gp3
+    storageClass: gp3
     # BUG-IE-2 修（WORKPKG-LT）：EBS gp3 mkfs.ext4 會在新卷根建 lost+found，
     # initdb 拒非空資料目錄（先前集群實測 CrashLoopBackOff）。seed initContainer
     # 僅在新卷（卷內只有 lost+found）時自動清理，本範例原样可跑。

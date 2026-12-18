@@ -399,6 +399,41 @@ def _restart_worker(
                     },
                 )
             )
+        except k8s_app_ops.RestartTimeoutError as exc:
+            # QF1：逾時≠失敗——重啟已觸發成功，pod 還沒就緒（例如等待節點資源，
+            # 稍後可能自行就緒）。回報「重啟中／pending」：記 app.restart_pending
+            # audit＋SSE 事件，不記 app.restart_failed。
+            run_options = dict(app.run_options or {})
+            run_options["last_restart_result"] = {
+                "ok": False,
+                "pending": True,
+                "reason": str(exc)[:300],
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            app.run_options = run_options
+            db.add(
+                AuditLog(
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="app.restart_pending",
+                    target=app.id,
+                    detail={"message": str(exc)[:300], "state": "pending", "timeout_s": timeout_s},
+                )
+            )
+            db.commit()
+            bus.publish(
+                Event(
+                    type="app.restart_pending",
+                    tenant_id=tenant_id,
+                    payload={
+                        "app_id": app.id,
+                        "name": app.name,
+                        "state": "pending",
+                        "message": str(exc)[:300],
+                        "restart_count": run_options.get("restart_count"),
+                    },
+                )
+            )
         except Exception as exc:  # noqa: BLE001 — 背景任何失败都要记录，不能 crash thread
             db.add(
                 AuditLog(

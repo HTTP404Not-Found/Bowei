@@ -179,7 +179,11 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
         logger.warning("node sync：kubectl top nodes 失败（metrics.k8s.io？），用量保留旧值：%s", exc)
 
     # 3) per-node pod_count＋requests 加總（best effort；WORKPKG-W3／UA10-B1）
+    #    WORKPKG-QJ1：pod 計數再分流——namespace 開頭 ``t-``（租戶 ns 命名
+    #    ``t-<username>``）計用戶 pod，其余計系統 pod；user＋system＝pod_count。
     pod_counts: dict[str, int] = {}
+    pod_counts_user: dict[str, int] = {}
+    pod_counts_system: dict[str, int] = {}
     pod_requests: dict[str, tuple[int, int]] = {}
     try:
         pods_doc = json.loads(runner(["kubectl", "get", "pods", "-A", "-o", "json"]))
@@ -189,7 +193,12 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
                 continue
             node_name = (item.get("spec") or {}).get("nodeName")
             if node_name:
+                namespace = (item.get("metadata") or {}).get("namespace") or ""
                 pod_counts[node_name] = pod_counts.get(node_name, 0) + 1
+                if namespace.startswith("t-"):
+                    pod_counts_user[node_name] = pod_counts_user.get(node_name, 0) + 1
+                else:
+                    pod_counts_system[node_name] = pod_counts_system.get(node_name, 0) + 1
                 cpu_req, mem_req = _pod_requests(item)
                 prev_cpu, prev_mem = pod_requests.get(node_name, (0, 0))
                 pod_requests[node_name] = (prev_cpu + cpu_req, prev_mem + mem_req)
@@ -252,6 +261,9 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
             node.cpu_used_millicores, node.memory_used_mb = usage[name]
         if summary["pod_counts_available"]:
             node.pod_count = pod_counts.get(name, 0)
+            # WORKPKG-QJ1：用戶／系統分流同步寫入（pods 失敗保留旧值，同上）
+            node.pod_count_user = pod_counts_user.get(name, 0)
+            node.pod_count_system = pod_counts_system.get(name, 0)
         if summary["requests_available"]:
             # WORKPKG-W3（UA10-B1）：pods 成功時照樣更新 requests 加總
             # （集群無带 requests 的 pod → 0，如實反映）

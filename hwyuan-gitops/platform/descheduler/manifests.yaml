@@ -145,6 +145,7 @@ spec:
   concurrencyPolicy: "Forbid"
   jobTemplate:
     spec:
+      ttlSecondsAfterFinished: 3600  # QA1: rendered-manual patch（helm re-render 會遺失，chart values 無此選項；重渲染時需补回）
       template:
         metadata:
           name: descheduler

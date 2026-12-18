@@ -99,14 +99,19 @@ def build_manifests(spec: AppSpec, tls_cert: str = DEFAULT_TLS_CERT) -> list[dic
         )
     cpu = int(values.get("cpu_millicores", 250))
     mem = int(values.get("memory_mb", 256))
+    # WORKPKG-QP1：與 argocd_kubectl 同一條 request／limit 拆分規則
+    # （direct fallback 路徑保持一致）：request 取 run_options.
+    # cpu_request_millicores（未填＝cpu），limit 維持 min(cpu*2,32000)m。
+    limit_cpu = min(cpu * 2, 32000)
+    req_cpu = max(1, min(int(run_options.get("cpu_request_millicores") or cpu), limit_cpu))
 
     container: dict[str, Any] = {
         "name": "app",
         "image": spec.image,
         "ports": [{"containerPort": p, "protocol": "TCP"} for p in ports],
         "resources": {
-            "requests": {"cpu": f"{cpu}m", "memory": f"{mem}Mi"},
-            "limits": {"cpu": f"{min(cpu * 2, 32000)}m", "memory": f"{mem * 2}Mi"},
+            "requests": {"cpu": f"{req_cpu}m", "memory": f"{mem}Mi"},
+            "limits": {"cpu": f"{limit_cpu}m", "memory": f"{mem * 2}Mi"},
         },
     }
     env = run_options.get("env") or {}
