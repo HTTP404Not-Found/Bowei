@@ -236,3 +236,74 @@ body.home {
 .home .obst tbody th { width: 15rem; font-weight: 600; }
 .home .obst td { color: var(--muted); }
 @media (max-width: 600px) { .home .obst tbody th { width: auto; } }
+
+/* ---------- 配色：回到原本的白底、墨色文字、超連結藍與狀態綠 ----------
+   版面維持卡片式，只把先前的深色主視覺換回淺色。 */
+body.home {
+  --accent: var(--link);
+  --accent-2: var(--ok);
+  --soft: #FFFFFF;
+  --navy: var(--ink);
+  background: #fff;
+}
+.home .top { background: #fff; border-bottom: 1px solid var(--rule); }
+.home .brand { color: var(--ink); }
+.home .top__nav a { color: var(--muted); }
+.home .top__nav a:hover, .home .top__nav a[aria-current="page"] { color: var(--ink); }
+.home .link-quiet { color: var(--ink); }
+.home .link-quiet:hover { color: var(--link); }
+.home .btn { background: var(--link); border-color: var(--link); color: #fff; border-radius: 8px; }
+.home .btn:hover { background: var(--link-dark); border-color: var(--link-dark); color: #fff; }
+.home .btn--ghost { background: transparent; color: var(--link); border-color: var(--link); }
+.home .btn--ghost:hover { background: var(--mist); color: var(--link-dark); border-color: var(--link-dark); }
+
+.home .hero { color: var(--ink); background: #fff; border-bottom: 1px solid var(--rule); }
+.home .hero__lead { color: var(--muted); }
+.home .eyebrow--hero { color: var(--ok); }
+.home .url { background: var(--mist); border: 1px solid var(--rule); }
+.home .url__scheme { color: var(--muted); }
+.home .seg__text { color: var(--link); }
+.home .seg--host .seg__text { color: var(--ink); }
+.home .seg__tag { color: var(--muted); border-top-color: var(--ink); }
+.home .seg__tag::before, .home .seg__tag::after { background: var(--ink); }
+.home .url__status { color: var(--ink); }
+.home .sep { background: var(--rule); }
+.home .dot { background: var(--ok); }
+
+.home .band { background: var(--mist); border-block: 1px solid var(--rule); }
+.home .band .features div,
+.home .band .steps li,
+.home .band .svc-grid li,
+.home .band .checks--cards li,
+.home .band .faq details { background: #fff; }
+.home .features div,
+.home .steps li,
+.home .svc-grid li,
+.home .team li,
+.home .checks--cards li,
+.home .faq details,
+.home .compose__file,
+.home .compose__result { box-shadow: none; }
+.home .compose__file { background: var(--mist); color: var(--ink); border-color: var(--rule); }
+.home .compose__file pre, .home .compose__file code { color: var(--ink); }
+.home .compose__name { color: var(--muted); }
+.home .team__photo { border-color: #fff; box-shadow: 0 0 0 2px var(--rule); }
+.home .svc-grid h3 { color: var(--link); }
+.home .flow li::before { background: var(--ink); }
+.home .obst thead th { background: var(--mist); color: var(--ink); border-bottom: 1px solid var(--rule); }
+.home .poster__scroll { box-shadow: none; }
+.home .toc > div, .home .services li, .home .dg__scroll { box-shadow: none; }
+
+.home .closing { background: var(--mist); color: var(--ink); border-top: 1px solid var(--rule); }
+.home .foot { background: #fff; color: var(--muted); border-top: 1px solid var(--rule); }
+.home .foot a { color: var(--muted); }
+.home .foot a:hover { color: var(--ink); }
+
+.home .pagehead { color: var(--ink); background: #fff; border-bottom: 1px solid var(--rule); }
+.home .pagehead__lead, .home .pagehead__note { color: var(--muted); }
+.home .pagehead code { background: var(--mist); color: var(--ink); }
+.home .pagehead a { color: var(--link); }
+.home .pagehead strong { color: var(--ink); }
+.home .pagehead .toc li a { color: var(--muted); }
+.home .notfound { color: var(--ink); background: #fff; }
+.home .notfound p { color: var(--muted); }
