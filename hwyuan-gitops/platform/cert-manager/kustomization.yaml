@@ -1,0 +1,10 @@
+# PF1（WORKPKG-PF1）：cert-manager v1.22.0 經 gitops 安裝。
+# 官方 cert-manager.yaml 已含全部 6 個 CRD 與 Namespace（self-contained），
+# 故不另掛 cert-manager.crds.yaml（避免 kustomize「already registered id」）。
+# ApplicationSet platform（directories platform/*）會以本目錄生成
+# Application platform-cert-manager（automated prune＋selfHeal）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cert-manager.yaml
+  - issuer.yaml

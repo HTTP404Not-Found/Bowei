@@ -247,6 +247,8 @@ code {
    色值與 status-report.css 之 .st-degraded／.st-down 一致。 */
 .dot--warn { background: #9a6700; }
 .dot--down { background: #cf222e; }
+/* PF1（WORKPKG-PF1）：如設計（不對外）＝中性灰，不計入健康數。 */
+.dot--muted { background: #6e7781; }
 
 .hero__actions {
   display: flex;

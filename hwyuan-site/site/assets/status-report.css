@@ -19,4 +19,6 @@ footer { margin-top: 2rem; color: #57606a; font-size: 0.8rem; }
 .st-ok { color: #1a7f37; font-weight: 600; }
 .st-degraded { color: #9a6700; font-weight: 600; }
 .st-down { color: #cf222e; font-weight: 600; }
+/* PF1（WORKPKG-PF1）：如設計（不對外）＝中性灰，不計入健康數。 */
+.st-bydesign { color: #6e7781; font-weight: 600; }
 small.err { color: #666; }

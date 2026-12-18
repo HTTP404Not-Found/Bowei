@@ -43,6 +43,15 @@ spec:
   variables:
     - name: tenant
       expression: "namespaceObject.metadata.labels['platform.hwyuan.uk/tenant']"
+    - name: tenantNs
+      # 【WORKPKG-DF1／DD1 2026-12-18】namespace 物件名（＝t-<username>）。
+      # 根因：build 推送實際落點＝tenants/<Tenant.namespace>/＝tenants/<namespace 物件名>/
+      #   （build_runner.image_repo_path；Kyverno tenant-images 也以 request.object.metadata.namespace
+      #   为 tenant 键）。原 VAP 只用 label（username，無 t- 前綴）→ 租戶自建映像
+      #   tenants/t-<id>/ 一律被拒 → RS ReplicaFailure → app 永遠沒有 pod（DD1）。
+      # 修法：兩個慣例都接受——<namespace 物件名>（build 實際路徑，與 Kyverno 對齊）
+      #   与 <label username>（原慣例，前向兼容）。兩者皆屬本租戶自身，無跨租戶風險。
+      expression: "namespaceObject.metadata.name"
     - name: ecrHost
       # CEL map index 对不存在的 key 回传零值（''），无需 has()（has() 不支持 map index）
       expression: "params.data['ecr-registry-host']"
@@ -56,6 +65,7 @@ spec:
         variables.ecrHost == '' || variables.ecrHost.contains('REPLACE') ||
         variables.images.all(img,
           img.matches('^' + variables.ecrHost + '/(docker-hub|ghcr|quay|ecr-public|k8s|gitlab|azurecr|chainguard|mirror-public|platform-helpers)/[^@]+@sha256:[a-f0-9]{64}$') ||
+          img.matches('^' + variables.ecrHost + '/tenants/' + variables.tenantNs + '/[^@]+@sha256:[a-f0-9]{64}$') ||
           img.matches('^' + variables.ecrHost + '/tenants/' + variables.tenant + '/[^@]+@sha256:[a-f0-9]{64}$'))
       message: "映像必須來自平台快取或自己租戶的 repo，且以 digest 參照"
 ---

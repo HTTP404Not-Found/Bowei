@@ -24,7 +24,7 @@ from typing import Callable
 
 from sqlalchemy.orm import Session
 
-from app.models import CustomDomain, DomainStatus, Tenant
+from app.models import App, CustomDomain, DomainStatus, Tenant
 from app.services import quotas as quota_svc
 
 # Minimal hostname validation (RFC 1123-ish); no IDN, no underscore labels.
@@ -81,13 +81,22 @@ def create_domain(
         raise ValueError(err)
     existing = db.query(CustomDomain).filter(CustomDomain.domain == domain).one_or_none()
     if existing is not None:
-        raise ValueError(f"網域已被綁定：{domain}")
+        # WORKPKG-PR6 P1-5：孤兒回收——網域被已刪除（或不存在）的 app 佔用時，
+        # 自動釋放舊綁定，不让網域永久封鎖（uq_custom_domains_domain 全域唯一）。
+        holder = db.get(App, existing.app_id)
+        if holder is None or holder.deleted_at is not None:
+            db.delete(existing)
+            db.flush()
+        else:
+            raise ValueError(f"網域已被綁定：{domain}")
     # 工作包 NZ（2.4）：自訂網域數量配額（plans.yaml max_custom_domains，【推定】值）。
+    # WORKPKG-PR6 P1-5：配額只計「未刪除 app」的綁定（孤兒列不佔配額）。
     tenant = db.get(Tenant, tenant_id)
     if tenant is not None:
         current = (
             db.query(CustomDomain)
-            .filter(CustomDomain.tenant_id == tenant_id)
+            .join(App, App.id == CustomDomain.app_id)
+            .filter(CustomDomain.tenant_id == tenant_id, App.deleted_at.is_(None))
             .count()
         )
         quota_svc.check_domain_count(tenant, current + 1)
@@ -149,12 +158,39 @@ def verify_domain(db: Session, row: CustomDomain) -> CustomDomain:
             return row
         row.cname_verified_at = _now()
 
-        # Step 3: certificate (pluggable; ACM + NLB SNI or approved LE flow).
-        cert_ref = None
+        # Step 3: certificate (pluggable). WORKPKG-PR6 P1-3：ACM provisioner
+        # 回 dict {certificate_arn,status,validation_records}（真實狀態），
+        # ISSUED 才標 active——不再「拿到 ARN 就標 active」（名實不符）。
+        # 舊版字串回傳（測試／fake provisioner）視為已簽發（向後相容）。
+        cert_result = None
         if _certificate_provisioner is not None:
-            cert_ref = _certificate_provisioner(row.domain)
-        if cert_ref:
-            row.certificate_ref = cert_ref
+            cert_result = _certificate_provisioner(row.domain)
+        if isinstance(cert_result, dict):
+            row.certificate_ref = cert_result.get("certificate_arn")
+            row.cert_status = (cert_result.get("status") or "").upper() or None
+            records = cert_result.get("validation_records") or []
+            first = records[0] if records else None
+            row.cert_validation_name = (first or {}).get("name")
+            row.cert_validation_value = (first or {}).get("value")
+            if row.cert_status == "ISSUED":
+                row.status = DomainStatus.ACTIVE
+                row.last_error = None
+            elif row.cert_status == "FAILED":
+                row.status = DomainStatus.FAILED
+                row.last_error = "憑證簽發失敗（ACM FAILED）：請移除網域後重新新增"
+            else:
+                # 驗證進行中：停在 verified，並把要加的 CNAME 告訴用戶。
+                row.status = DomainStatus.VERIFIED
+                if first:
+                    row.last_error = (
+                        f"憑證驗證進行中：請在 DNS 新增 CNAME {first['name']} → "
+                        f"{first['value']}，生效後再按「驗證」"
+                    )
+                else:
+                    row.last_error = "憑證驗證進行中（ACM 尚未完成驗證），請稍後再按「驗證」"
+        elif cert_result:
+            row.certificate_ref = cert_result
+            row.cert_status = "ISSUED"
             row.status = DomainStatus.ACTIVE
         else:
             # CNAME OK but no certificate yet: stay verified, report why.

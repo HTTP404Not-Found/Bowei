@@ -1,0 +1,13 @@
+# 收編既有手動資源（2026-12-16 apply，PU3R P3）。spec 與 live 一致。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: site-status-rewrite
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: dynamic-status
+spec:
+  replacePathRegex:
+    regex: ^/status$
+    replacement: /status.html

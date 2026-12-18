@@ -5,18 +5,29 @@ Endpoints (all scoped to the authenticated tenant and one of its apps):
 - GET    /v1/apps/{app_id}/domains            list
 - POST   /v1/apps/{app_id}/domains/{id}:verify  run TXT/CNAME verification
 - DELETE /v1/apps/{app_id}/domains/{id}       remove binding
+
+WORKPKG-PR6（2026-12-18）：
+- P1-5：DELETE 不再要求 app 存在——孤兒綁定（app 已刪除）可由
+  tenant+domain_id 直接移除（原本 404「應用不存在」永久佔配額）。
+- P1-4：verify 通過（active）後立即同步集群路由（DOMAIN_SYNC_ENABLED
+  開啟時；背景任務 ``app.jobs.domain_sync`` 每輪收斂）。
 """
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentPrincipal
 from app.db import get_db
-from app.models import App, AuditLog, CustomDomain, Tenant
+from app.jobs import domain_sync as domain_sync_job
+from app.models import App, AuditLog, CustomDomain, DomainStatus, Tenant
 from app.schemas import DomainCreate, DomainOut, DomainVerifyOut
 from app.services import domains as dom_svc
 from app.services import quotas as quota_svc
 
 router = APIRouter(prefix="/v1/apps", tags=["domains"])
+
+logger = logging.getLogger(__name__)
 
 
 def _get_tenant_for(principal, db: Session) -> Tenant:
@@ -111,6 +122,11 @@ def verify_domain(
     _get_app(db, tenant, app_id)
     row = _get_domain(db, tenant, app_id, domain_id)
     row = dom_svc.verify_domain(db, row)
+    # WORKPKG-PR6 P1-4：active 後立即同步集群路由（best-effort；背景任務
+    # 每輪也會收斂）。DOMAIN_SYNC_ENABLED 未開啟時跳過（維持離線骨架
+    # 行為，不打 kubectl）。
+    if row.status == DomainStatus.ACTIVE and domain_sync_job.routes_enabled():
+        domain_sync_job.ensure_domain_route(db, row)
     db.add(
         AuditLog(
             tenant_id=tenant.id,
@@ -137,8 +153,26 @@ def delete_domain(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    _get_app(db, tenant, app_id)
-    row = _get_domain(db, tenant, app_id, domain_id)
+    # WORKPKG-PR6 P1-5：只依 tenant+domain_id 找綁定——app 已刪除時原本
+    # _get_app 會 404，孤兒綁定永久無法移除（佔配額＋封鎖網域）。
+    row = (
+        db.query(CustomDomain)
+        .filter(
+            CustomDomain.id == domain_id,
+            CustomDomain.tenant_id == tenant.id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="網域綁定不存在")
+    app = db.get(App, row.app_id)
+    orphan = app is None or app.deleted_at is not None
+    if not orphan and row.app_id != app_id:
+        raise HTTPException(status_code=404, detail="網域綁定不存在")
+    # WORKPKG-PR6 P1-4：best-effort 清掉此網域的集群路由（依名稱删除，
+    # 不依賴 app；app 已刪除時這是唯一清理路徑）。未啟用時跳過。
+    if domain_sync_job.routes_enabled():
+        domain_sync_job.purge_domain_routes(row.domain, tenant.namespace)
     dom_svc.delete_domain(db, row)
     db.add(
         AuditLog(
@@ -146,6 +180,7 @@ def delete_domain(
             actor=principal.sub,
             action="domain.delete",
             target=row.domain,
+            detail={"app_id": row.app_id, "orphan": orphan},
         )
     )
     db.commit()

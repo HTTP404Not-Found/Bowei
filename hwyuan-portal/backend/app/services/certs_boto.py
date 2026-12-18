@@ -26,22 +26,68 @@ def create_boto_acm_client(profile: str | None = None, region: str | None = None
     return session.client("acm")
 
 
-def acm_dns_provisioner(domain: str, client=None) -> str | None:
-    """對 domain 請求 DNS 驗證憑證；成功回 ``CertificateArn``，失敗回 ``None``。
+def _describe_existing(acm, domain: str):
+    """找 domain 可重用的憑證（跳過 FAILED）；回 ``(arn, certificate)`` 或 None。
 
-    provisioner 契約（``domains.set_certificate_provisioner``）：
-    ``Callable[[str], str | None]``——回傳非空字串時 domains 服務把該
-    值存入 ``certificate_ref`` 並升級為 ``active``；``None`` 則維持
-    ``verified``（憑證尚未簽發）。
+    重複驗證時重用既有憑證而非每次重新請求（ACM 對每網域憑證數有限制）；
+    FAILED 憑證跳過、重新請求新的。
+    """
+    paginator = acm.get_paginator("list_certificates")
+    candidates = []
+    for page in paginator.paginate():
+        for summary in page.get("CertificateSummaryList", []):
+            if summary.get("DomainName") == domain:
+                candidates.append(summary.get("CertificateArn"))
+    for arn in candidates:
+        try:
+            cert = acm.describe_certificate(CertificateArn=arn)["Certificate"]
+        except Exception:  # noqa: BLE001 - 單一憑證 describe 失敗不影響其他候选
+            continue
+        if cert.get("Status") != "FAILED":
+            return arn, cert
+    return None
+
+
+def acm_dns_provisioner(domain: str, client=None) -> dict | None:
+    """對 domain 請求／重用 DNS 驗證憑證，回傳真實狀態（WORKPKG-PR6 P1-3）。
+
+    回傳 ``{"certificate_arn":…, "status":…, "validation_records":[{name,value,type}]}``：
+
+    - ``status`` 来自 ``describe_certificate``（PENDING_VALIDATION／ISSUED／
+      FAILED…）；domains 服務只在 ISSUED 時標 ``active``（名實相符，
+      不再「拿到 ARN 就標 active」）。
+    - ``validation_records`` 為尚未 SUCCESS 的 DNS validation CNAME——
+      用戶需加到自己網域的 DNS（經 DomainOut 曝光給前端）。
+    - 同網域已有憑證時重用（``_describe_existing``），不每次驗證都新請求。
+
+    失敗回 ``None``（domains 維持 verified）。不記錄任何憑據／請求內容，
+    只記錄失敗事實。
     """
     try:
         acm = client if client is not None else create_boto_acm_client()
-        response = acm.request_certificate(DomainName=domain, ValidationMethod="DNS")
-        arn = response.get("CertificateArn")
-        return arn if arn else None
+        found = _describe_existing(acm, domain)
+        if found is None:
+            arn = acm.request_certificate(DomainName=domain, ValidationMethod="DNS")[
+                "CertificateArn"
+            ]
+            cert = acm.describe_certificate(CertificateArn=arn)["Certificate"]
+        else:
+            arn, cert = found
+        records = []
+        for opt in cert.get("DomainValidationOptions", []):
+            rr = opt.get("ResourceRecord") or {}
+            if opt.get("ValidationStatus") != "SUCCESS" and rr.get("Name") and rr.get("Value"):
+                records.append(
+                    {"name": rr["Name"], "value": rr["Value"], "type": rr.get("Type", "CNAME")}
+                )
+        return {
+            "certificate_arn": arn,
+            "status": cert.get("Status", ""),
+            "validation_records": records,
+        }
     except Exception:
         # 不記錄任何憑據／請求內容，只記錄失敗事實。
-        logger.exception("ACM request_certificate 失敗（domain 已省略）")
+        logger.exception("ACM 憑證請求失敗（domain 已省略）")
         return None
 
 

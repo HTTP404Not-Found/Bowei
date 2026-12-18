@@ -32,6 +32,11 @@ from app.services.app_reconciler import (
 HDRS = {"X-Test-Sub": "test-sub-alice"}
 OTHER_SUB = {"X-Test-Sub": "test-sub-nobody"}
 
+# WORKPKG-PL1：集群准入形（ECR＋digest）的 image 才在 create/update 時 sync；
+# Docker Hub 參照等 app_deploy_sync job mirror 後再 sync（見 test_workpkg_pl1.py）。
+ECR = "175827184138.dkr.ecr.us-west-2.amazonaws.com"
+ECR_REF = f"{ECR}/docker-hub/nginx@sha256:{'a' * 64}"
+
 
 # ---------------------------------------------------------------------------
 # fixtures
@@ -277,17 +282,19 @@ def test_attach_requires_auth(client, tenant):
 
 
 def test_create_app_syncs_to_argo(client, tenant, argo_client):
-    app_id = _create_app(client, name="web", image="nginx:1.25", replicas=2)
+    # PL1：image 已是 ECR＋digest（准入形）→ create 直接 sync
+    app_id = _create_app(client, name="web", image=ECR_REF, replicas=2)
     assert "alice--web" in argo_client.applications
     actual = argo_client.applications["alice--web"]
-    assert actual.image == "nginx:1.25"
+    assert actual.image == ECR_REF
     assert actual.replicas == 2
     assert isinstance(actual.values["run_options"], dict)
     assert ("apply", "alice--web") in argo_client.calls
 
 
 def test_update_app_syncs_to_argo(client, tenant, argo_client):
-    app_id = _create_app(client, name="web")
+    # PL1：用准入形 image，create 先 sync（第一次 apply），update 再 sync（第二次）
+    app_id = _create_app(client, name="web", image=ECR_REF)
     resp = client.patch(
         f"/v1/apps/{app_id}",
         json={"replicas": 5},
@@ -300,7 +307,8 @@ def test_update_app_syncs_to_argo(client, tenant, argo_client):
 
 
 def test_delete_app_syncs_to_argo(client, tenant, argo_client):
-    app_id = _create_app(client, name="web")
+    # PL1：用准入形 image，create 先 sync（Application 存在，delete 才有標的）
+    app_id = _create_app(client, name="web", image=ECR_REF)
     assert "alice--web" in argo_client.applications
     resp = client.delete(f"/v1/apps/{app_id}", headers=HDRS)
     assert resp.status_code == 204
@@ -322,7 +330,8 @@ def test_sync_failure_writes_audit(client, tenant, db_session, monkeypatch):
             raise RuntimeError("argo cd unreachable")
 
     app_reconciler.set_argocd_client(FailingClient())
-    _create_app(client, name="web")
+    # PL1：准入形 image 才會嘗試 sync → 失敗才寫得到 audit
+    _create_app(client, name="web", image=ECR_REF)
     logs = db_session.query(AuditLog).filter(
         AuditLog.action == "app.reconcile_failed"
     ).all()
@@ -331,7 +340,8 @@ def test_sync_failure_writes_audit(client, tenant, db_session, monkeypatch):
 
 
 def test_reconcile_all_fixes_drift(client, tenant, argo_client):
-    app_id = _create_app(client, name="web", image="nginx:1.25")
+    # PL1：用准入形 image，create 先 sync（否則集群側無 Application 可漂移）
+    app_id = _create_app(client, name="web", image=ECR_REF)
     # 模擬集群侧漂移：image 被手改
     drifted = ActualApplication(
         name="alice--web", image="nginx:1.20", replicas=1,
@@ -343,7 +353,7 @@ def test_reconcile_all_fixes_drift(client, tenant, argo_client):
     assert report["drift"][0]["name"] == "alice--web"
     assert any(a["kind"] == "update" for a in report["actions"])
     # 修正后与 DB 一致
-    assert argo_client.applications["alice--web"].image == "nginx:1.25"
+    assert argo_client.applications["alice--web"].image == ECR_REF
 
 
 def test_reconcile_all_deletes_orphans(client, tenant, argo_client):
@@ -378,7 +388,8 @@ def test_diff_semantics_match_operator():
 
 
 def test_reconcile_clean_when_in_sync(client, tenant, argo_client):
-    _create_app(client, name="web")
+    # PL1：用准入形 image，create 先 sync（否則 reconcile 會報 missing）
+    _create_app(client, name="web", image=ECR_REF)
     report = app_reconciler.reconcile_all(_session_of(client), argo_client)
     assert report["missing"] == []
     assert report["orphan"] == []

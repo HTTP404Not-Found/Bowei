@@ -414,10 +414,19 @@ class KubernetesExecClient:
         if pod is None:
             candidates = match_app_pods(pods, app)
             if not candidates:
+                # WORKPKG-DD1：舊訊息「候選 {len(pods)}」算的是 namespace 全部 pod
+                # （實測：其他應用的 nginx pod 被算進去，使用者誤讀成「應用的 pod
+                # 存在但非 Running」）。此分支 candidates 必為空——明說「符合本應用
+                # 0 個」，namespace 內其餘 pod 均不符 selector。
+                others = (
+                    f"namespace 內另外的 {len(pods)} 個 pod 均不符本應用"
+                    if pods
+                    else "namespace 內沒有任何 pod"
+                )
                 raise PodNotFoundError(
-                    f"namespace {namespace} 內沒有可用的 Running Pod"
+                    f"namespace {namespace} 內沒有本應用的可用 Running Pod"
                     f"（label {pod_selector_for(app).labels} / name {app.name} /"
-                    f" instance {instance_label_value(app)}；候選 {len(pods)} 個）"
+                    f" instance {instance_label_value(app)}；符合本應用的候選 0 個；{others}）"
                 )
             # WORKPKG-CW1：pod 存在但非 Running → 清楚訊息（非 PodNotFound）。
             summary = "；".join(

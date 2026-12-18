@@ -124,6 +124,37 @@ def _find_buildkit_pod(runner) -> str:
     return out.strip()
 
 
+# 【WORKPKG-DF1／DC1 2026-12-18】buildctl 失敗輸出摘要：
+# 原本 [:300] 保留「前端」，audit 只看得到 build log 中段（例如 #3 [internal] load
+# .dockerignore），真正錯誤（failed to push/denied/token expired）在「尾端」被切掉，
+# UI/audit 無法診斷（DC1：53 筆 denied 全部呈現為無意義中段）。
+# 策略：① 先抽 error 樣式的行（含 push/denied/auth/ERROR 等关键词）；② 抽不到就保留尾端。
+_BK_ERROR_LINE_RE = re.compile(
+    r"(failed to push|denied|unauthorized|forbidden|token has expired|"
+    r"no match for platform|manifest unknown|manifest blob unknown|"
+    r"unexpected|ERROR|error[:.]|EOF|timeout|no space left)",
+    re.IGNORECASE,
+)
+
+
+def _summarize_buildkit_failure(err: str | None, out: str | None, *, limit: int = 600) -> str:
+    """從 buildctl 的 stdout/stderr 抽出可診斷摘要（錯誤行優先，否則保留尾端）。"""
+    text = ((err or "").strip() + "\n" + (out or "").strip()).strip()
+    if not text:
+        return "（buildctl 無輸出）"
+    hits: list[str] = []
+    seen: set[str] = set()
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln and _BK_ERROR_LINE_RE.search(ln) and ln not in seen:
+            seen.add(ln)
+            hits.append(ln)
+    if hits:
+        return " | ".join(hits[:5])[:limit]
+    # 抽不到錯誤行 → 保留尾端（buildkit 的總結在最後）
+    return text[-limit:]
+
+
 def _mirror_via_buildkit(
     pinned_ref: str, target: str, *, runner=None, timeout_s: float = 600.0
 ) -> str:
@@ -162,12 +193,12 @@ def _mirror_via_buildkit(
     )
     if rc != 0:
         raise ImageUnavailableError(
-            f"buildkit 鏡像失敗（rc={rc}）：{(err or out).strip()[:300]}"
+            f"buildkit 鏡像失敗（rc={rc}）：{_summarize_buildkit_failure(err, out)}"
         )
     match = _META_DIGEST_RE.search(out or "")
     if not match:
         raise ImageUnavailableError(
-            f"無法從 buildctl 輸出解析 containerimage.digest：{(out or err).strip()[:200]}"
+            f"無法從 buildctl 輸出解析 containerimage.digest：{_summarize_buildkit_failure(out, err, limit=300)}"
         )
     return match.group(1)
 

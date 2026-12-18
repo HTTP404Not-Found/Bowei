@@ -12,4 +12,7 @@ boto3>=1.35
 # 工作包 MK：K8S_EXEC_BACKEND=kubernetes 時的真實 exec client
 # （kubernetes.aio 自 37.0 起提供，取交集 >=37.0.0）。
 kubernetes>=37.0.0
+# WORKPKG-PR6 P0-1：真實 DNS resolver（TXT/CNAME 所有權驗證，
+# services/dns_resolver.py，DNS_RESOLVER_BACKEND=system/public）。
+dnspython>=2.6
 pytest>=8.0

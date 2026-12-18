@@ -19,7 +19,7 @@ spec:
         - name: ecr-pull
       containers:
         - name: frontend
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-frontend:bw1-20261217  # BZ4: synced file to live (BW1 build); was stale digest sha256:72a81c07
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-frontend:py1-20261218  # PY1: PR1 event-message 中文＋stall Notice＋PR6 domains 頁；@sha256:9e2ea1ce4769b253f0600dbb489df98806c715b61e7416fd7f9128231b3311e3（前值 px1-20261218 @915db89a…）
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

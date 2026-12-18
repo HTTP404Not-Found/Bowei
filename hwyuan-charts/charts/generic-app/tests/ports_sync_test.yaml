@@ -1,0 +1,136 @@
+suite: "WORKPKG-PA2：多埠 Service／IngressRoute／NetworkPolicy 與換埠同步"
+templates:
+  - templates/service.yaml
+  - templates/ingressroute.yaml
+  - templates/networkpolicy.yaml
+  - templates/deployment.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  hostname: app.example.com
+  # portal（argocd_kubectl._helm_parameters）映射後的典型多埠形态：
+  # HTTP 主埠 8080（換埠後）＋舊埠 80 僅集群內 tcp＋UDP 埠。
+  ports:
+    - name: http
+      containerPort: 8080
+      protocol: TCP
+      expose: http
+    - name: port-80-tcp
+      containerPort: 80
+      protocol: TCP
+      expose: tcp
+    - name: port-5353-udp
+      containerPort: 5353
+      protocol: UDP
+      expose: udp
+tests:
+  - it: "換埠後（80→8080）：Service http 埠指向 8080，旧 80 僅為集群內 tcp 埠"
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: 8080
+              protocol: TCP
+            - name: port-80-tcp
+              port: 80
+              targetPort: 80
+              protocol: TCP
+            - name: port-5353-udp
+              port: 5353
+              targetPort: 5353
+              protocol: UDP
+
+  - it: "IngressRoute 只引用 expose=http 的埠（name http → Service 8080）"
+    documentSelector:
+      path: kind
+      value: IngressRoute
+    asserts:
+      - equal:
+          path: spec.routes[0].services[0].name
+          value: test-app
+      - equal:
+          path: spec.routes[0].services[0].port
+          value: http
+
+  - it: "NetworkPolicy 涵蓋 tcp 與 udp 入站埠（protocol 下傳生效）"
+    documentSelector:
+      path: kind
+      value: NetworkPolicy
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - port: 80
+                  protocol: TCP
+            - ports:
+                - port: 5353
+                  protocol: UDP
+
+  - it: "Deployment containerPort 含全部埠且 protocol 正確（探針為 exec／healthcheck，不绑埠）"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: port-80-tcp
+              containerPort: 80
+              protocol: TCP
+            - name: port-5353-udp
+              containerPort: 5353
+              protocol: UDP
+      - isNull:
+          path: spec.template.spec.containers[0].readinessProbe
+
+---
+suite: "WORKPKG-PA2：旧形态（80 http）对照——換埠前渲染基准"
+templates:
+  - templates/service.yaml
+  - templates/ingressroute.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  hostname: app.example.com
+  ports:
+    - name: http
+      containerPort: 80
+      protocol: TCP
+      expose: http
+tests:
+  - it: "旧形态：Service／IngressRoute 指向 80（換埠案例的對照基准）"
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.ports[0]
+          value:
+            name: http
+            port: 80
+            targetPort: 80
+            protocol: TCP
+
+  - it: "旧形态：IngressRoute 引用 name http"
+    documentSelector:
+      path: kind
+      value: IngressRoute
+    asserts:
+      - equal:
+          path: spec.routes[0].services[0].port
+          value: http

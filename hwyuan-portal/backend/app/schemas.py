@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, model_serializer, model_validator
 
 from app.models import AppMode, AppOS, AppStatus, JobRunStatus, TrustLevel
 
@@ -39,8 +39,67 @@ class TenantOut(BaseModel):
 
 
 # ---------- apps ----------
+# WORKPKG-PA1: PortSpec——部署精靈「自訂埠」物件（階段 A：HTTP／叢集內多埠）。
+# RunOptions.ports 同時接受 int（舊資料 [80]，部署端套通用規則：主埠 expose=http、
+# 其餘 expose=tcp 僅集群內）與 PortSpec（显式 name／protocol／expose）。
+# 序列化同时输出 containerPort 與 port 兩個 key：argocd_kubectl._helm_parameters
+# 读 containerPort，template_ports.select_primary_port／resolve_primary_port 读
+# port——兩側都必須讀得到，否則主埠判定會回落 80／None（PA1 教訓：pydantic union
+# 的 smart-union 也會先試 int 再試 PortSpec，dict 輸入靠本模型的 alias 接住）。
+class PortSpec(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    name: str | None = None
+    # 輸入鍵接受 container_port／containerPort／port 三種（相容舊 dict 資料）。
+    # None＝未填（由 port_validation 升 422 附欄位路徑，錯誤格式統一）。
+    container_port: int | None = Field(
+        default=None,
+        ge=1,
+        le=65535,
+        validation_alias=AliasChoices("container_port", "containerPort", "port"),
+    )
+    # 大小寫不敏感：before-validator 正規化（"udp"→"UDP"、"HTTP"→"http"）；
+    # 未知協定回落 TCP（與 argocd_kubectl 的 chart schema 寬容一致）。
+    protocol: Literal["TCP", "UDP"] = "TCP"
+    # WORKPKG-PA4：新增 "tls"——TLS SNI passthrough（Traefik 於 443 依 SNI 分流，
+    # 憑證由應用自己提供；chart 渲染独立 ingressroute-tls.yaml）。
+    # "only-cluster" 為前端詞彙（PA3 PortEditor），正規化為 "none"——後端
+    # 歷史只收 none，前端送 only-cluster 會 422（PA4 整合修正）。
+    expose: Literal["http", "tls", "tcp", "udp", "none"] = "none"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_case(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            proto = data.get("protocol")
+            if isinstance(proto, str):
+                proto = proto.strip().upper()
+                data["protocol"] = proto if proto in ("TCP", "UDP") else "TCP"
+            expose = data.get("expose")
+            if isinstance(expose, str):
+                expose = expose.strip().lower()
+                if expose == "only-cluster":  # 前端詞彙 → 後端詞彙（PA4）
+                    expose = "none"
+                if expose in ("http", "tls", "tcp", "udp", "none"):
+                    data["expose"] = expose
+        return data
+
+    @model_serializer
+    def _dump_with_both_keys(self) -> dict:
+        # containerPort（argocd_kubectl 讀）與 port（template_ports 讀）同時输出。
+        return {
+            "name": self.name,
+            "containerPort": self.container_port,
+            "port": self.container_port,
+            "protocol": self.protocol,
+            "expose": self.expose,
+        }
+
+
 class RunOptions(BaseModel):
-    ports: list[int] = Field(default_factory=list)
+    # WORKPKG-PA1: 接受 int（舊資料 [80]，舊精靈不動照舊可用）與 PortSpec。
+    ports: list[int | PortSpec] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: list[str] = Field(default_factory=list)
     command: list[str] | None = None
@@ -387,7 +446,64 @@ class RebalanceOut(BaseModel):
     moved_nodes: list[str] = []
 
 
+# ---------- WORKPKG-PN1 殭屍／舊 Pod 清理 ----------
+class CleanupRequest(BaseModel):
+    """POST /v1/admin/cleanup request body。
+
+    ``dry_run`` 預設 true：只列候選不刪；explicit false 才實際刪除。
+    """
+
+    dry_run: bool = True
+
+
+class CleanupCandidateOut(BaseModel):
+    """清理候選項（reason ∈ failed_pod／succeeded_pod／orphan_pod／
+    stuck_terminating／failed_job；age 為秒）。"""
+
+    ns: str
+    name: str
+    reason: str
+    age: int
+    kind: str = "pod"
+
+
+class CleanupDeletedOut(BaseModel):
+    """實際刪除結果項（status ∈ deleted／failed；dry_run 時deleted 為空）。"""
+
+    ns: str
+    name: str
+    reason: str
+    kind: str = "pod"
+    status: str
+    error: str | None = None
+
+
+class CleanupOut(BaseModel):
+    dry_run: bool
+    candidates: list[CleanupCandidateOut]
+    deleted: list[CleanupDeletedOut]
+    errors: list[str] = []
+    audit_log_id: str
+
+
 # ---------- 1.62 stacks ----------
+class StackServiceVolumeIn(BaseModel):
+    """WORKPKG-PR5：服務層 volume 挂载（compose volumes → chart values）。
+
+    ``type``：``persistent``（named volume → PVC，服務渲染為 StatefulSet＋
+    volumeClaimTemplates）或 ``emptyDir``（host path／anonymous volume →
+    暫時性空目錄）。``source`` 保留供 compose.yaml 匯出 round-trip
+    （host path／volume 名）。
+    """
+
+    name: str = ""
+    path: str = Field(pattern=r"^/")
+    type: str = Field(default="emptyDir", pattern="^(emptyDir|persistent)$")
+    size_mb: int = Field(default=1024, ge=0)
+    read_only: bool = False
+    source: str = ""
+
+
 class StackServiceIn(BaseModel):
     name: str
     image: str
@@ -401,6 +517,9 @@ class StackServiceIn(BaseModel):
     # WORKPKG-BZ7：容器埠（compose ports 尾段），部署 worker 據此渲染
     # Service／IngressRoute（空時以映像 EXPOSE 補）。
     container_ports: list[int] = Field(default_factory=list)
+    # WORKPKG-PR5：compose 服務層 volumes 挂载（此前在 schema 層被靜默
+    # 丢棄——USER-JOURNEY-4 P1-2）。
+    volumes: list[StackServiceVolumeIn] = Field(default_factory=list)
 
 
 class StackVolumeIn(BaseModel):
@@ -493,6 +612,12 @@ class DomainOut(BaseModel):
     txt_verified_at: datetime | None = None
     cname_verified_at: datetime | None = None
     certificate_ref: str | None = None
+    # WORKPKG-PR6：ACM 憑證真實狀態與 validation CNAME（P1-3）、
+    # CNAME 目標（P1-2，model property）。
+    cert_status: str | None = None
+    cert_validation_name: str | None = None
+    cert_validation_value: str | None = None
+    cname_target: str = ""
     last_error: str | None = None
     created_at: datetime
 

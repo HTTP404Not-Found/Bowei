@@ -127,7 +127,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="wrap foot__inner">
           <span>hwyuan 容器租借平台</span>
           <span className="foot__links">
-            <a href="https://www.hwyuan.uk" target="_blank" rel="noreferrer">
+            <a href="https://cloud.hwyuan.uk" target="_blank" rel="noreferrer">
               介紹網站
             </a>
             <Link href="/report">檢舉濫用</Link>

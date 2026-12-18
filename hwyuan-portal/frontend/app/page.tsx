@@ -64,6 +64,7 @@ function toViewTemplate(t: CatalogTemplate): AppTemplate {
     : '';
   return {
     id: t.id,
+    image: t.image,
     name: t.name ?? t.id,
     official: t.persistent === false,
     description: t.description ?? '',
@@ -473,7 +474,7 @@ export default function StorePage() {
             />
             {rawDetail?.ports_error && <Notice tone="warn">無法讀取映像的連接埠設定，顯示的是範本建議值。</Notice>}
             <div className="form-actions">
-              <Link href={`/deploy?image=${encodeURIComponent(detail.id)}&step=2`} className="btn">
+              <Link href={`/deploy?image=${encodeURIComponent(detail.image ?? detail.id)}&step=2`} className="btn">
                 用這個範本部署
               </Link>
             </div>

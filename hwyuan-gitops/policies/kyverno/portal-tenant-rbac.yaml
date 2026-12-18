@@ -114,6 +114,12 @@ spec:
             - apiGroups: ["traefik.io"]
               resources: ["ingressroutes"]
               verbs: ["get", "list", "create", "update", "patch", "delete"]
+            # WORKPKG-PR6 自訂網域路由：cert-manager Certificate
+            # （domain_sync 任務對 active 網域生成 cd-<domain-slug>
+            #  Certificate＋IngressRoute，let's encrypt HTTP01 簽發）
+            - apiGroups: ["cert-manager.io"]
+              resources: ["certificates"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
           ---
           apiVersion: rbac.authorization.k8s.io/v1
           kind: RoleBinding

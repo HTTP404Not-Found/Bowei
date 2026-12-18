@@ -91473,6 +91473,13 @@ spec:
         kubernetes.io/os: linux
       dnsPolicy: ClusterFirst
       affinity:
+        # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod（t-* ns 着 kvm=true nodeSelector）
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
           - podAffinityTerm:
@@ -91713,6 +91720,13 @@ spec:
         kubernetes.io/os: linux
       dnsPolicy: ClusterFirst
       affinity:
+        # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod（t-* ns 着 kvm=true nodeSelector）
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
           - podAffinityTerm:
@@ -91847,6 +91861,13 @@ spec:
         kubernetes.io/os: linux
       dnsPolicy: ClusterFirst
       affinity:
+        # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod（t-* ns 着 kvm=true nodeSelector）
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
           - podAffinityTerm:
@@ -92015,6 +92036,13 @@ spec:
         kubernetes.io/os: linux
       dnsPolicy: ClusterFirst
       affinity:
+        # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod（t-* ns 着 kvm=true nodeSelector）
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
           - podAffinityTerm:

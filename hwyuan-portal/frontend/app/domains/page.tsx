@@ -295,9 +295,50 @@ export default function DomainsPage() {
                       </li>
                       <li>
                         <p>
-                          把 <span className="mono">{d.domain}</span> 的 CNAME 指向平台入口。驗證時如果沒指對，訊息會顯示正確的目標。
+                          在 DNS 新增一筆 CNAME 紀錄，把 <span className="mono">{d.domain}</span> 指向平台入口：
                         </p>
+                        <div className="table-scroll">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>類型</th>
+                                <th>名稱</th>
+                                <th>值</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                <td>CNAME</td>
+                                <td className="mono">{d.domain}</td>
+                                <td className="mono">{d.cname_target || '（平台入口目標未設定）'}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
                       </li>
+                      {d.cert_validation_name && (
+                        <li>
+                          <p>憑證驗證進行中：請在 DNS 新增以下 CNAME（ACM）：</p>
+                          <div className="table-scroll">
+                            <table className="table">
+                              <thead>
+                                <tr>
+                                  <th>類型</th>
+                                  <th>名稱</th>
+                                  <th>值</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <td>CNAME</td>
+                                  <td className="mono">{d.cert_validation_name}</td>
+                                  <td className="mono">{d.cert_validation_value}</td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+                        </li>
+                      )}
                       <li>
                         <p>DNS 生效通常要幾分鐘，設定好後按「驗證」。</p>
                       </li>
@@ -310,7 +351,12 @@ export default function DomainsPage() {
                       <span className="sep" />
                       指向確認 {fmtDate(d.cname_verified_at)}
                       <span className="sep" />
-                      憑證 {d.certificate_ref ? '已簽發' : '尚未簽發'}
+                      憑證{' '}
+                      {d.certificate_ref
+                        ? d.cert_status === 'ISSUED'
+                          ? '已簽發'
+                          : '驗證中'
+                        : '尚未簽發'}
                     </p>
                   )}
                 </article>

@@ -11,6 +11,8 @@
 
 ## 快速結論
 
+**（2026-12-18 WORKPKG-PM2 更新）八個測試目錄全數通過：3＋5＋4＋12＋2＋9＋5＋7＝47 tests passed／0 failed**——新增 `tests/shared-pool-validate-cel-update/`（UPDATE 模擬，`request.operation: UPDATE`＋oldObject＝資源拷貝；涵蓋「nodeName 未變的 UPDATE 放行」修正，見 docs/WORKPKG-PM2.md）。legacy 4 目錄仍自 v1.20 排除。
+
 **（2026-12-16 WORKPKG-LV，v1.20.0 現行口徑）七個測試目錄全數通過：3＋5＋4＋12＋9＋5＋7＝45 tests passed／0 failed；legacy 4 目錄自 v1.20 排除（無法載入，見「v1.20 對齊」節）。**
 
 （以下為 v1.19.2 時期歷史紀錄，保留。）
@@ -51,10 +53,11 @@ kyverno test tests/tenant-images/        --remove-color
 | `tests/shared-pool-mutate-cel` | MutatingPolicy（`policies.kyverno.io/v1`） | **4 passed / 0 failed** |
 | `tests/dedicated-validate-cel` | ValidatingPolicy（`policies.kyverno.io/v1`） | **5 passed / 0 failed** |
 | `tests/shared-pool-validate-cel` | ValidatingPolicy（`policies.kyverno.io/v1`） | **12 passed / 0 failed** |
+| `tests/shared-pool-validate-cel-update` | ValidatingPolicy（`policies.kyverno.io/v1`，UPDATE 模擬） | **2 passed / 0 failed**（WORKPKG-PM2） |
 | `tests/tenant-images` | ValidatingPolicy（CEL `v1alpha1`） | **9 passed / 0 failed** |
 | `tests/tenant-images-configured` | ValidatingPolicy（CEL `v1alpha1`） | **5 passed / 0 failed** |
 | `tests/windows-validate` | ValidatingPolicy（CEL `v1alpha1`） | **7 passed / 0 failed** |
-| **合計（7 目錄）** | | **45 passed / 0 failed** |
+| **合計（8 目錄）** | | **47 passed / 0 failed** |
 
 **legacy 排除（4 目錄，v1.20 無法載入）**：`tests/dedicated-mutate`、`tests/dedicated-validate`、`tests/shared-pool-mutate`、`tests/shared-pool-validate` 引用 `kyverno.io/v1` ClusterPolicy；v1.20.0 實跑四目錄全部報同一錯誤：`failed to process kyverno.io/v1, Kind=ClusterPolicy: Kyverno v1.20 removed execution of legacy kyverno.io policy types and no longer accepts create or update requests for them...`。此 4 套在 v1.19.2 的歷史結果（2＋3＋3＋8＝16 斷言）保留於下文各節；如需重跑 legacy 測試，必須用 v1.19.2 CLI（見 WORKPKG-JP §2.3 矩陣）。
 
@@ -66,6 +69,7 @@ kyverno test tests/tenant-images/        --remove-color
 # v1.20.0 CLI（本機：/home/ubuntu/.hermes/profiles/mian/cache/scratch/he-cli/kyverno）
 for d in dedicated-mutate-cel shared-pool-mutate-cel \
          dedicated-validate-cel shared-pool-validate-cel \
+         shared-pool-validate-cel-update \
          tenant-images tenant-images-configured windows-validate; do
   kyverno test tests/$d/ --remove-color
 done
@@ -74,7 +78,7 @@ done
 ### 配套驗證（WORKPKG-LV 實跑）
 
 - `kubectl kustomize policies/kyverno` → **BUILD OK**（10 資源：4 legacy ClusterPolicy＋2 MutatingPolicy＋4 ValidatingPolicy；legacy 條目依「不刪檔」限制保留）。
-- `tests/` 現況：**11 目錄、52 檔**（4 legacy＋4 `*-cel`＋tenant-images＋tenant-images-configured＋windows-validate）。
+- `tests/` 現況：**12 目錄、55 檔**（4 legacy＋4 `*-cel`＋`shared-pool-validate-cel-update`＋tenant-images＋tenant-images-configured＋windows-validate；PM2 新增 UPDATE 模擬目錄 3 檔）。
 - 解讀提醒（WORKPKG-HE §3 踩坑）：`kyverno test` 結果必查 REASON 欄——`Excluded` 出現在 pass／fail 斷言上屬空轉，不可作為驗收證據；上述 45 斷言為實質評估（HE 已做負向控制驗證）。
 
 ---

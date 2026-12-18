@@ -81,6 +81,10 @@ class AppOpsError(RuntimeError):
     """
 
 
+class PodNotFoundError(AppOpsError):
+    """DB1：請求的 pod 不存在或不屬於此應用（router 映射為 404）。"""
+
+
 def restart_timeout_s() -> int:
     """重啟等待上限：環境變數 ``K8S_RESTART_TIMEOUT_S`` 可覆寫。"""
     raw = os.environ.get("K8S_RESTART_TIMEOUT_S", "")
@@ -128,6 +132,29 @@ def build_rollout_status_command(
 
 def build_delete_pod_command(pod: str, namespace: str, kubectl_bin: str = "kubectl") -> list[str]:
     return [kubectl_bin, "delete", "pod", pod, "-n", namespace, "--wait=false"]
+
+
+def build_force_delete_app_pods_command(
+    pod_names: list[str], namespace: str, kubectl_bin: str = "kubectl"
+) -> list[str]:
+    """PO1：强制清除应用的全部 pod（用户删 app 时的收尾清理）。
+
+    ``kubectl delete pod <names…> --force --grace-period=0 --wait=false``：
+    ``--force``＋``--grace-period=0`` 直接自 API 移除 pod 物件（不等待
+    kubelet 确认），可清掉卡 ``Terminating``（foregroundDeletion finalizer
+    滞留）的残留 pod；``--wait=false`` 秒级返回。
+    """
+    return [
+        kubectl_bin,
+        "delete",
+        "pod",
+        *pod_names,
+        "-n",
+        namespace,
+        "--force",
+        "--grace-period=0",
+        "--wait=false",
+    ]
 
 
 def build_apply_job_command(namespace: str, kubectl_bin: str = "kubectl") -> list[str]:
@@ -432,6 +459,12 @@ class AppOps(Protocol):
 
     def app_pod_diagnostics(self, app: App, namespace: str) -> list[dict]: ...
 
+    def delete_pod(self, app: App, namespace: str, pod_name: str) -> dict: ...
+
+    def force_delete_app_pods(self, app: App, namespace: str) -> dict: ...
+
+    def app_workload_failure_reason(self, app: App, namespace: str) -> Optional[str]: ...
+
     def create_job(self, app: App, namespace: str, job_name: str, image: str, command: Optional[list[str]] = None) -> dict: ...
 
     def get_job(self, namespace: str, job_name: str) -> Optional[dict]: ...
@@ -461,9 +494,24 @@ class MockAppOps:
         return None
 
     def app_pod_diagnostics(self, app: App, namespace: str) -> list[dict]:
-        """mock：無集群可查，回空列表（deploy_stalled audit 仍帶 ArgoCD 狀態）。"""
+        """mock：無集群可查，回空 list（deploy_stalled audit 仍帶 ArgoCD 狀態）。"""
         self.calls.append(("app_pod_diagnostics", app.id, namespace))
         return []
+
+    def delete_pod(self, app: App, namespace: str, pod_name: str) -> dict:
+        """mock：記錄呼叫、回骨架結果（不動集群）。"""
+        self.calls.append(("delete_pod", app.id, namespace, pod_name))
+        return {"deleted": pod_name, "namespace": namespace, "mock": True}
+
+    def force_delete_app_pods(self, app: App, namespace: str) -> dict:
+        """PO1 mock：記錄呼叫、回空清單（骨架後端無集群可清）。"""
+        self.calls.append(("force_delete_app_pods", app.id, namespace))
+        return {"deleted": [], "namespace": namespace, "mock": True}
+
+    def app_workload_failure_reason(self, app: App, namespace: str) -> Optional[str]:
+        """mock：無集群可查 ReplicaFailure，回 None（DD1：原因只能來自 live 集群）。"""
+        self.calls.append(("app_workload_failure_reason", app.id, namespace))
+        return None
 
 
 class KubectlAppOps:
@@ -677,6 +725,73 @@ class KubectlAppOps:
         except AppOpsError:
             return []
         return pod_diagnostics(parse_pods(payload), app)
+
+    def delete_pod(self, app: App, namespace: str, pod_name: str) -> dict:
+        """DB1：刪除單一 pod（使用者清腳屍）。
+
+        Ownership 檢查：先列 namespace 內 pods，經 ``filter_app_pods``
+        （app-id label → name → instance label 三段比對）筛出属于此應用的
+        pod；目標不在清單內擲 ``PodNotFoundError``（router 映射 404）。
+        ``build_delete_pod_command`` 已含 ``--wait=false``，秒級返回。
+        Deployment 管理的 pod 刪除後由 controller 自動重建。
+        """
+        payload = self._get_json(build_get_pods_command(namespace, self._kubectl_bin))
+        names = {
+            str((p.get("metadata") or {}).get("name", ""))
+            for p in filter_app_pods(parse_pods(payload), app)
+        }
+        if pod_name not in names:
+            raise PodNotFoundError(f"pod {pod_name} 不存在或不屬於此應用，拒绝刪除")
+        self._run(build_delete_pod_command(pod_name, namespace, self._kubectl_bin))
+        return {"deleted": pod_name, "namespace": namespace, "mock": False}
+
+    def force_delete_app_pods(self, app: App, namespace: str) -> dict:
+        """PO1：强制清除应用的全部 pod（用户删 app 时的收尾清理）。
+
+        先 ``kubectl get pods -o json``，经 ``filter_app_pods`` 三段匹配
+        （app-id label → name → instance label）筛出属于此应用的 pod，
+        再一条 ``kubectl delete pod <names…> --force --grace-period=0
+        --wait=false`` 全部强删——卡 ``Terminating``（foregroundDeletion
+        finalizer 滞留）的残留 pod 也会被自 API 直接移除。
+
+        回傳 ``{"deleted": [pod 名…], "namespace": …, "mock": False}``；
+        应用没有 pod 时不发 delete、回空清单。kubectl 失败擲
+        ``AppOpsError``（呼叫端 best-effort，失败写 audit）。
+        """
+        payload = self._get_json(build_get_pods_command(namespace, self._kubectl_bin))
+        names = [
+            str((p.get("metadata") or {}).get("name", ""))
+            for p in filter_app_pods(parse_pods(payload), app)
+        ]
+        names = [name for name in names if name]
+        if not names:
+            return {"deleted": [], "namespace": namespace, "mock": False}
+        self._run(build_force_delete_app_pods_command(names, namespace, self._kubectl_bin))
+        return {"deleted": names, "namespace": namespace, "mock": False}
+
+    def app_workload_failure_reason(self, app: App, namespace: str) -> Optional[str]:
+        """WORKPKG-DD1：app 完全沒有 pod 時的工作負載層失敗原因（best-effort）。
+
+        Pod 建立被准入拒絕（實測：VAP ``tenant-image-source`` 拒 tenant 自建映像）
+        時 ReplicaSet ``ReplicaFailure=True／FailedCreate``、pod 永遠不會出現——
+        ``app_pod_diagnostics`` 只能回空 list，deploy_stalled audit 就只有
+        ``pods: []`` 而無從查起。此處讀 Deployment 的 ``ReplicaFailure`` condition
+        message（內含准入拒絕原文，如 ValidatingAdmissionPolicy … denied request）。
+        查詢失敗／deployment 不存在／無此 condition 回 None。
+        """
+        try:
+            payload = self._get_json(build_get_deployments_command(namespace, self._kubectl_bin))
+        except AppOpsError:
+            return None
+        dep = find_deployment(payload, app)
+        if dep is None:
+            return None
+        for cond in (dep.get("status") or {}).get("conditions") or []:
+            if cond.get("type") == "ReplicaFailure" and cond.get("status") == "True":
+                reason = (cond.get("reason") or "").strip() or "ReplicaFailure"
+                message = (cond.get("message") or "").strip()
+                return f"{reason}: {message}"[:500] if message else reason
+        return None
 
     def create_job(
         self,

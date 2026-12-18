@@ -23,8 +23,15 @@ Application 命名沿用商店慣例 ``<tenant_username>--<stack>-<service>``
 
 已知限制（chart 現狀，非本包缺陷）：``_helm_parameters`` 只映射
 ports／resources／mode／os／replicas 等——compose 的 ``command``／``env``
-會保留在 definition 但暂不渲染進叢集；``persistent: true`` 的 volume 也
-尚未接 PVC（stack 部署一律 ``persistent=False``）。
+會保留在 definition 但暂不渲染進叢集。
+
+WORKPKG-PR5（2026-12-18，USER-JOURNEY-4 P1-2）：compose 服務層 ``volumes``
+挂载已接通——``chart_volumes`` 把 definition 的 mounts 轉為 chart
+``volumes[]``（named volume→``persistent``：StatefulSet＋PVC
+volumeClaimTemplates；host path／anonymous→``emptyDir``），
+``_helm_parameters`` 以 ``volumes[i].*`` 陣列語法送進 chart；不支援類型
+（tmpfs 等）在轉換層（``compose_convert.parse_service_volumes``）已明確
+標注＋丢棄，不再靜默。
 """
 from __future__ import annotations
 
@@ -80,6 +87,52 @@ def service_app_name(tenant: Tenant, stack_name: str, service_name: str) -> str:
     return f"{tenant.username}--{stack}-{svc}"
 
 
+def _chart_size(size_mb: object) -> str:
+    """size_mb → chart ``volumes[].size`` 字串（1024→``1Gi``，其余 ``<n>Mi``）。"""
+    try:
+        size_mb = int(size_mb)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        size_mb = 1024
+    if size_mb >= 1024 and size_mb % 1024 == 0:
+        return f"{size_mb // 1024}Gi"
+    return f"{max(size_mb, 1)}Mi"
+
+
+def chart_volumes(svc: dict) -> list[dict]:
+    """WORKPKG-PR5：definition 服務 volumes → chart ``volumes[]`` 條目。
+
+    chart（generic-app）schema：``{path, type(emptyDir|persistent), name?,
+    size?, storageClass?, readOnly?}``（``additionalProperties: false``）。
+    ``persistent`` → StatefulSet＋volumeClaimTemplates（PVC）；``emptyDir``
+    → 暫時性空目錄挂载。卷名經 DNS label 消毒並去重（chart 直接以 ``name``
+    作為 PVC／volume 名，必須合法）。
+    """
+    out: list[dict] = []
+    used: set[str] = set()
+    for v in svc.get("volumes") or []:
+        if not isinstance(v, dict):
+            continue
+        path = str(v.get("path") or "")
+        if not path.startswith("/"):
+            continue  # schemas 已挡无效路径；防御性跳過
+        vtype = "persistent" if v.get("type") == "persistent" else "emptyDir"
+        entry: dict = {"path": path, "type": vtype}
+        vname = sanitize_dns_label(str(v.get("name") or ""))
+        if vname:
+            base, n = vname, 2
+            while vname in used:
+                vname = f"{base}-{n}"
+                n += 1
+            used.add(vname)
+            entry["name"] = vname
+        if vtype == "persistent":
+            entry["size"] = _chart_size(v.get("size_mb"))
+        if v.get("read_only"):
+            entry["readOnly"] = True
+        out.append(entry)
+    return out
+
+
 def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
     """stack service 定義 → AppSpec（values 結構與 ``app_reconciler.spec_for`` 一致）。"""
     ports: list[int] = []
@@ -89,6 +142,8 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
         except (TypeError, ValueError):
             continue
     name = service_app_name(tenant, stack.name, str(svc.get("name") or ""))
+    # WORKPKG-PR5：compose volumes 挂载進 values（chart 渲染 PVC／emptyDir）。
+    vols = chart_volumes(svc)
     return AppSpec(
         name=name,
         image=image,
@@ -99,7 +154,8 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
             "run_options": {"ports": ports},
             "cpu_millicores": int(svc.get("cpu_millicores") or 250),
             "memory_mb": int(svc.get("memory_mb") or 256),
-            "persistent": False,
+            "volumes": vols,
+            "persistent": any(v["type"] == "persistent" for v in vols),
             "namespace": tenant.namespace,
             "app_id": f"stack:{stack.id}:{svc.get('name')}",
             "subdomain": None,

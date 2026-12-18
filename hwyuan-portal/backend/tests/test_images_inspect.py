@@ -468,6 +468,36 @@ def test_ecr_basic_auth_header_format(monkeypatch):
     image_registry._ECR_BASIC_CACHE.clear()
 
 
+def test_ecr_boto3_token_single_encoded(monkeypatch):
+    """WORKPKG-PR4：boto3 ``authorizationToken`` 已是 base64("AWS:<token>")——
+    _ecr_basic_auth 不得再编码一次（双重编码 → ECR 401「Not Authorized」，
+    Lab 实测 pb1-nginx digest ref inspect 失败根因）。"""
+    import base64
+    import types
+    from app.services import image_registry
+
+    image_registry._ECR_BASIC_CACHE.clear()
+    raw_token = "AWS:***"
+    api_token = base64.b64encode(raw_token.encode()).decode()  # boto3 回傳形式
+
+    fake_boto3 = types.ModuleType("boto3")
+
+    class FakeECRClient:
+        def get_authorization_token(self):
+            return {"authorizationData": [{"authorizationToken": api_token}]}
+
+    fake_boto3.client = lambda *a, **k: FakeECRClient()
+    monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
+    monkeypatch.delenv("ECR_DOCKERCONFIG_PATH", raising=False)
+
+    hdr = image_registry._ecr_basic_auth(ECR_HOST)
+    assert hdr.startswith("Basic ")
+    decoded = base64.b64decode(hdr.split(" ", 1)[1]).decode()
+    # 单次编码：解出来就是 AWS:<token> 原文（不是再一层 base64）
+    assert decoded == raw_token
+    image_registry._ECR_BASIC_CACHE.clear()
+
+
 def test_ecr_manifest_404_maps_404(client):
     """路由层：ECR digest 不存在（上游 404）→ HTTP 404「找不到映像」。"""
     from app.services import image_registry

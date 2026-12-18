@@ -24,7 +24,7 @@ ECR_REF = (
 
 SUMMARY_KEYS = {
     "checked": 0, "mirrored": 0, "applied": 0,
-    "running": 0, "errored": 0, "stalled": 0, "errors": [],
+    "running": 0, "errored": 0, "stalled": 0, "stopped": 0, "errors": [],
 }
 
 

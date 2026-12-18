@@ -79183,6 +79183,14 @@ spec:
         kubectl.kubernetes.io/default-container: grafana
     spec:
       
+      # # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
       serviceAccountName: kube-prometheus-stack-grafana
       automountServiceAccountToken: true
       shareProcessNamespace: false
@@ -79430,6 +79438,14 @@ spec:
     spec:
       automountServiceAccountToken: true
       hostNetwork: false
+      # # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
       serviceAccountName: kube-prometheus-stack-kube-state-metrics
       securityContext:
         fsGroup: 65534
@@ -79525,6 +79541,14 @@ spec:
         heritage: Helm
         release: kube-prometheus-stack
     spec:
+      # # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）——騰出 CPU 給租戶 Kata pod
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-restriction.kubernetes.io/kvm
+                operator: DoesNotExist
       containers:
         - name: kube-prometheus-stack
           image: "quay.io/prometheus-operator/prometheus-operator:v0.95.2"
@@ -79874,6 +79898,17 @@ spec:
             storage: 20Gi
         storageClassName: gp3
   affinity:
+    # # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）騰 CPU 給租戶 Kata pod；EBS PVC 綁 us-west-2c → 同區限制（非 KVM 的 2c 節點只有 ip-172-31-0-41）
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: node-restriction.kubernetes.io/kvm
+            operator: DoesNotExist
+          - key: topology.kubernetes.io/zone
+            operator: In
+            values:
+            - us-west-2c
     podAntiAffinity:
       preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100

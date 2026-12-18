@@ -1,0 +1,167 @@
+suite: "WORKPKG-PA4：每埠 HTTP 子網域（per-port hostname）多 route＋1.24 相容"
+templates:
+  - templates/ingressroute.yaml
+  - templates/serverstransport.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  hostname: myapp-user1.apps.hwyuan.uk
+  ports:
+    - name: http
+      containerPort: 8080
+      protocol: TCP
+      expose: http
+      hostname: myapp-user1.apps.hwyuan.uk
+    - name: port-3000-http
+      containerPort: 3000
+      protocol: TCP
+      expose: http
+      hostname: 3000-myapp-user1.apps.hwyuan.uk
+tests:
+  - it: "多個 HTTP 埠 → 每埠一條 route（Host=各埠 hostname → 对应 Service 埠）"
+    documentSelector:
+      path: metadata.name
+      value: test-app
+    asserts:
+      - lengthEqual:
+          path: spec.routes
+          count: 2
+      - equal:
+          path: spec.routes[0].match
+          value: "Host(`myapp-user1.apps.hwyuan.uk`)"
+      - equal:
+          path: spec.routes[0].services[0].port
+          value: http
+      - equal:
+          path: spec.routes[1].match
+          value: "Host(`3000-myapp-user1.apps.hwyuan.uk`)"
+      - equal:
+          path: spec.routes[1].services[0].port
+          value: port-3000-http
+
+  - it: "舊單埠形態（埠無 hostname）→ route 回落頂層 hostname（向下相容）"
+    set:
+      ports:
+        - name: web
+          containerPort: 80
+          protocol: TCP
+          expose: http
+    documentSelector:
+      path: kind
+      value: IngressRoute
+    asserts:
+      - equal:
+          path: spec.routes[0].match
+          value: "Host(`myapp-user1.apps.hwyuan.uk`)"
+      - equal:
+          path: spec.routes[0].services[0].port
+          value: web
+
+  - it: "1.24 相容：多 route 下只有 backendProtocol: https 的埠掛 serversTransport"
+    set:
+      ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+          expose: http
+          hostname: myapp-user1.apps.hwyuan.uk
+        - name: api
+          containerPort: 3000
+          protocol: TCP
+          expose: http
+          hostname: 3000-myapp-user1.apps.hwyuan.uk
+          backendProtocol: https
+    documentSelector:
+      path: metadata.name
+      value: test-app
+    asserts:
+      - isNull:
+          path: spec.routes[0].services[0].serversTransport
+      - equal:
+          path: spec.routes[1].services[0].serversTransport
+          value: test-app-api
+
+  - it: "1.24 相容：https 埠另建 ServersTransport CR（name=<release>-<埠名>）"
+    set:
+      ports:
+        - name: api
+          containerPort: 3000
+          protocol: TCP
+          expose: http
+          backendProtocol: https
+    documentSelector:
+      path: kind
+      value: ServersTransport
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-app-api
+
+---
+suite: "WORKPKG-PA4：TLS SNI passthrough（ingressroute-tls.yaml）"
+templates:
+  - templates/ingressroute-tls.yaml
+release:
+  name: test-app
+  namespace: default
+set:
+  image:
+    repository: registry.example.com/app
+  hostname: myapp-user1.apps.hwyuan.uk
+  ports:
+    - name: http
+      containerPort: 8080
+      protocol: TCP
+      expose: http
+      hostname: myapp-user1.apps.hwyuan.uk
+    - name: port-5432-tls
+      containerPort: 5432
+      protocol: TCP
+      expose: tls
+      hostname: 5432-myapp-user1.apps.hwyuan.uk
+tests:
+  - it: "tls 埠 → IngressRoute-tls（websecure＋passthrough＋HostSNI → 对应 Service 埠）"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-app-tls
+      - equal:
+          path: spec.entryPoints
+          value:
+            - websecure
+      - equal:
+          path: spec.tls
+          value:
+            passthrough: true
+      - isNull:
+          path: spec.tls.secretName
+      - equal:
+          path: spec.routes[0].match
+          value: "HostSNI(`5432-myapp-user1.apps.hwyuan.uk`)"
+      - equal:
+          path: spec.routes[0].services[0]
+          value:
+            name: test-app
+            port: port-5432-tls
+
+  - it: "無 tls 埠 → 不渲染（http 埠不產生 SNI 路由）"
+    set:
+      ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+          expose: http
+          hostname: myapp-user1.apps.hwyuan.uk
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: "hostname 空 → 不渲染（沿用原 gate）"
+    set:
+      hostname: ""
+    asserts:
+      - hasDocuments:
+          count: 0

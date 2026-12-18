@@ -37,6 +37,7 @@ from app.schemas import (
     UsageTotalsOut,
 )
 from app.services import app_reconciler
+from app.services import image_mirror
 from app.services import k8s_app_ops
 from app.services import quotas as quota_svc
 from app.services import subdomains as sub_svc
@@ -47,6 +48,19 @@ from app.services.events import Event, bus
 from app.routers.docker_run import decide_dispatch_for_app
 
 router = APIRouter(prefix="/v1/apps", tags=["apps"])
+
+
+def _sync_to_argo_allowed(app: App) -> bool:
+    """WORKPKG-PL1：image 是否已是集群准入形（ECR host＋@sha256 digest）。
+
+    PK1 根因：create/update 就把 Docker Hub 參照送 ArgoCD 會被 Kyverno VAP
+    （tenant-images）拒 → OutOfSync/Missing 窗口。只有
+    ``image_mirror.is_ecr_digest_ref`` 為真才 sync；否則等 ``app_deploy_sync``
+    job：Pass A ``ensure_ecr_image`` mirror 到 ECR 並寫回 ``app.image``，
+    Pass B 偵測漂移（Application 不存在）再 sync。注意 ``App.image_digest``
+    只有 BuildJob 路徑會寫、app 路徑恒空，故闸門條件看 ``app.image``。
+    """
+    return image_mirror.is_ecr_digest_ref(app.image or "")
 
 
 def _get_tenant_for(principal, db: Session) -> Tenant:
@@ -203,8 +217,11 @@ def create_app(
             payload={"app_id": app.id, "name": app.name},
         )
     )
-    # 1.38: sync to Argo CD (best-effort; failure only logged, CRUD stands)
-    app_reconciler.sync_app(db, app, "create")
+    # 1.38／PL1: sync to Argo CD (best-effort; failure only logged, CRUD stands).
+    # PL1: 只有 image 已是 ECR＋digest 才 sync；Docker Hub 參照等
+    # app_deploy_sync job Pass A mirror → Pass B sync（見 _sync_to_argo_allowed）。
+    if _sync_to_argo_allowed(app):
+        app_reconciler.sync_app(db, app, "create")
     return app
 
 
@@ -522,6 +539,103 @@ def restart_app(
     )
 
 
+# ---------- WORKPKG-PA1: 埠狀態（唯讀 kubectl；失敗 graceful 降級，不 5xx） ----------
+def _kubectl_port_status(namespace: str, resource_name: str) -> dict:
+    """kubectl 唯讀 Service／IngressRoute 狀態；任何失敗 → available=False。"""
+    import subprocess
+
+    out = {
+        "available": False,
+        "namespace": namespace,
+        "resource_name": resource_name,
+        "service": None,
+        "ingress_route": None,
+        "error": None,
+    }
+
+    def _get(kind: str):
+        proc = subprocess.run(
+            ["kubectl", "-n", namespace, "get", kind, resource_name, "-o", "json"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        if proc.returncode != 0:
+            return None
+        try:
+            return json.loads(proc.stdout)
+        except (ValueError, TypeError):
+            return None
+
+    try:
+        svc = _get("service")
+        ing = _get("ingressroutes.traefik.io")
+        if svc is not None:
+            out["service"] = {
+                "ports": [
+                    {
+                        "name": p.get("name"),
+                        "port": p.get("port"),
+                        "protocol": p.get("protocol"),
+                        "target_port": p.get("targetPort"),
+                    }
+                    for p in (svc.get("spec") or {}).get("ports") or []
+                ]
+            }
+        if ing is not None:
+            spec = ing.get("spec") or {}
+            out["ingress_route"] = {
+                "entry_points": spec.get("entryPoints") or [],
+                "routes": [
+                    {
+                        "match": r.get("match"),
+                        "services": [
+                            {"name": s.get("name"), "port": s.get("port")}
+                            for s in (r.get("services") or [])
+                        ],
+                    }
+                    for r in (spec.get("routes") or [])
+                ],
+            }
+        out["available"] = svc is not None or ing is not None
+        if not out["available"]:
+            out["error"] = "kubectl 读不到 Service／IngressRoute（未部署或无权限）"
+    except Exception as exc:  # noqa: BLE001 — kubectl 不存在／逾時等，唯讀查詢不擋請求
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+@router.get("/{app_id}/ports")
+def get_app_ports(app_id: str, principal: CurrentPrincipal, db: Session = Depends(get_db)):
+    """WORKPKG-PA1: 埠設定＋生效狀態（Service ports、IngressRoute 目標）。
+
+    設定來自 run_options.ports（權威）；生效狀態用 kubectl 唯讀读取，
+    任何失敗（無 kubectl／無集群／無权限）graceful 降級為 available=False。
+    """
+    tenant = _get_tenant_for(principal, db)
+    app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
+    if app is None:
+        raise HTTPException(status_code=404, detail="应用不存在")
+    run_options = app.run_options or {}
+    try:
+        resource_name = app_reconciler.application_name(tenant, app)
+        namespace = tenant.namespace or f"tenant-{tenant.id}"
+        effective = _kubectl_port_status(namespace, resource_name)
+    except Exception as exc:  # noqa: BLE001
+        effective = {
+            "available": False,
+            "service": None,
+            "ingress_route": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    return {
+        "app_id": app.id,
+        "configured": run_options.get("ports") or [],
+        "primary_port": run_options.get("primary_port"),
+        "effective": effective,
+    }
+
+
 @router.get("/{app_id}/events", response_model=list[AppEventOut])
 def list_app_events(
     app_id: str,
@@ -556,6 +670,88 @@ def list_app_events(
         )
         for row in reversed(rows)
     ]
+
+
+@router.get("/{app_id}/pods")
+def list_app_pods(
+    app_id: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    """DB1：列出此應用的 pods（GET /v1/apps/{id}/pods）。
+
+    真集群：沿用 ``app_pod_diagnostics``（phase／node／restarts／waiting
+    reason 摘要，best-effort）；mock backend 回空列表（骨架後端無集群可查）。
+    租戶範圍：app 必须属于当前租户，否则 404（与其他端点同语义）。
+    """
+    tenant = _get_tenant_for(principal, db)
+    app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
+    if app is None or app.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="应用不存在")
+    ops = k8s_app_ops.get_app_ops()
+    if not getattr(ops, "implements_real_ops", False):
+        return []
+    from app.services.k8s_exec_real import resolve_namespace
+
+    return ops.app_pod_diagnostics(app, resolve_namespace(app))
+
+
+@router.delete("/{app_id}/pods/{pod_name}")
+def delete_app_pod(
+    app_id: str,
+    pod_name: str,
+    principal: CurrentPrincipal,
+    db: Session = Depends(get_db),
+):
+    """DB1：後台直接刪除單一 pod（使用者清腳屍）。
+
+    - 租戶範圍：app 必须属于当前租户（找不到→404，与其他端点同语义）。
+    - Ownership：pod 必须属于此 app（``filter_app_pods`` 三段比对）；
+      找不到→404；跨租户 pod 天然不可达（namespace 按租户隔离）。
+    - 真集群：``kubectl delete pod --wait=false``（秒级返回）；
+      Deployment 管理的 pod 删除后由 controller 自动重建。
+    - mock backend：骨架回应（mock=true，不动集群）。
+    """
+    tenant = _get_tenant_for(principal, db)
+    app = db.query(App).filter(App.id == app_id, App.tenant_id == tenant.id).one_or_none()
+    if app is None or app.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="应用不存在")
+    ops = k8s_app_ops.get_app_ops()
+    if not getattr(ops, "implements_real_ops", False):
+        db.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                actor=principal.sub,
+                action="app.delete_pod",
+                target=app.id,
+                detail={"pod": pod_name, "mock": True},
+            )
+        )
+        db.commit()
+        return {"app_id": app.id, "pod": pod_name, "namespace": "", "deleted": True, "mock": True}
+    from app.services.k8s_exec_real import resolve_namespace
+
+    namespace = resolve_namespace(app)
+    try:
+        ops.delete_pod(app, namespace, pod_name)
+    except k8s_app_ops.PodNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except k8s_app_ops.AppOpsError as exc:
+        raise HTTPException(status_code=502, detail=f"刪除 pod 失败：{exc}") from exc
+    db.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor=principal.sub,
+            action="app.delete_pod",
+            target=app.id,
+            detail={"pod": pod_name, "namespace": namespace},
+        )
+    )
+    db.commit()
+    bus.publish(
+        Event(type="app.pod_deleted", tenant_id=tenant.id, payload={"app_id": app.id, "pod": pod_name})
+    )
+    return {"app_id": app.id, "pod": pod_name, "namespace": namespace, "deleted": True, "mock": False}
 
 
 @router.post("/{app_id}:run-job", response_model=JobRunOut, status_code=201)
@@ -813,9 +1009,31 @@ def update_app(
         raise HTTPException(status_code=403, detail=f"變更超出配額：{'、'.join(over)}")
 
     changed_fields = []
+    ports_diff = None
     if body.run_options is not None:
-        app.run_options = body.run_options.model_dump()
+        # WORKPKG-PA1: 先驗證 ports（422 附欄位路徑），再寫庫——不部分生效。
+        from app.services import port_validation
+
+        old_ro = dict(app.run_options or {})
+        old_ports = old_ro.get("ports") or []
+        try:
+            port_validation.validate_ports(
+                body.run_options.ports,
+                primary_port=body.run_options.primary_port,
+                plan_id=old_ro.get("plan"),
+                tenant_plan_id=tenant.plan_id,
+            )
+        except port_validation.PortValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "埠設定无效", "errors": exc.errors},
+            ) from exc
+        new_ro = body.run_options.model_dump()
+        app.run_options = new_ro
         changed_fields.append("run_options")
+        if port_validation.ports_differ(old_ports, new_ro.get("ports")):
+            changed_fields.append("ports")
+            ports_diff = {"before": old_ports, "after": new_ro.get("ports")}
     if body.replicas is not None:
         app.replicas = body.replicas
         changed_fields.append("replicas")
@@ -850,7 +1068,12 @@ def update_app(
             actor=principal.sub,
             action="app.update",
             target=app.id,
-            detail={"fields": changed_fields, "rebalance": bool(body.rebalance)},
+            detail={
+                "fields": changed_fields,
+                "rebalance": bool(body.rebalance),
+                # WORKPKG-PA1: ports 有變動時記錄新舊差異（同一筆 AuditLog，不新增筆數）
+                **({"ports": ports_diff} if ports_diff else {}),
+            },
         )
     )
     db.commit()
@@ -862,8 +1085,11 @@ def update_app(
             payload={"app_id": app.id, "name": app.name},
         )
     )
-    # 1.38: sync to Argo CD (best-effort; failure only logged, CRUD stands)
-    app_reconciler.sync_app(db, app, "update")
+    # 1.38／PL1: sync to Argo CD (best-effort; failure only logged, CRUD stands).
+    # PL1: 與 create 同闸門——未 mirror 就不送 update（AppUpdate 無 image 欄位，
+    # image 只能由 job mirror 後寫回；送出去只会被 VAP 拒）。
+    if _sync_to_argo_allowed(app):
+        app_reconciler.sync_app(db, app, "update")
     return app
 
 
@@ -896,3 +1122,35 @@ def delete_app(app_id: str, principal: CurrentPrincipal, db: Session = Depends(g
     db.commit()
     # 1.38: sync to Argo CD (best-effort; failure only logged, CRUD stands)
     app_reconciler.sync_app(db, app, "delete")
+
+    # PO1: 用户删 app → 强制清除该应用的全部 pod（含卡 Terminating 的残留）。
+    # best-effort：sync_app 已保证 Argo Application 删除；此处补一刀
+    # ``kubectl delete pod --force --grace-period=0``，确保 pod 不留残留。
+    # 失败不中断删除回应（204 已定），改写 audit 记录原因。
+    ops = k8s_app_ops.get_app_ops()
+    try:
+        from app.services.k8s_exec_real import resolve_namespace
+
+        namespace = resolve_namespace(app)
+        result = ops.force_delete_app_pods(app, namespace)
+        pods = result.get("deleted") or []
+        db.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                actor=principal.sub,
+                action="app.pods_force_cleaned",
+                target=app.id,
+                detail={"namespace": namespace, "count": len(pods), "pods": pods},
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort，任何失敗都只記 audit
+        db.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                actor=principal.sub,
+                action="app.pods_force_clean_failed",
+                target=app.id,
+                detail={"error": str(exc)[:500]},
+            )
+        )
+    db.commit()

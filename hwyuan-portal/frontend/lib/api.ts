@@ -12,6 +12,9 @@
  */
 
 import { getStoredToken } from './auth';
+// WORKPKG-PA3：連接埠型別（PortSpec／RunOptionPort）定義於 lib/port-policy.ts，此處轉出共用。
+import type { RunOptionPort } from './port-policy';
+export type { RunOptionPort };
 
 export const API_BASE: string = process.env.NEXT_PUBLIC_API_BASE ?? '';
 
@@ -20,6 +23,9 @@ export class ApiError extends Error {
     public status: number,
     public detail: string,
     public path: string,
+    /** WORKPKG-PA3：FastAPI 422 的欄位級錯誤（detail 為 [{loc, msg, type}] 時解析），
+     *  供「連接埠」儲存失敗時顯示欄位訊息。 */
+    public fields?: { loc: (string | number)[]; msg: string }[],
   ) {
     super(`API ${path} 失敗（HTTP ${status}）：${detail}`);
     this.name = 'ApiError';
@@ -39,7 +45,8 @@ export interface ApiApp {
   mode: 'service' | 'job' | 'interactive';
   status: BackendAppStatus;
   run_options: {
-    ports: number[];
+    /** WORKPKG-PA3：元素可能是舊 int（向下相容）或新 PortSpec dict（PA1 後端上線後）。 */
+    ports: RunOptionPort[];
     env: Record<string, string>;
     volumes: string[];
     command: string[] | null;
@@ -69,11 +76,16 @@ export interface HealthOut {
  *  15s 逾時後抛 ApiError(status=0)，呼叫端據此進入 error 態。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  /** WORKPKG-PN1：单次调用逾时上限（清理端点在大规模集群可能超过默认 15s）。 */
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<T> {
   const url = `${API_BASE}${path}`;
   // WORKPKG-BE1：AbortController 逾時；呼叫端自帶 signal 時兩者取其一先触发
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -96,14 +108,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     let detail = res.statusText;
+    let fields: { loc: (string | number)[]; msg: string }[] | undefined;
     try {
       const body = await res.json();
       if (typeof body?.detail === 'string') detail = body.detail;
-      else if (body?.detail) detail = JSON.stringify(body.detail);
+      else if (Array.isArray(body?.detail) && body.detail.every((d: unknown) => d && typeof d === 'object' && Array.isArray((d as { loc?: unknown }).loc) && typeof (d as { msg?: unknown }).msg === 'string')) {
+        // WORKPKG-PA3：FastAPI 驗證錯誤（422）→ 保留欄位級訊息。
+        const mapped = (body.detail as { loc: (string | number)[]; msg: string }[]).map((d) => ({ loc: d.loc, msg: d.msg }));
+        fields = mapped;
+        detail = mapped.map((f) => `${f.loc.join('.')}: ${f.msg}`).join('；');
+      } else if (body?.detail) detail = JSON.stringify(body.detail);
     } catch {
       /* 非 JSON 回應體，沿用 statusText */
     }
-    throw new ApiError(res.status, detail, path);
+    throw new ApiError(res.status, detail, path, fields);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -376,6 +394,58 @@ export function rebalance(
   });
 }
 
+// ---------- WORKPKG-PN1：殭屍／舊 Pod 清理（POST /v1/admin/cleanup） ----------
+
+/** 清理候選項（對應後端 CleanupCandidateOut）。 */
+export interface ApiCleanupCandidate {
+  ns: string;
+  name: string;
+  /** failed_pod | succeeded_pod | orphan_pod | stuck_terminating | failed_job */
+  reason: string;
+  /** 年龄（秒）。 */
+  age: number;
+  /** pod | job */
+  kind?: string;
+}
+
+/** 單筆刪除結果（對應後端 CleanupDeletedOut）。 */
+export interface ApiCleanupDeleted {
+  ns: string;
+  name: string;
+  reason: string;
+  kind?: string;
+  /** deleted | failed */
+  status: string;
+  error?: string | null;
+}
+
+export interface ApiCleanupResult {
+  dry_run: boolean;
+  candidates: ApiCleanupCandidate[];
+  /** dry_run=true 時為空 list。 */
+  deleted: ApiCleanupDeleted[];
+  /** 非致命錯誤（如 jobs 清單無權限、孤兒檢查跳過）。 */
+  errors?: string[];
+  audit_log_id?: string;
+}
+
+/** POST /v1/admin/cleanup — dry_run 預設 true（只列候選）；false 才實刪。
+ *  大集群時孤兒檢查可能超過預設 15s 逾時，此調用放宽为 60s。 */
+export function runCleanup(
+  dryRun: boolean,
+  token?: string,
+): Promise<ApiCleanupResult> {
+  return request<ApiCleanupResult>(
+    '/v1/admin/cleanup',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(authHeaders(token) ?? {}) },
+      body: JSON.stringify({ dry_run: dryRun }),
+    },
+    60_000,
+  );
+}
+
 // ---------- Catalog（backend/app/routers/catalog.py，公開） ----------
 
 /** Docker Hub 搜尋結果項（services/dockerhub.py _normalize 後的寬鬆型別）。 */
@@ -510,7 +580,8 @@ export interface AppCreatePayload {
   os?: 'linux' | 'windows';
   mode?: 'service' | 'job' | 'interactive';
   run_options?: {
-    ports?: number[];
+    /** WORKPKG-PA3：舊 int 或 PortSpec dict 混合（PATCH 整包覆寫 run_options）。 */
+    ports?: RunOptionPort[];
     env?: Record<string, string>;
     volumes?: string[];
     command?: string[] | null;
@@ -618,6 +689,33 @@ export interface PreviewOut {
 /** GET /v1/apps/{app_id}。 */
 export function fetchApp(appId: string, token?: string): Promise<ApiApp> {
   return request<ApiApp>(`/v1/apps/${encodeURIComponent(appId)}`, { headers: authHeaders(token) });
+}
+
+/** WORKPKG-PA3：GET /v1/apps/{app_id}/ports 的生效狀態（PA1 後端在建，型別先定義、
+ *  欄位採寬鬆可選；404／未部署時呼叫端應 gracefully 降級為「尚無生效狀態」）。 */
+export interface ApiAppPortsStatus {
+  /** 期望設定（run_options.ports 的原樣回傳，int 或 PortSpec）。 */
+  desired?: RunOptionPort[];
+  primary_port?: number | null;
+  /** Service 實際 ports（kubectl 讀取）。 */
+  service_ports?: { name?: string | null; port?: number; protocol?: string; target_port?: number | null }[];
+  /** IngressRoute 目標（HTTP 主埠指向）。 */
+  ingressroute?: { host?: string | null; port?: number | null; protocol?: string | null }[] | null;
+  /** 對外端點（階段 B 後才有值）。 */
+  external_endpoints?: { port?: number; protocol?: string; host?: string; public_port?: number | null }[];
+  /** 是否已同步生效（Argo CD synced 且無殘留）。 */
+  synced?: boolean;
+  /** 生效時間／備註（後端自定）。 */
+  updated_at?: string | null;
+  note?: string | null;
+  [key: string]: unknown;
+}
+
+/** GET /v1/apps/{app_id}/ports — 連接埠生效狀態（PA1）。 */
+export function fetchAppPorts(appId: string, token?: string): Promise<ApiAppPortsStatus> {
+  return request<ApiAppPortsStatus>(`/v1/apps/${encodeURIComponent(appId)}/ports`, {
+    headers: authHeaders(token),
+  });
 }
 
 /** POST /v1/apps — 建立應用。 */
@@ -747,6 +845,42 @@ export function restartApp(appId: string, token?: string): Promise<ApiAppRestart
     method: 'POST',
     headers: authHeaders(token),
   });
+}
+
+/** DB1：app pod 摘要列（GET /v1/apps/{id}/pods；后端 app_pod_diagnostics 映射）。 */
+export interface ApiAppPod {
+  name: string;
+  phase: string;
+  node?: string | null;
+  restarts?: number;
+  schedulable?: boolean;
+  schedule_reason?: string;
+  schedule_message?: string;
+  waiting_reason?: string;
+  waiting_message?: string;
+}
+
+/** DB1：列出此應用的 pods（真集群；mock 後端回空陣列）。 */
+export function listAppPods(appId: string, token?: string): Promise<ApiAppPod[]> {
+  return request<ApiAppPod[]>(`/v1/apps/${encodeURIComponent(appId)}/pods`, {
+    headers: authHeaders(token),
+  });
+}
+
+/** DB1：刪除單一 pod（Deployment 管理的 pod 刪除後會由 controller 自動重建）。 */
+export interface ApiAppPodDeleteResult {
+  app_id: string;
+  pod: string;
+  namespace: string;
+  deleted: boolean;
+  mock: boolean;
+}
+
+export function deleteAppPod(appId: string, podName: string, token?: string): Promise<ApiAppPodDeleteResult> {
+  return request<ApiAppPodDeleteResult>(
+    `/v1/apps/${encodeURIComponent(appId)}/pods/${encodeURIComponent(podName)}`,
+    { method: 'DELETE', headers: authHeaders(token) },
+  );
 }
 
 /** CH1：应用事件 history 列（后端 AuditLog 映射；事件区 seeding 用）。 */
@@ -2076,6 +2210,13 @@ export interface ApiDomain {
   txt_verified_at: string | null;
   cname_verified_at: string | null;
   certificate_ref: string | null;
+  /** PR6：ACM 憑證真實狀態（PENDING_VALIDATION/ISSUED/FAILED…）。 */
+  cert_status?: string | null;
+  /** PR6：尚未 SUCCESS 的 DNS validation CNAME（name/value），用戶需加到自己 DNS。 */
+  cert_validation_name?: string | null;
+  cert_validation_value?: string | null;
+  /** PR6：用戶應指向的 CNAME 目標（平台入口，P1-2）。 */
+  cname_target?: string;
   last_error: string | null;
   created_at: string;
 }

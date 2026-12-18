@@ -1,0 +1,16 @@
+# site-demo 入口層收編 gitops（PF1／WORKPKG-PF1，2026-12-18）。
+# 原為 2026-12-16 手動 apply（PU3R 判定漂移）；本目录由 ApplicationSet「platform」
+# 生成 Application platform-site-cloud（automated prune＋selfHeal）。
+# 管理範圍：cloud.hwyuan.uk／cloud.apps.hwyuan.uk 的 IngressRoute、rewrite middleware、
+# cert-manager Certificate（LE HTTP01）、nginx 自訂 conf（/architecture 補丁）。
+# 不管理：deploy/svc/cm hwyuan-site/cronjob（仍手動；cm hwyuan-site 每 5 分被
+# CronJob 改寫，若纳入 selfHeal 會與排程互相覆寫——見 docs/WORKPKG-PF1.md）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - middleware-site-status-rewrite.yaml
+  - ingressroute-web.yaml
+  - ingressroute-websecure.yaml
+  - ingressroute-cloud-apps.yaml
+  - certificate.yaml
+  - configmap-nginx.yaml

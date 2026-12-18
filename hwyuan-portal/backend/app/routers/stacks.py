@@ -35,7 +35,10 @@ from app.schemas import (
     StackUpdate,
 )
 from app.services import stack_deploy
-from app.services.compose_convert import convert_compose_advanced
+from app.services.compose_convert import (
+    convert_compose_advanced,
+    parse_service_volumes,
+)
 
 router = APIRouter(prefix="/v1/stacks", tags=["stacks"])
 # Separate router so the path is exactly /v1/stacks:convert (the prefixed
@@ -116,6 +119,9 @@ def convert_compose(
                 "command": spec.get("command") or None,
                 "env": {str(k): str(v) for k, v in env.items()},
                 "depends_on": spec.get("depends_on") or [],
+                # WORKPKG-PR5：服务层 volumes 挂载（named→persistent／host
+                # path、anonymous→emptyDir），与 convert-advanced 一致。
+                "volumes": parse_service_volumes(name, spec, body.get("volumes"))[0],
             }
         )
     volumes = []
@@ -420,6 +426,20 @@ def export_compose(
             entry["environment"] = svc["env"]
         if svc.get("depends_on"):
             entry["depends_on"] = svc["depends_on"]
+        # WORKPKG-PR5：导出 volumes 挂载（source:path[:ro]；anonymous→path），
+        # compose.yaml round-trip 不丢挂载。
+        if svc.get("volumes"):
+            mounts: list[str] = []
+            for v in svc["volumes"]:
+                if not isinstance(v, dict):
+                    continue
+                src = str(v.get("source") or "")
+                mount = f"{src}:{v.get('path')}" if src else str(v.get("path") or "")
+                if v.get("read_only"):
+                    mount += ":ro"
+                mounts.append(mount)
+            if mounts:
+                entry["volumes"] = mounts
         if svc.get("replicas", 1) > 1:
             entry["deploy"] = {"replicas": svc["replicas"]}
         services[svc["name"]] = entry

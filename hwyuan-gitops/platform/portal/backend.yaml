@@ -71,7 +71,20 @@ spec:
           # 同一條路→健康輪詢）推進 Stack pending→running／error；新增
           # GET /v1/stacks/{id}/deployments 供前端輪詢；lifespan 啟動時恢復非終態任務；
           # 892 tests 綠（+13 BZ7）。
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:872f112949ad669c099c7429086faee3e0fa20192fbe9106adc560ec52822a93
+          # DF1/DC1/DD1（2026-12-18）：image_mirror 錯誤摘要保留尾端＋抽 push error 行
+          # （_summarize_buildkit_failure，取代 [:300] 前端截断）；DD1 4 檔（k8s_app_ops
+          # app_workload_failure_reason／app_deploy_sync workload_failure／k8s_exec_real
+          # PodNotFoundError 訊息）；1054 tests 綠。
+          # WORKPKG-PR4（2026-12-18）：/v1/images/inspect ECR 支援根因修正——
+          # _ecr_basic_auth 對 boto3 authorizationToken（已是 base64("AWS:…")）
+          # 再編碼一次 → 双重编码 → ECR 401「Not Authorized」→ 部署精靈步驟 1
+          # 對 build 產出的 ECR 映像誤報「找不到映像」（USER-JOURNEY-5 P1-1）。
+          # 修正：boto3 token 先解碼再單次編碼；dockerconfigjson 挂载档名
+          # .dockerconfigjson／config.json 都試。tag pr4-20261218-r1，
+          # digest 取 ECR describe-images。實測：pb1-nginx digest ref inspect 成功。
+          # PX1（2026-12-18）：映像重建含 app.services/jobs.pod_cleanup（PN1）
+          # ＋admin /v1/admin/cleanup 端點；digest 见 ECR tag px1-20261218。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:0ed5818fc0c999a475a453397b730ea15a0abf6606db7ed7d9db84eb97f84079  # PY1: py1-20261218（PR1 狀態同步＋反饋／PR3 hard refresh／PR5 compose volumes／PR6 自訂網域：dns_resolver・domain_routing・domain_sync・dnspython）
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -79,6 +92,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            # WORKPKG-PR4：ECR 私有映像 inspect 凭据（ecr-pull secret，
+            # ecr-secret-refresh cronjob 每 6h 刷新）。挂载档名可能是
+            # .dockerconfigjson（secret key 名）——代码两个候选名都试。
+            - name: ecr-pull
+              mountPath: /docker-config
+              readOnly: true
           env:
             - name: APP_ENV
               value: "production"
@@ -214,6 +233,35 @@ spec:
               value: "15"
             - name: APP_IMAGE_MIRROR_ENABLED
               value: "true"
+            # WORKPKG-PR6（2026-12-18）：自訂網域全流程修復（USER-JOURNEY-6 P0/P1）。
+            # ① DNS_RESOLVER_BACKEND=system：注入真實 DNS resolver（dnspython，
+            #    nameserver 取 /etc/resolv.conf → 集群 CoreDNS），「驗證」不再
+            #    永遠回「DNS resolver 未設定（離線環境）」（P0-1）。
+            # ② CUSTOM_DOMAIN_CNAME_TARGET：用戶應 CNAME 指向的平台入口
+            #    （hwyuan-apps-nlb，listener 80/443；apex apps.hwyuan.uk 無
+            #    紀錄不能當目標）（P1-2）。
+            # ③ CERT_BACKEND=acm：真 ACM provisioner——回傳憑證真實狀態與
+            #    validation CNAME，ISSUED 才標 active（P1-3）。
+            # ④ DOMAIN_SYNC_ENABLED：背景執行緒對 active 網域同步 IngressRoute
+            #    ＋cert-manager Certificate，並清理孤兒網域綁定（P1-4/P1-5）。
+            - name: DNS_RESOLVER_BACKEND
+              value: "system"
+            - name: CUSTOM_DOMAIN_CNAME_TARGET
+              value: "hwyuan-apps-nlb-2afb41ee0a1b3723.elb.us-west-2.amazonaws.com"
+            - name: CERT_BACKEND
+              value: "acm"
+            - name: DOMAIN_SYNC_ENABLED
+              value: "true"
+            - name: DOMAIN_SYNC_INTERVAL_SECONDS
+              value: "30"
+            # WORKPKG-PR2：用量計量背景執行緒——metrics-server pod usage（或
+            # request×replicas 估算降级）→ upsert usage_records，讓
+            # GET /v1/usage/summary 有真資料（USER-JOURNEY-7 P1-1 全零問題）。
+            # 每 5 分鐘一輪、每小時一筆視窗記錄（同視窗冪等 upsert）。
+            - name: USAGE_METERING_ENABLED
+              value: "true"
+            - name: USAGE_METERING_INTERVAL_SECONDS
+              value: "300"
             - name: AWS_REGION
               value: "us-west-2"
           readinessProbe:
@@ -244,6 +292,10 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: backend-data
+        # WORKPKG-PR4：ecr-pull secret（dockerconfigjson，含 ECR host Basic auth）。
+        - name: ecr-pull
+          secret:
+            secretName: ecr-pull
 ---
 apiVersion: v1
 kind: Service

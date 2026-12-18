@@ -1,15 +1,19 @@
-{{- /* expose: http 且設定 hostname → Traefik IngressRoute（apiVersion traefik.io/v1alpha1）；
-       backendProtocol: https 或設定 timeouts 的埠 → 另建 ServersTransport 並引用（1.24） */ -}}
+{{- /* WORKPKG-PA4：每个 expose=http 埠一条 route——Host=<該埠 hostname>，未設定時
+       回落 .Values.hostname（相容舊單埠形態）；使用者一律走 443，Traefik 依網域名稱
+       轉到对应埠（<port>-<subdomain> 由 portal 產生，wildcard *.apps.hwyuan.uk 已蓋）。
+       expose=tls 埠由 ingressroute-tls.yaml 處理（SNI passthrough）；
+       expose=tcp/udp 埠不走 IngressRoute。
+       WORKPKG-1.24：埠设了 backendProtocol: https 或 timeouts（read/idle）時，
+       另建 ServersTransport 並引用（對後端 TLS／超時覆蓋）；未设或 http/h2c/grpc
+       → 使用預設 transport（不掛 serversTransport） */ -}}
 {{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) .Values.hostname }}
-{{- $httpPort := "" }}
-{{- $httpPortDef := dict }}
+{{- $httpPorts := list }}
 {{- range .Values.ports }}
 {{- if eq .expose "http" }}
-{{- $httpPort = .name }}
-{{- $httpPortDef = . }}
+{{- $httpPorts = append $httpPorts . }}
 {{- end }}
 {{- end }}
-{{- if $httpPort }}
+{{- if $httpPorts }}
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -22,14 +26,16 @@ spec:
     - {{ . }}
     {{- end }}
   routes:
-    - match: Host(`{{ $.Values.hostname }}`)
+    {{- range $httpPorts }}
+    - match: Host(`{{ .hostname | default $.Values.hostname }}`)
       kind: Rule
       services:
         - name: {{ $.Release.Name }}
-          port: {{ $httpPort }}
-          {{- if or (eq $httpPortDef.backendProtocol "https") $httpPortDef.timeouts }}
-          serversTransport: {{ printf "%s-%s" $.Release.Name $httpPort }}
+          port: {{ .name }}
+          {{- if or (eq .backendProtocol "https") .timeouts }}
+          serversTransport: {{ printf "%s-%s" $.Release.Name .name }}
           {{- end }}
+    {{- end }}
   {{- if .Values.ingressRoute.tls.secretName }}
   tls:
     secretName: {{ .Values.ingressRoute.tls.secretName }}

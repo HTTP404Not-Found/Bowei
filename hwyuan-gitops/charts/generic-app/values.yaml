@@ -24,16 +24,17 @@ restartPolicy: Always        # job／cronjob 为 OnFailure 或 Never
 stopSignal: ""               # 来自映像 StopSignal；K8s PodSpec 无对应栏位，仅记录于 values（见 STATUS.md）
 terminationGracePeriodSeconds: 30
 
-hostname: ""                 # mode: service 且 expose: http 时的 Host 规则
+hostname: ""                 # mode: service 且 expose: http 时的 Host 規則（PA4：route 优先用各埠 hostname，未设回落此值）
 
-# 多埠；expose: http|tcp|udp|none；没有 EXPOSE 的映像 ports 留空即可
+# 多埠；expose: http|tls|tcp|udp|none；没有 EXPOSE 的映像 ports 留空即可
 ports: []
 # 範例：
 # ports:
 #   - name: http
 #     containerPort: 80
 #     protocol: TCP          # TCP | UDP
-#     expose: http           # http | tcp | udp | none
+#     expose: http           # http | tls | tcp | udp | none（tls＝SNI passthrough，PA4）
+#     hostname: ""           # PA4：per-port 对外 hostname（主 http 埠＝<subdomain>、其余 http/tls 埠＝<port>-<subdomain>）；未设回落顶层 hostname
 #     backendProtocol: http  # http | https | h2c | grpc；https → 另建 ServersTransport CR（1.24）
 #     timeouts: { read: 60s, idle: 180s }   # → ServersTransport.forwardingTimeouts（readTimeout／idleConnTimeout）
 

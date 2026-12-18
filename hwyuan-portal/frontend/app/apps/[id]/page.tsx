@@ -9,6 +9,7 @@ import UsageCurve from '@/components/UsageCurve';
 import { LogViewer, TerminalPanel, type TermLine } from '@/components/Console';
 import { AppUrl, Empty, KV, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import { openSseStream, type SseMessage } from '@/lib/sse';
+import { eventTypeLabel, eventDetailText } from '@/lib/event-message';
 import {
   fetchApp,
   previewAppChange,
@@ -22,6 +23,8 @@ import {
   fetchAppEvents,
   restartApp,
   runJob,
+  listAppPods,
+  deleteAppPod,
   wsUrl,
   formatDollars,
   ApiError,
@@ -31,6 +34,7 @@ import {
   type PreviewOut,
   type QuotaCheck,
   type PlanLimits,
+  type ApiAppPod,
 } from '@/lib/api';
 
 /**
@@ -169,6 +173,48 @@ export default function AppDetailPage() {
   const id = params.id;
   const tab = searchParams.get('tab') ?? 'overview';
 
+  // DB1：Pods 列表＋刪除（真集群；mock 後端回空列表）
+  const [pods, setPods] = useState<ApiAppPod[]>([]);
+  const [podsError, setPodsError] = useState<string | null>(null);
+  const [podDeleting, setPodDeleting] = useState<string | null>(null);
+  const [podMsg, setPodMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadPods = useCallback(async () => {
+    try {
+      setPods(await listAppPods(id));
+      setPodsError(null);
+    } catch (e) {
+      setPodsError(e instanceof Error ? e.message : '無法載入 Pods。');
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void loadPods();
+  }, [loadPods]);
+
+  const handleDeletePod = useCallback(
+    async (podName: string) => {
+      if (
+        !window.confirm(
+          `确定要删除 pod「${podName}」？由 Deployment 管理的 pod 删除后会自动重建。`,
+        )
+      )
+        return;
+      setPodDeleting(podName);
+      setPodMsg(null);
+      try {
+        await deleteAppPod(id, podName);
+        setPodMsg({ ok: true, text: `已删除 ${podName}。` });
+        await loadPods();
+      } catch (e) {
+        setPodMsg({ ok: false, text: e instanceof Error ? `删除失败：${e.message}` : '删除 pod 失败。' });
+      } finally {
+        setPodDeleting(null);
+      }
+    },
+    [id, loadPods],
+  );
+
   const [apiApp, setApiApp] = useState<ApiApp | null>(null);
   const [source, setSource] = useState<'loading' | 'api' | 'unauthorized' | 'error' | 'notfound'>('loading');
   const [apiError, setApiError] = useState<string | null>(null);
@@ -189,6 +235,42 @@ export default function AppDetailPage() {
   // 事件串流（1.43d）
   const [events, setEvents] = useState<EventRow[]>([]);
   const [sseState, setSseState] = useState<'connecting' | 'open' | 'closed' | 'error'>('connecting');
+
+  // PR1（P1-2）：部署卡住／失敗時，在總覽頁直接顯示一句可讀原因提示
+  //（資料來源：最新的 app.deploy_stalled／app.status_error／app.image_unavailable
+  // 事件 detail，後端已帶中文 message，例「等待節點資源：CPU 不足」）。
+  const [stallHint, setStallHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (source !== 'api' || !apiApp) return;
+    if (apiApp.status !== 'creating' && apiApp.status !== 'error') {
+      setStallHint(null);
+      return;
+    }
+    let cancelled = false;
+    fetchAppEvents(id)
+      .then((rows) => {
+        if (cancelled) return;
+        const matches = rows.filter(
+          (r) =>
+            r.type === 'app.deploy_stalled' ||
+            r.type === 'app.status_error' ||
+            r.type === 'app.image_unavailable',
+        );
+        if (matches.length === 0) {
+          setStallHint(null);
+          return;
+        }
+        const sorted = [...matches].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+        setStallHint(eventDetailText(sorted[sorted.length - 1].detail) || null);
+      })
+      .catch(() => {
+        if (!cancelled) setStallHint(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, source, apiApp?.status]);
 
   // 用量聚合（1.43：CPU／記憶體實際用量；GET /v1/usage/summary?app_id=）
   const [usage, setUsage] = useState<ApiUsageApp | null>(null);
@@ -796,6 +878,13 @@ export default function AppDetailPage() {
 
       {restartMsg && <Notice tone={restartMsg.ok ? 'ok' : 'err'}>{restartMsg.text}</Notice>}
 
+      {stallHint && (
+        <Notice tone={app.status === 'error' ? 'err' : 'warn'} testId="deploy-stall-hint">
+          {app.status === 'error' ? '部署或執行失敗：' : '部署尚未完成：'}
+          {stallHint}
+        </Notice>
+      )}
+
       <nav className="tabs" aria-label="應用分頁">
         {TABS.map((t) => (
           <Link
@@ -843,6 +932,54 @@ export default function AppDetailPage() {
                 </button>
               </div>
               {jobMsg && <Notice tone={jobMsg.ok ? 'ok' : 'err'}>{jobMsg.text}</Notice>}
+            </div>
+
+            <div className="panel panel--line">
+              <h3>Pods</h3>
+              <p className="caption muted">
+                由 Deployment／ReplicaSet 管理的 pod 刪除後會由 controller 自動重建；刪除 pod
+                不影響應用設定。
+              </p>
+              {podsError && <Notice tone="err">{podsError}</Notice>}
+              {pods.length === 0 && !podsError && (
+                <p className="caption muted">目前没有 pod（或後端未连接真集群）。</p>
+              )}
+              {pods.length > 0 && (
+                <div className="table-scroll">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>名称</th>
+                        <th>状態</th>
+                        <th>節點</th>
+                        <th>重啟</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pods.map((p) => (
+                        <tr key={p.name}>
+                          <td className="mono">{p.name}</td>
+                          <td>{p.phase || '—'}</td>
+                          <td className="mono">{p.node ?? '—'}</td>
+                          <td className="num">{p.restarts ?? 0}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn--ghost"
+                              disabled={podDeleting === p.name}
+                              onClick={() => handleDeletePod(p.name)}
+                            >
+                              {podDeleting === p.name ? '刪除中…' : '刪除此 Pod'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {podMsg && <Notice tone={podMsg.ok ? 'ok' : 'err'}>{podMsg.text}</Notice>}
             </div>
           </div>
 
@@ -1093,8 +1230,8 @@ export default function AppDetailPage() {
                     {events.map((ev) => (
                       <tr key={ev.id}>
                         <td className="nowrap tnum">{fmtDate(ev.time) === '—' ? '' : fmtDate(ev.time)}</td>
-                        <td className="mono">{ev.type}</td>
-                        <td className="muted mono">{ev.detail}</td>
+                        <td className="mono" title={ev.type}>{eventTypeLabel(ev.type)}</td>
+                        <td className="muted" title={ev.detail}>{eventDetailText(ev.detail)}</td>
                       </tr>
                     ))}
                   </tbody>

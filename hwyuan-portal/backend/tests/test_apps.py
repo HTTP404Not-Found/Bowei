@@ -117,3 +117,139 @@ def test_audit_log_written(client, tenant, db_session):
     logs = db_session.query(AuditLog).filter(AuditLog.action == "app.create").all()
     assert len(logs) == 1
     assert logs[0].tenant_id == tenant.id
+
+
+# ---------- WORKPKG-PA1: PATCH ports 驗證 + GET /ports ----------
+def _app_id(client):
+    return client.get("/v1/apps", headers=HDRS).json()[0]["id"]
+
+
+def test_patch_ports_valid_dict_spec(client, tenant):
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={
+            "run_options": {
+                "ports": [
+                    {"containerPort": 8080, "expose": "http"},
+                    {"containerPort": 9000, "expose": "none"},
+                ]
+            }
+        },
+        headers=HDRS,
+    )
+    assert resp.status_code == 200, resp.text
+    ports = resp.json()["run_options"]["ports"]
+    assert ports[0]["containerPort"] == 8080
+    assert ports[0]["port"] == 8080  # template_ports 读 port key
+    assert ports[0]["protocol"] == "TCP"
+    assert ports[0]["expose"] == "http"
+    assert ports[1]["containerPort"] == 9000
+    assert ports[1]["expose"] == "none"
+
+
+def test_patch_ports_legacy_int_still_works(client, tenant):
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": [80, 3000]}},
+        headers=HDRS,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["run_options"]["ports"] == [80, 3000]
+
+
+def test_patch_ports_invalid_range_422_not_applied(client, tenant):
+    _create_app(client)
+    app_id = _app_id(client)
+    resp = client.patch(
+        f"/v1/apps/{app_id}", json={"run_options": {"ports": [99999]}}, headers=HDRS
+    )
+    assert resp.status_code == 422
+    assert any("container_port" in e["path"] for e in resp.json()["detail"]["errors"])
+    # 不部分生效：DB 仍是舊值
+    assert (
+        client.get(f"/v1/apps/{app_id}", headers=HDRS).json()["run_options"]["ports"] == [80]
+    )
+
+
+def test_patch_ports_duplicate_422(client, tenant):
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": [80, 80]}},
+        headers=HDRS,
+    )
+    assert resp.status_code == 422
+    assert any(
+        e["path"] == "run_options.ports[1]" for e in resp.json()["detail"]["errors"]
+    )
+
+
+def test_patch_ports_two_http_422(client, tenant):
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={
+            "run_options": {
+                "ports": [
+                    {"containerPort": 8080, "expose": "http"},
+                    {"containerPort": 9000, "expose": "http"},
+                ]
+            }
+        },
+        headers=HDRS,
+    )
+    assert resp.status_code == 422
+
+
+def test_patch_ports_ssh_as_http_422(client, tenant):
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": [{"containerPort": 22, "expose": "http"}]}},
+        headers=HDRS,
+    )
+    assert resp.status_code == 422
+
+
+def test_patch_ports_over_external_quota_422(client, tenant):
+    # 默认方案 shared-mini → max_external_ports=0：expose=tcp 超額
+    _create_app(client)
+    resp = client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": [{"containerPort": 9000, "expose": "tcp"}]}},
+        headers=HDRS,
+    )
+    assert resp.status_code == 422
+    assert any(
+        "超過方案上限" in e["message"] for e in resp.json()["detail"]["errors"]
+    )
+
+
+def test_patch_ports_audit_records_diff(client, tenant, db_session):
+    from app.models import AuditLog
+
+    _create_app(client)
+    client.patch(
+        f"/v1/apps/{_app_id(client)}",
+        json={"run_options": {"ports": [{"containerPort": 8080, "expose": "http"}]}},
+        headers=HDRS,
+    )
+    log = db_session.query(AuditLog).filter(AuditLog.action == "app.update").first()
+    assert log is not None
+    assert "ports" in log.detail["fields"]
+    assert log.detail["ports"]["before"] == [80]
+    assert log.detail["ports"]["after"][0]["containerPort"] == 8080
+
+
+def test_get_app_ports_graceful_without_cluster(client, tenant):
+    _create_app(client)
+    resp = client.get(f"/v1/apps/{_app_id(client)}/ports", headers=HDRS)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["configured"] == [80]
+    assert body["primary_port"] is None
+    # 測試環境無集群 → graceful（不 5xx）
+    assert body["effective"]["available"] is False
+    assert body["effective"]["error"]

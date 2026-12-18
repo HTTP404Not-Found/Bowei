@@ -46,6 +46,11 @@ async def lifespan(application: FastAPI):
     # Skeleton: create tables directly. Production uses Alembic
     # migrations (alembic/ directory, task 1.31 DoD).
     Base.metadata.create_all(bind=engine)
+    # WORKPKG-PR6：既有 DB 冪等補欄位（create_all 不會 ALTER 既有表；
+    # production 為 PVC 上的 SQLite，P1-3 新欄位靠這步補上）。
+    from app.db import ensure_schema
+
+    ensure_schema()
     # Task 1.39（工作包 JL）：ROUTE53_BACKEND=boto3 時注入真 Route 53
     # client（IAM role／AWS_PROFILE，不寫金鑰）；預設維持 in-memory。
     from app.services.route53_boto import apply_route53_backend
@@ -61,6 +66,13 @@ async def lifespan(application: FastAPI):
     from app.services.certs_boto import apply_cert_backend
 
     apply_cert_backend()
+    # WORKPKG-PR6 P0-1：DNS_RESOLVER_BACKEND=system/public 時注入真實 DNS
+    # resolver（dnspython，TXT/CNAME 所有權驗證）；預設不注入（維持離線
+    # 骨架行為：「驗證」回「DNS resolver 未設定」）。
+    from app.services.dns_resolver import apply_dns_resolver_backend
+
+    dns_backend = apply_dns_resolver_backend()
+    logger.info("PR6: DNS resolver backend=%s", dns_backend)
     # 工作包 RP（限定 email 註冊）：COGNITO_ADMIN_BACKEND=boto3 時注入真
     # cognito-idp admin client（供 POST /v1/admin/invites）；預設維持 in-memory。
     from app.services.cognito_admin import apply_cognito_admin_backend
@@ -93,6 +105,18 @@ async def lifespan(application: FastAPI):
     from app.jobs.app_deploy_sync import start_background_scheduler as start_app_deploy_sync
 
     app_deploy_stop_event = start_app_deploy_sync()
+    # WORKPKG-PR2：USAGE_METERING_ENABLED=true 時啟動用量計量背景執行緒
+    # （metrics-server pod usage／request×replicas 估算 → upsert usage_records），
+    # 讓 GET /v1/usage/summary 有真資料（USER-JOURNEY-7 P1-1 全零問題）。
+    # 預設（未設定）不啟動，不影響現有測試。
+    from app.jobs.usage_meter import start_background_scheduler as start_usage_meter
+
+    usage_meter_stop_event = start_usage_meter()
+    # WORKPKG-PR6：DOMAIN_SYNC_ENABLED=true 時啟動自訂網域路由同步＋孤兒
+    # 清理背景執行緒（P1-4/P1-5）；預設（未設定）不啟動，不影響現有測試。
+    from app.jobs.domain_sync import start_background_scheduler as start_domain_sync
+
+    domain_sync_stop_event = start_domain_sync()
     # 工作包 BZ7：啟動時把非終態 stack 部署任務重新入列（crash recovery；
     # 部署為冪等 apply，重跑收斂到相同狀態）。
     from app.services import stack_deploy
@@ -110,6 +134,10 @@ async def lifespan(application: FastAPI):
         node_sync_stop_event.set()
     if app_deploy_stop_event is not None:
         app_deploy_stop_event.set()
+    if usage_meter_stop_event is not None:
+        usage_meter_stop_event.set()
+    if domain_sync_stop_event is not None:
+        domain_sync_stop_event.set()
     # 工作包 MK：shutdown 時釋放真實 k8s exec client 的連線池
     # （K8S_EXEC_BACKEND 預設 mock 時為 no-op）。
     from app.services.k8s_exec import aclose_exec_client

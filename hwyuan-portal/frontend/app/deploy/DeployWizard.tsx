@@ -34,7 +34,9 @@ import {
   type AppUpdatePayload,
   type DispatchDecision,
 } from '@/lib/api';
-import { exposedPortNumbers, selectPrimaryPort } from '@/lib/port-policy';
+import { exposedPortNumbers, validatePortSpecs, type PortSpec } from '@/lib/port-policy';
+// WORKPKG-PA3：共用連接埠編輯器（與 /apps/[id]「連接埠」區塊同一元件）。
+import PortEditor, { initialSpecsFromExposed } from '@/components/PortEditor';
 
 /**
  * 部署精靈（五步）：
@@ -167,6 +169,11 @@ export default function DeployWizard() {
   const [imageInspectError, setImageInspectError] = useState<string | null>(null);
   // WORKPKG-BQ1: 主埠（通用規則預選：HTTP 候選優先、不取 SSH；步驟 1 可改）。
   const [primaryPort, setPrimaryPort] = useState<number | null>(null);
+  // WORKPKG-PA3：PortEditor 完整的 port 清單（受控 state）。portsCustomized＝使用者
+  // 手動改過連接埠 → 以 PortSpec dict 格式送出（PA1 後端契約）；否則維持 BQ1 的
+  // int[] 舊格式（向下相容現行後端，不回歸既有部署行為）。
+  const [portSpecs, setPortSpecs] = useState<PortSpec[]>([]);
+  const [portsCustomized, setPortsCustomized] = useState(false);
 
   // 私有 registry 憑證清單（GET /v1/registries；best-effort，失敗時下拉僅「無」）
   const [registries, setRegistries] = useState<ApiRegistry[]>([]);
@@ -428,7 +435,12 @@ export default function DeployWizard() {
       const result = await inspectImage(image);
       setImageInspect(result);
       // WORKPKG-BQ1: 主埠以通用規則預選（HTTP 候選優先、不取 SSH），步驟 1 可改。
-      setPrimaryPort(selectPrimaryPort(exposedPortNumbers(result.exposed_ports)));
+      // WORKPKG-PA3：同时初始化完整 PortSpec 清單（主埠→http、其餘僅叢集內），
+      // 由 PortEditor 編輯；未改动时仍走 BQ1 旧格式。
+      const seeded = initialSpecsFromExposed(result.exposed_ports);
+      setPortSpecs(seeded.ports);
+      setPrimaryPort(seeded.primaryPort);
+      setPortsCustomized(false);
       // WORKPKG-CW1: 純 shell 映像（entrypoint/cmd 只是 bash/sh）→ 自動打開
       // 「保持終端」開關（等同 docker run -it），避免常駐部署立刻 exit 0 導致
       // CrashLoopBackOff；步骤 1／2 顯示提示，使用者可手動關閉。
@@ -439,6 +451,8 @@ export default function DeployWizard() {
     } catch (e) {
       setImageInspect(null);
       setPrimaryPort(null);
+      setPortSpecs([]);
+      setPortsCustomized(false);
       // WORKPKG-BP1：404＝「找不到映像或需登入」（不存在／私有／錯 tag），後端 detail
       // 已是完整說明（含引用與原因），直接显示；401＝平台需登入；其餘＝e.message。
       setImageInspectError(
@@ -552,7 +566,20 @@ export default function DeployWizard() {
     // WORKPKG-BQ1: ports 權威為 image config ExposedPorts（步驟 1 inspect）；
     // 無法解析时才用 docker run -p 解析結果。主埠＝通用規則預選（使用者可改）。
     const inspectPorts = imageInspect ? exposedPortNumbers(imageInspect.exposed_ports) : [];
-    const finalPorts = inspectPorts.length ? inspectPorts : parsed?.ports ?? [];
+    const legacyPorts = inspectPorts.length ? inspectPorts : parsed?.ports ?? [];
+    // WORKPKG-PA3：使用者在 PortEditor 自訂過連接埠 → 以 PortSpec dict 格式送出
+    // （PA1 後端契約；後端未落地時會 422，訊息顯示於 submitError）；否則維持 BQ1
+    // int[] 舊格式。送出前即時驗證，有錯誤就擋下（PortEditor 內已同步顯示）。
+    const portIssues = portsCustomized
+      ? validatePortSpecs(portSpecs, primaryPort, { maxExternalPorts: planDetail?.max_external_ports ?? null })
+      : [];
+    if (portIssues.length > 0) {
+      setSubmitting(false);
+      setSubmitError(`連接埠設定有误：${portIssues.map((i) => i.message).join('；')}`);
+      return;
+    }
+    const sentPorts: (number | PortSpec)[] =
+      portsCustomized && portSpecs.length > 0 ? portSpecs : legacyPorts;
     try {
       const created = await createApp({
         name: appName || rawImage,
@@ -569,7 +596,7 @@ export default function DeployWizard() {
         // WORKPKG-BQ1: ports 權威為 image config ExposedPorts（步驟 1 inspect）；
         // 主埠随通用規則預選送出（後端驗證：须在 finalPorts 內且非 SSH，否則忽略）。
         run_options: {
-          ports: finalPorts,
+          ports: sentPorts,
           env: parsed?.env ?? {},
           volumes: parsed?.volumes ?? [],
           command: parsed && parsed.command.length > 0 ? parsed.command : null,
@@ -578,7 +605,10 @@ export default function DeployWizard() {
           stdin: keepTerminal && mode === 'service',
           tty: keepTerminal && mode === 'service',
           primary_port:
-            primaryPort != null && finalPorts.includes(primaryPort) ? primaryPort : null,
+            primaryPort != null &&
+            sentPorts.some((p) => (typeof p === 'number' ? p === primaryPort : p.container_port === primaryPort))
+              ? primaryPort
+              : null,
         },
         // 工作包 JE／1.37a：讓後端權威解析＋派送決策（host 參數自動改派專屬節點；
         // 決策被拒絕時後端回 422，錯誤顯示於 submitError）
@@ -793,25 +823,33 @@ export default function DeployWizard() {
                     ],
                     [
                       '連接埠',
-                      exposed.length ? (
-                        <div key="ports" className="stack--tight">
-                          <div className="row">
-                            {exposed.map(({ key, port }) => (
-                              <label key={key} className="check">
-                                <input type="radio" name="primaryPort" checked={primaryPort === port} onChange={() => setPrimaryPort(port)} />
-                                <span className="mono">{key}</span>
-                              </label>
-                            ))}
-                          </div>
-                          {primaryPort == null ? (
-                            <span className="text-down caption">這個映像只開放 SSH，常駐服務需要一個 HTTP 連接埠。</span>
-                          ) : (
-                            <span className="field__hint">網址會連到選中的連接埠。</span>
-                          )}
-                        </div>
-                      ) : (
-                        <span key="np" className="muted">映像沒有宣告連接埠。需要對外的話，到「進階」用 docker run -p 指定。</span>
-                      ),
+                      // WORKPKG-PA3：BQ1 的單選 radio 換成共用 PortEditor（表格：容器埠／
+                      // 協定／對外型態／主埠單選＋即時驗證）。映像沒宣告埠時使用者仍可
+                      // 手動新增；CV1「無預設映像」與空映像守衛不動、不預填任何值。
+                      <div key="ports" className="stack--tight">
+                        <PortEditor
+                          ports={portSpecs}
+                          primaryPort={primaryPort}
+                          onChange={(nextPorts, nextPrimary) => {
+                            setPortSpecs(nextPorts);
+                            setPrimaryPort(nextPrimary);
+                            setPortsCustomized(true);
+                          }}
+                          maxExternalPorts={planDetail?.max_external_ports ?? null}
+                          suggestions={exposed.map((e) => e.port)}
+                          // WORKPKG-PA4：每列顯示生成的对外網址＋複製按鈕（命名前
+                          // hostPreview 带 app/username 佔位，與步驟總覽網址預覽同源）。
+                          subdomain={hostPreview}
+                        />
+                        {exposed.length === 0 && portSpecs.length === 0 && (
+                          <span className="muted caption">映像沒有宣告連接埠。可在上表手動新增，或到「進階」用 docker run -p 指定。</span>
+                        )}
+                        {primaryPort == null ? (
+                          <span className="text-down caption">這個映像只開放 SSH，常駐服務需要一個 HTTP 連接埠。</span>
+                        ) : (
+                          <span className="field__hint">網址會連到選中的 HTTP 主埠。</span>
+                        )}
+                      </div>,
                     ],
                     ['資料目錄', Object.keys(imageInspect.volumes ?? {}).length ? <span key="v" className="mono">{Object.keys(imageInspect.volumes).join('、')}</span> : '無'],
                     ['健康檢查', imageInspect.healthcheck ? '映像有設定，平台會沿用' : '映像沒有設定'],

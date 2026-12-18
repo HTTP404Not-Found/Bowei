@@ -116,6 +116,35 @@ def build_manifests(spec: AppSpec, tls_cert: str = DEFAULT_TLS_CERT) -> list[dic
     if command:
         container["command"] = [str(c) for c in command]
 
+    # WORKPKG-PR5：compose volumes → Pod emptyDir volumes/volumeMounts。
+    # direct 路徑没有 StatefulSet/PVC 编排：persistent volume 以 DeployError
+    # fail-loud（指向 kubectl backend），绝不静默丢；emptyDir 直接渲染
+    # （卷名沿 chart generic-app.volName 惯例：小寫、``_``/``/``→``-``、
+    # 去首尾 ``-``）。
+    pod_volumes: list[dict[str, Any]] = []
+    volume_mounts: list[dict[str, Any]] = []
+    for i, v in enumerate(values.get("volumes") or []):
+        if not isinstance(v, dict):
+            continue
+        if str(v.get("type") or "emptyDir") == "persistent":
+            raise DeployError(
+                "direct backend 不支援 persistent volume（PVC/StatefulSet）；"
+                "請改用 ARGOCD_BACKEND=kubectl（chart generic-app 渲染 "
+                "volumeClaimTemplates）或將卷改為 emptyDir"
+            )
+        raw_name = str(v.get("name") or "") or str(v.get("path") or f"vol-{i}")
+        vname = (
+            raw_name.lower().replace("_", "-").replace("/", "-").strip("-")
+            or f"vol-{i}"
+        )
+        pod_volumes.append({"name": vname, "emptyDir": {}})
+        mount: dict[str, Any] = {"name": vname, "mountPath": str(v.get("path") or "")}
+        if v.get("readOnly"):
+            mount["readOnly"] = True
+        volume_mounts.append(mount)
+    if volume_mounts:
+        container["volumeMounts"] = volume_mounts
+
     pod_labels = {
         APP_ID_LABEL: str(app_id),
         APP_NAME_LABEL: spec.name,
@@ -145,6 +174,7 @@ def build_manifests(spec: AppSpec, tls_cert: str = DEFAULT_TLS_CERT) -> list[dic
                     "runtimeClassName": "kata",
                     "imagePullSecrets": [{"name": "ecr-pull"}],
                     "containers": [container],
+                    **({"volumes": pod_volumes} if pod_volumes else {}),
                 },
             },
         },

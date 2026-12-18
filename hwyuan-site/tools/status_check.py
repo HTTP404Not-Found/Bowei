@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """status_check.py — 陽春狀態頁健康檢查（WORKPKG-LA，任務 2.25）。
 
-讀取 docs/FINAL-URLS.md 所列端點（5 個網域端點＋5 節點 ×4 NodePort＋2 個
-LB DNS 直連，共 27 項；WORKPKG-MP 註記由 23 項擴為 27 項），逐一探測
-HTTP 狀態碼與延遲，産生：
+讀取 docs/FINAL-URLS.md 所列端點（5 個網域端點＋6 節點 ×4 NodePort＋2 個
+LB DNS 直連，共 31 項；WORKPKG-MP 註記由 23 項擴為 27 項，WORKPKG-PF1 因
+節點增至 6 台再擴為 31 項），逐一探測 HTTP 狀態碼與延遲，產生：
   1. 終端表格（stdout）
   2. JSON 結果檔（--json-out）
   3. 獨立 HTML 狀態報告頁（--html-out，內嵌樣式、不依賴 site.css）
@@ -12,8 +12,10 @@ HTTP 狀態碼與延遲，産生：
   - 只用 Python 標準庫，無外部依賴、無任何金鑰。
   - 「預期狀態碼」來自 docs/FINAL-URLS.md 的量測結論（例如 console /api/ 的 308、
     admin 的 302、NLB 直連的 404 均為如設計行為）；實際代碼符合預期即判 🟢。
+  - expect_down 端點（WORKPKG-BZ4 後外部 NodePort 已封鎖）不可達時標
+    「⚪ 如設計（不對外）」，不計入健康數（WORKPKG-PF1 誠實化）。
   - 與 FINAL-URLS.md 量測方式一致：curl 等價的 connect/max timeout；此處以
-    urllib 實現（--connect-timeout 5、--max-time 15），TLS 驗證默认关闭
+    urllib 實現（--connect-timeout 5、--max-time 15），TLS 驗證預設關閉
     （對應 FINAL-URLS 的 curl -sk；Lab 環境憑證可能變動）。
   - 唯讀探測：不寫入 repo 既有檔案、不動叢集、不做任何對外變更動作。
 
@@ -43,8 +45,9 @@ CONNECT_TIMEOUT = 5
 MAX_TIME = 15
 
 # ---------------------------------------------------------------------------
-# 27 個端點（來源：docs/FINAL-URLS.md §2–§4 與 WORKPKG-MP 註記；節點公網 IP
-# 2026-12-17 更新（WORKPKG-BB1；BB3、BV1 於 Lab 重啟後再更新備援值）。公網 IP 權威值為 `aws ec2 describe-instances`
+# 31 個端點（來源：docs/FINAL-URLS.md §2–§4 與 WORKPKG-MP 註記；節點公網 IP
+# 2026-12-18 更新（WORKPKG-PF1：加入 hwyuan-worker-kvm-2，共 6 節點；其餘 5 筆
+# 與 WORKPKG-BB1／CM2 权威值一致）。公網 IP 權威值為 `aws ec2 describe-instances`
 # 的 Name tag → PublicIpAddress 對應；本工具預設會動態查詢 AWS（resolve_nodes），
 # 查不到（無 CLI／無憑證／逾時／結果不全）才退回下方硬編碼 _NODES_FALLBACK，
 # 避免 Lab 重啟重新指派 IP 後狀態頁全紅。
@@ -52,14 +55,16 @@ MAX_TIME = 15
 # group：端點分組，對應 FINAL-URLS.md 章節。
 # ---------------------------------------------------------------------------
 
-# 硬編碼備援（2026-12-18 02:25 Lab 重啟後，以 `aws ec2 describe-instances`
-# 權威更新，WORKPKG-CM2；僅在動態查詢失敗時使用）：
+# 硬編碼備援（2026-12-18 WORKPKG-PF1 更新：加入 worker-kvm-2（35.90.107.92，
+# m8i.large，2026-12-17 加入叢集）；其餘 5 筆經 `aws ec2 describe-instances`
+# 核對仍為权威值（WORKPKG-CM2）；僅在動態查詢失敗時使用）：
 _NODES_FALLBACK = [
     ("control", "44.255.78.177"),
     ("worker-1", "34.210.13.1"),
     ("worker-2", "35.165.176.222"),
     ("worker-3", "184.36.72.83"),
     ("worker-kvm", "44.243.71.111"),
+    ("worker-kvm-2", "35.90.107.92"),
 ]
 
 AWS_REGION = os.environ.get("STATUS_AWS_REGION", "us-west-2")
@@ -116,10 +121,10 @@ ENDPOINTS: list[dict] = [
     {"id": 3,  "name": "admin",               "url": "https://admin.hwyuan.uk/",
      "group": "網域端點", "expected": (302,), "note": "導向 Cognito OAuth，如設計"},
     {"id": 4,  "name": "whoami.apps (HTTPS)", "url": "https://whoami.apps.hwyuan.uk/",
-     "group": "網域端點", "expected": (200,), "note": "NLB 应用路由"},
+     "group": "網域端點", "expected": (200,), "note": "NLB 應用路由"},
     {"id": 5,  "name": "whoami.apps (HTTP)",  "url": "http://whoami.apps.hwyuan.uk/",
      "group": "網域端點", "expected": (301,), "note": "HTTP→HTTPS 轉址，如設計"},
-    # §3 NodePort（5 節點 ×4 連接埠＝20 組，WORKPKG-MP 起；公網 IP 見 _NODES）
+    # §3 NodePort（6 節點 ×4 連接埠＝24 組，WORKPKG-MP 起；公網 IP 見 _NODES）
     # §4 負載平衡器 DNS 直連（#22–#23）
     {"id": 22, "name": "ALB DNS 直連",
      "url": "https://hwyuan-console-alb-696415712.us-west-2.elb.amazonaws.com/",
@@ -143,13 +148,15 @@ for _node_name, _ip in _NODES:
             "expected": (200,),
             # WORKPKG-BZ4（2026-12-17 19:35）已 revoke 節點 SG 之 0.0.0.0/0→30080/30081/
             # 30082/30090 inbound（安全收緊，詳見 docs/WORKPKG-BZ4.md 與 lab/DEPLOY_STATE.md）：
-            # 外部探測「不可達」為如設計，不得再計為 Outage（WORKPKG-CL1 調整）。
+            # 外部探測「不可達」為如設計（不對外），不得計為 Outage、亦不得計入
+            # 健康數（WORKPKG-CL1 調整；WORKPKG-PF1 誠實化：改標 ⚪ 如設計（不對外））。
             "expect_down": True,
-            "note": f"{_ip}（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計）",
+            "note": f"{_ip}（BZ4 後 SG 已封鎖外部 NodePort，不可達為如設計、不對外）",
         })
 
 STATE_OK = "🟢 健康"
 STATE_EXPECTED = "🟢 如設計"
+STATE_BY_DESIGN = "⚪ 如設計（不對外）"  # WORKPKG-PF1：expect_down 不可達，不計入健康
 STATE_DEGRADED = "🟡 反應但非預期"
 STATE_DOWN = "🔴 不可達"
 
@@ -166,7 +173,7 @@ def probe(ep: dict) -> dict:
     ctx.verify_mode = ssl.CERT_NONE  # 對應 FINAL-URLS 之 curl -sk
     t0 = time.monotonic()
     try:
-        # 不跟隨 redirect：用 self-signed、无 redirect 的 opener
+        # 不跟隨 redirect：用 self-signed、無 redirect 的 opener
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
@@ -181,10 +188,11 @@ def probe(ep: dict) -> dict:
     result["time_ms"] = round((time.monotonic() - t0) * 1000)
     code = result["status_code"]
     if code is None:
-        # expect_down（WORKPKG-BZ4 安全收緊後外部 NodePort 被封鎖）：不可達為如設計
+        # expect_down（WORKPKG-BZ4 安全收緊後外部 NodePort 被封鎖）：不可達為
+        # 如設計（不對外）——WORKPKG-PF1 起獨立標記，不再混入 🟢 如設計
         if ep.get("expect_down"):
-            result["state"] = STATE_EXPECTED
-        # 否則维持 STATE_DOWN
+            result["state"] = STATE_BY_DESIGN
+        # 否則維持 STATE_DOWN
     elif code in ep["expected"]:
         result["state"] = STATE_EXPECTED if code != 200 else STATE_OK
     else:
@@ -201,19 +209,23 @@ def summarize(results: list[dict]) -> dict:
     n = len(results)
     down = sum(1 for r in results if r["state"] == STATE_DOWN)
     degraded = sum(1 for r in results if r["state"] == STATE_DEGRADED)
-    ok = n - down - degraded
+    by_design = sum(1 for r in results if r["state"] == STATE_BY_DESIGN)
+    expected = sum(1 for r in results if r["state"] == STATE_EXPECTED)
+    ok = n - down - degraded - by_design - expected
     if down > 0:
         overall = "🔴 Outage（有端點不可達）"
     elif degraded > 0:
         overall = "🟡 Degraded（可達但狀態非預期）"
     else:
-        overall = "🟢 Operational（全數健康或如設計）"
-    return {"total": n, "ok": ok, "degraded": degraded, "down": down, "overall": overall}
+        overall = "🟢 Operational（對外端點全數健康或如設計）"
+    return {"total": n, "ok": ok, "expected": expected, "by_design": by_design,
+            "degraded": degraded, "down": down, "overall": overall}
 
 
 def render_text(results: list[dict], summary: dict, ts: str) -> str:
     lines = [f"hwyuan Cloud 端點健康檢查 — {ts}",
              f"總結：{summary['overall']}（{summary['total']} 端點：健康 {summary['ok']}、"
+             f"如設計 {summary['expected']}、不對外 {summary['by_design']}、"
              f"非預期 {summary['degraded']}、不可達 {summary['down']}）", ""]
     hdr = f"{'#':>3}  {'狀態':<10} {'代碼':>4} {'ms':>6}  {'端點':<34} {'URL'}"
     lines.append(hdr)
@@ -231,6 +243,7 @@ def render_text(results: list[dict], summary: dict, ts: str) -> str:
 
 _STATE_CLASS = {
     STATE_OK: "st-ok", STATE_EXPECTED: "st-ok",
+    STATE_BY_DESIGN: "st-bydesign",
     STATE_DEGRADED: "st-degraded", STATE_DOWN: "st-down",
 }
 
@@ -245,7 +258,7 @@ def render_html(results: list[dict], summary: dict, ts: str,
     """渲染獨立 HTML 報告頁。
 
     footer_note（WORKPKG-SC 新增，可選的）：提供時取代頁尾第一句預設的
-    「本報告為静态快照（非即時監控）。」，供 CronJob 每 5 分鐘自動更新的
+    「本報告為靜態快照（非即時監控）。」，供 CronJob 每 5 分鐘自動更新的
     報告頁標明動態來源；不提供時行為與舊版完全相同。
     """
     rows = []
@@ -261,7 +274,7 @@ def render_html(results: list[dict], summary: dict, ts: str,
             f"<td class=\"{cls}\">{html.escape(r['state'])}</td>"
             f"<td>{code}</td><td>{r['time_ms'] if r['time_ms'] is not None else '—'} ms</td>"
             f"<td>{html.escape(r['note'])}{('<br><small class=\"err\">'+err+'</small>') if err else ''}</td></tr>")
-    footer_lead = footer_note if footer_note else "本報告為静态快照（非即時監控）。"
+    footer_lead = footer_note if footer_note else "本報告為靜態快照（非即時監控）。"
     doc = f"""<!DOCTYPE html>
 <html lang="zh-Hant-TW">
 <head>
@@ -273,15 +286,15 @@ def render_html(results: list[dict], summary: dict, ts: str,
 </head>
 <body>
 <h1>端點健康報告（陽春狀態頁）</h1>
-<p class="meta">量測時間：{ts}｜來源端點清單：docs/FINAL-URLS.md（{len(results)} 個）｜産生工具：hwyuan-site/tools/status_check.py（WORKPKG-LA，任務 2.25）</p>
-<p class="overall">總結：{html.escape(summary['overall'])}　（健康 {summary['ok']}／非預期 {summary['degraded']}／不可達 {summary['down']}，共 {summary['total']}）</p>
+<p class="meta">量測時間：{ts}｜來源端點清單：docs/FINAL-URLS.md（{len(results)} 個）｜產生工具：hwyuan-site/tools/status_check.py（WORKPKG-LA，任務 2.25）</p>
+<p class="overall">總結：{html.escape(summary['overall'])} （健康 {summary['ok']}／如設計 {summary['expected']}／不對外 {summary['by_design']}／非預期 {summary['degraded']}／不可達 {summary['down']}，共 {summary['total']}）</p>
 <table>
 <thead><tr><th>#</th><th>分組</th><th>端點</th><th>URL</th><th>狀態</th><th>HTTP</th><th>延遲</th><th>備註</th></tr></thead>
 <tbody>
 {chr(10).join(rows)}
 </tbody>
 </table>
-<footer>{footer_lead}量測方式：urllib GET、不跟隨轉址、connect timeout 5s／max 15s、TLS 驗證关闭（對應 FINAL-URLS.md 之 curl -sk）。NodePort 公網 IP 預設由 <code>resolve_nodes()</code> 動態查詢 AWS（查不到才用硬編碼備援）；Lab 重啟後如仍有變動，請更新本工具之 _NODES_FALLBACK 清單。</footer>
+<footer>{footer_lead}量測方式：urllib GET、不跟隨轉址、connect timeout 5s／max 15s、TLS 驗證關閉（對應 FINAL-URLS.md 之 curl -sk）。NodePort 公網 IP 預設由 <code>resolve_nodes()</code> 動態查詢 AWS（查不到才用硬編碼備援）；Lab 重啟後如仍有變動，請更新本工具之 _NODES_FALLBACK 清單。</footer>
 </body>
 </html>
 """
@@ -289,7 +302,7 @@ def render_html(results: list[dict], summary: dict, ts: str,
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="FINAL-URLS 23 端點健康檢查（WORKPKG-LA）")
+    ap = argparse.ArgumentParser(description="FINAL-URLS 端點健康檢查（WORKPKG-LA）")
     ap.add_argument("--json-out", help="JSON 結果檔路徑")
     ap.add_argument("--html-out", help="HTML 報告頁路徑")
     ap.add_argument("--workers", type=int, default=8)
@@ -311,6 +324,7 @@ def main(argv=None) -> int:
         print(f"HTML 已寫入：{args.html_out}")
 
     # exit code：全健康/如設計=0；有 non-expected 但可達=1；有不可達=2
+    # （WORKPKG-PF1：如設計（不對外）不影響 exit code）
     if summary["down"] > 0:
         return 2
     if summary["degraded"] > 0:

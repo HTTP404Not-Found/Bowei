@@ -57,8 +57,9 @@ rules:
   # WORKPKG-V3（UA10-B3）：cluster→DB 節點同步讀實際用量
   # （kubectl top nodes → metrics.k8s.io；失敗時 node_sync 服務 graceful
   # degradation，用量保留舊值，不影響同步主流程）。
+  # WORKPKG-PR2：＋pods——usage_meter 讀 cluster-wide pod metrics 計量。
   - apiGroups: ["metrics.k8s.io"]
-    resources: ["nodes"]
+    resources: ["nodes", "pods"]
     verbs: ["get", "list"]
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]

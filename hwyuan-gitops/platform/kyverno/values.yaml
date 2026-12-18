@@ -7,12 +7,36 @@
 #   與 cleanup／reports 相同）；集群現況（BF 直接 patch）為完全清空 nodeSelector，
 #   在全 linux 集群上調度等價。下次 sync 會對 admission／background 各做一次滚动更新，無功能影響。
 admissionController:
-  replicas: 2
+  replicas: 2  # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）— 騰 CPU 給租戶 Kata pod（manifests.yaml 已同步写入）
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-restriction.kubernetes.io/kvm
+              operator: DoesNotExist
 backgroundController:
-  replicas: 1
+  replicas: 1  # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）— 騰 CPU 給租戶 Kata pod（manifests.yaml 已同步写入）
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-restriction.kubernetes.io/kvm
+              operator: DoesNotExist
 reportsController:
-  replicas: 1
+  replicas: 1  # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）— 騰 CPU 給租戶 Kata pod（manifests.yaml 已同步写入）
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-restriction.kubernetes.io/kvm
+              operator: DoesNotExist
 webhookController: {}
 cleanupController:
-  enabled: true
+  enabled: true  # WORKPKG-PT1（2026-12-18）：避開 KVM 節點（kvm=true）— 騰 CPU 給租戶 Kata pod（manifests.yaml 已同步写入）
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-restriction.kubernetes.io/kvm
+              operator: DoesNotExist
 failurePolicy: Fail

@@ -1,0 +1,21 @@
+# 收編既有手動資源（2026-12-16 apply，PU3R P3）。spec 與 live 一致：
+# cloud.apps.hwyuan.uk 走 websecure，TLS 憑證為既有 wildcard *.apps.hwyuan.uk
+# （secret apps-hwyuan-uk-tls，由 test-app/whoami IR 挂載；本 IR 無 tls 區塊，
+# 憑證經 SNI 比對提供——live 驗證有效，維持原狀）。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hwyuan-site-cloud-apps
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`cloud.apps.hwyuan.uk`)
+      services:
+        - name: hwyuan-site
+          port: 80

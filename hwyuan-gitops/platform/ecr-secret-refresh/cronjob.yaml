@@ -1,11 +1,59 @@
-# ecr-secret-refresh：每 6 小時自動刷新 hwyuan-portal/ecr-pull secret
+# ecr-secret-refresh：每 6 小時自動刷新 ECR dockerconfigjson secret
+# 【WORKPKG-DF1 2026-12-18／DC1】刷新的 secret 從 1 個扩到 2 個：
+#   - hwyuan-portal/ecr-pull      （原有；pod 拉取用）
+#   - build-system/ecr-push-auth  （新增；buildkitd 推送用，DOCKER_CONFIG 挂载）
+# 【WORKPKG-PR3 2026-12-18】再扩到「所有租戶 namespace」（DF1 §4 缺口 2）：
+#   - 列舉全部 t-* ns，逐一刷其 ecr-pull（不存在則建立）。
+#   根因：租戶 ns 的 ecr-pull 原本无人刷新 → token 12h 過期後所有「新拉取」
+#   的租户映像全失敗（ImagePullBackOff；既有 pod 只靠節點映像快取僥倖存）。
+#   DF1 已手動刷 9 個 t-* ns 緩解，本 change 系統性收編（含未来新租户 ns，
+#   无需逐 ns 补 RBAC）。新增 ClusterRole／ClusterRoleBinding：namespaces
+#   get/list（列舉）＋ secrets get/create/update/patch（写各 ns）。
+#   安全邊界：SA 僅绑定本 cronjob；寫入目標由腳本逻辑限定（t-*＋上列 2 個）。
+# 根因（DC1）：ECR get-login-password token 效期 12h，但全集群只有本 cronjob，
+#   且原本只刷 ecr-pull → ecr-push-auth 只能手動刷 → 每 >12h 必然 buildkit
+#   push denied: token expired（2026-12-17 19:43Z 起 53 筆，三個 app image_unavailable）。
+# RBAC：build-system ns 加 Role＋RoleBinding，subject＝hwyuan-portal ns 的
+#   ServiceAccount ecr-secret-refresh（跨 ns RoleBinding 為標準做法）。
 # AWS 憑証來源：節點 LabRole（IMDS），不嵌入任何金鑰。
-# 套用：kubectl apply -f cronjob.yaml
+# 驗證：kubectl kustomize platform/ecr-secret-refresh/
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ecr-secret-refresh
   namespace: hwyuan-portal
+---
+# 【WORKPKG-PR3】列舉 t-* ns＋写各 ns secret：ClusterRole（ns 動的、数量会增，
+# 逐 ns Role 會漏新租户；ClusterRole 一次到位）。原有 hwyuan-portal／build-system
+# 的 ns 级 Role＋RoleBinding 保留（行为不变，ClusterRoleBinding 为其超集）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ecr-secret-refresh
+  labels:
+    hwyuan.uk/workpkg: PR3
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ecr-secret-refresh
+  labels:
+    hwyuan.uk/workpkg: PR3
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ecr-secret-refresh
+subjects:
+  - kind: ServiceAccount
+    name: ecr-secret-refresh
+    namespace: hwyuan-portal
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -22,6 +70,31 @@ kind: RoleBinding
 metadata:
   name: ecr-secret-refresh
   namespace: hwyuan-portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ecr-secret-refresh
+subjects:
+  - kind: ServiceAccount
+    name: ecr-secret-refresh
+    namespace: hwyuan-portal
+---
+# 【DF1／DC1】build-system ns：讓同一個 SA 可以 PATCH/POST ecr-push-auth。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ecr-secret-refresh
+  namespace: build-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ecr-secret-refresh
+  namespace: build-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -69,30 +142,75 @@ spec:
               command: ["/bin/bash", "-c"]
               args:
                 - |
-                  set -euo pipefail
+                  set -uo pipefail
                   SERVER="175827184138.dkr.ecr.us-west-2.amazonaws.com"
-                  NS="hwyuan-portal"
-                  API="https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets/ecr-pull"
+                  # 一次 get-login-password，同一 token 刷兩個 secret（同一 ECR 帳號）。
                   TOKEN=$(aws ecr get-login-password --region us-west-2)
+                  if [ -z "$TOKEN" ]; then
+                    echo "FAIL: aws ecr get-login-password 回傳空 token"
+                    exit 1
+                  fi
                   AUTH=$(printf 'AWS:%s' "$TOKEN" | base64 -w0)
                   CFG=$(printf '{"auths":{"%s":{"username":"AWS","password":"%s","auth":"%s"}}}' "$SERVER" "$TOKEN" "$AUTH")
                   B64=$(printf '%s' "$CFG" | base64 -w0)
                   TOK=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-                  CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X PATCH \
-                    -H "Authorization: Bearer $TOK" \
-                    -H 'Content-Type: application/strategic-merge-patch+json' \
-                    -d "{\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
-                    "$API")
-                  if [ "$CODE" = "404" ]; then
-                    CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X POST \
+                  # 【DF1／DC1】逐個 (namespace/secret) 刷新；任一失敗記帳但續刷其他，
+                  #   結尾以非 0 exit 讓 CronJob 标记 failed（backoffLimit 重試）。
+                  # 【WORKPKG-PR3】刷目標重構為函数；新增列舉 t-* 租戶 ns（見下方）。
+                  FAIL=0
+                  refresh_secret() {
+                    # $1=namespace $2=secret 名；成功回 0、失敗回 1（呼叫端記帳、續刷）
+                    local NS="$1" SECRET="$2" API CODE
+                    API="https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets/${SECRET}"
+                    CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X PATCH \
                       -H "Authorization: Bearer $TOK" \
-                      -H 'Content-Type: application/json' \
-                      -d "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"ecr-pull\",\"namespace\":\"${NS}\"},\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
-                      "https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets")
+                      -H 'Content-Type: application/strategic-merge-patch+json' \
+                      -d "{\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
+                      "$API")
+                    if [ "$CODE" = "404" ]; then
+                      CODE=$(curl -sk -o /tmp/resp -w '%{http_code}' -X POST \
+                        -H "Authorization: Bearer $TOK" \
+                        -H 'Content-Type: application/json' \
+                        -d "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"${SECRET}\",\"namespace\":\"${NS}\"},\"type\":\"kubernetes.io/dockerconfigjson\",\"data\":{\".dockerconfigjson\":\"$B64\"}}" \
+                        "https://kubernetes.default.svc/api/v1/namespaces/${NS}/secrets")
+                    fi
+                    if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
+                      echo "FAIL: ${NS}/${SECRET} k8s api returned $CODE"
+                      cat /tmp/resp
+                      return 1
+                    fi
+                    echo "OK: ${NS}/${SECRET} refreshed (http $CODE) at $(date -u +%FT%TZ)"
+                    return 0
+                  }
+                  # 固定目標（DF1／DC1：portal 拉取凭證＋buildkitd 推送凭證）
+                  for NS_SECRET in "hwyuan-portal/ecr-pull" "build-system/ecr-push-auth"; do
+                    refresh_secret "${NS_SECRET%%/*}" "${NS_SECRET##*/}" || FAIL=1
+                  done
+                  # 【WORKPKG-PR3】租戶 ns：列舉所有 t-* ns，逐一刷其 ecr-pull
+                  #   （404 則建立）。根因（DF1 §4 缺口 2）：租戶 ns ecr-pull 不在
+                  #   刷新範圍 → token 12h 過期後租户「新拉取」映像全失敗；DF1 已
+                  #   手動刷 9 個 t-* ns 緩解，此為系統性收編（新租户 ns 自动涵盖，
+                  #   无需逐 ns 补 RBAC——ClusterRole 見檔首）。
+                  #   limit=500 對現集群規模（~30 ns）綽綽有餘；若未来超过需分頁
+                  #   （观察項）。'"name":\s*"t-…"' 容忍 compact／缩进两种 JSON 格式，
+                  #   只命中 metadata.name（labels/finalizers/managedFields 無此鍵型）。
+                  NS_CODE=$(curl -sk -o /tmp/ns_resp -w '%{http_code}' \
+                    -H "Authorization: Bearer $TOK" \
+                    "https://kubernetes.default.svc/api/v1/namespaces?limit=500")
+                  if [ "$NS_CODE" != "200" ]; then
+                    echo "FAIL: list namespaces returned $NS_CODE (RBAC 未生效？)"
+                    cat /tmp/ns_resp
+                    FAIL=1
+                  else
+                    TENANT_NS=$(grep -oE '"name":[[:space:]]*"t-[^"]*"' /tmp/ns_resp \
+                      | sed -e 's/^"name":[[:space:]]*"//' -e 's/"$//' | sort -u)
+                    if [ -z "$TENANT_NS" ]; then
+                      echo "WARN: 找不到任何 t-* namespace（租户刷新跳过；API 回 200）"
+                    else
+                      echo "tenant namespaces: $(echo "$TENANT_NS" | tr '\n' ' ')"
+                      for NS in $TENANT_NS; do
+                        refresh_secret "$NS" "ecr-pull" || FAIL=1
+                      done
+                    fi
                   fi
-                  if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
-                    echo "FAIL: k8s api returned $CODE"
-                    cat /tmp/resp
-                    exit 1
-                  fi
-                  echo "OK: ecr-pull secret refreshed (http $CODE) at $(date -u +%FT%TZ)"
+                  exit $FAIL

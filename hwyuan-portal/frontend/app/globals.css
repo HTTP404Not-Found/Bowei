@@ -1071,6 +1071,21 @@ a.tabs__tab { text-decoration: none; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(0.4rem); } to { opacity: 1; transform: none; } }
 
+/* ---------- WORKPKG-PA3：連接埠編輯器 ---------- */
+.port-editor__table input[type="number"],
+.port-editor__table select { width: auto; min-width: 5.5rem; }
+.port-editor__row-issue { color: var(--down); font-size: var(--step-caption); margin: 0.2rem 0 0; }
+.port-editor__row-hint { color: var(--muted); font-size: var(--step-caption); margin: 0.2rem 0 0; }
+/* WORKPKG-PA4：每列对外網址＋複製按鈕 */
+.port-editor__endpoint { display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.port-editor__url { font-size: var(--step-caption); word-break: break-all; }
+.port-editor__empty { margin: 0 0 0.5rem; }
+.port-editor__toolbar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.5rem; }
+.port-editor__meta { color: var(--muted); font-size: var(--step-caption); }
+.port-editor__issues { margin-top: 0.75rem; }
+.port-editor__issues ul { margin: 0; padding-left: 1.2rem; }
+.ports-status__endpoints { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+
 /* ---------- 窄螢幕 ---------- */
 @media (max-width: 960px) {
   .split { grid-template-columns: minmax(0, 1fr); }

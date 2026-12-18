@@ -125,10 +125,14 @@
             "type": "string",
             "enum": [
               "http",
+              "tls",
               "tcp",
               "udp",
               "none"
             ]
+          },
+          "hostname": {
+            "type": "string"
           },
           "backendProtocol": {
             "type": "string",

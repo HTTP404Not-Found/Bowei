@@ -35,65 +35,225 @@
     <section class="pagehead" aria-labelledby="page-title">
       <div class="wrap">
         <h1 id="page-title">服務狀態</h1>
-        <p class="pagehead__lead">本頁的元件清單為靜態示範，僅呈現平台 components 的名稱與示意狀態，不會即時更新，所有項目一律標註【靜態示範】。下方「示範入口」為 2026-12-16 實際量測結果（來源：<code>docs/FINAL-URLS.md</code>），公網 IP 以 <code>aws ec2 describe-instances</code> 為準，Lab 重設後會變動。</p>
+        <p class="pagehead__lead">本頁為<strong>動態狀態頁</strong>：叢集內的 CronJob <code>hwyuan-status-check</code> 每 5 分鐘執行 <code>tools/status_check.py</code>，探測 31 個端點（清單來源：<code>docs/FINAL-URLS.md</code>），結果由服務器端渲染後直接寫入本頁，無 JavaScript、無外部資源。</p>
+        <p class="pagehead__note"><span class="dot" aria-hidden="true"></span>🟢 Operational（對外端點全數健康或如設計）｜最近檢查：2026-12-18 05:46:34 UTC+08:00｜健康 2／如設計 5／不對外 24／非預期 0／不可達 0（共 31）｜機器可讀：<a href="/status-report.json">/status-report.json</a>｜報告頁：<a href="/status-report.html">/status-report.html</a></p>
       </div>
     </section>
-
-    <section class="plain" aria-labelledby="status-list-title">
+    <section class="plain" aria-labelledby="grp-0">
       <div class="wrap">
-        <h2 id="status-list-title">元件狀態【靜態示範】</h2>
+        <h2 id="grp-0">網域端點</h2>
         <ul class="services">
-          <li>
-            <span class="services__name">RKE2</span>
-            <span class="services__url services__url--internal">RKE2 cluster，5 個節點（含 1 台 Kata／KVM 驗證節點）</span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>正常（5 節點全 Ready）【靜態示範】</span>
-          </li>
           <li>
             <span class="services__name">console</span>
-            <span class="services__url services__url--internal">console.hwyuan.uk，入口網站</span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>正常【靜態示範】</span>
+            <span class="services__url">https://console.hwyuan.uk/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 健康｜HTTP 200｜117 ms｜ALB 入口網站</span>
           </li>
           <li>
-            <span class="services__name">web</span>
-            <span class="services__url services__url--internal">hwyuan-site 介紹網站（本頁）</span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>正常【靜態示範】</span>
+            <span class="services__name">console /api/</span>
+            <span class="services__url">https://console.hwyuan.uk/api/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 如設計｜HTTP 308｜111 ms｜308 導向 /api（無尾斜線），如設計</span>
           </li>
           <li>
-            <span class="services__name">api</span>
-            <span class="services__url services__url--internal">平台 API，供入口網站與部署流程呼叫</span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>正常【靜態示範】</span>
+            <span class="services__name">admin</span>
+            <span class="services__url">https://admin.hwyuan.uk/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 如設計｜HTTP 302｜182 ms｜導向 Cognito OAuth，如設計</span>
+          </li>
+          <li>
+            <span class="services__name">whoami.apps (HTTPS)</span>
+            <span class="services__url">https://whoami.apps.hwyuan.uk/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 健康｜HTTP 200｜153 ms｜NLB 應用路由</span>
+          </li>
+          <li>
+            <span class="services__name">whoami.apps (HTTP)</span>
+            <span class="services__url">http://whoami.apps.hwyuan.uk/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 如設計｜HTTP 301｜55 ms｜HTTP→HTTPS 轉址，如設計</span>
           </li>
         </ul>
-        <p class="pagehead__note">狀態燈只是示意，不代表任何監控系統的即時資料。</p>
       </div>
     </section>
-
-    <section class="plain" aria-labelledby="demo-entry-title">
+    <section class="plain" aria-labelledby="grp-1">
       <div class="wrap">
-        <h2 id="demo-entry-title">示範入口（2026-12-16 實測）</h2>
+        <h2 id="grp-1">LB 直連</h2>
         <ul class="services">
           <li>
-            <span class="services__name">入口網站</span>
-            <span class="services__url"><a href="https://console.hwyuan.uk/">https://console.hwyuan.uk/</a></span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>HTTP 200</span>
+            <span class="services__name">ALB DNS 直連</span>
+            <span class="services__url">https://hwyuan-console-alb-696415712.us-west-2.elb.amazonaws.com/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 如設計｜HTTP 403｜81 ms｜ALB 預設 rule（priority 100）為 fixed-response 403：無匹配 Host 的直連 被阻擋，如設計（WORKPKG-BB1 2026-12-17 核實，見 lab/ALB-AUTH-TEST2.md）；經 console.hwyuan.uk 網域名存取為 200（見 #1）</span>
           </li>
           <li>
-            <span class="services__name">營運後台</span>
-            <span class="services__url"><a href="https://admin.hwyuan.uk/">https://admin.hwyuan.uk/</a></span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>HTTP 302 → Cognito 登入（如設計）</span>
-          </li>
-          <li>
-            <span class="services__name">租戶應用範例</span>
-            <span class="services__url"><a href="https://whoami.apps.hwyuan.uk/">https://whoami.apps.hwyuan.uk/</a></span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>HTTP 200</span>
-          </li>
-          <li>
-            <span class="services__name">本介紹網站（Lab 替代部署）</span>
-            <span class="services__url services__url--internal">RKE2 <code>site-demo</code> namespace，NodePort 30082；5 個節點公網 IP 的 <code>/</code>、<code>/architecture.html</code>、<code>/status.html</code> 與靜態資源全 HTTP 200</span>
-            <span class="services__state"><span class="dot" aria-hidden="true"></span>HTTP 200（5 節點）</span>
+            <span class="services__name">NLB DNS 直連</span>
+            <span class="services__url">https://hwyuan-apps-nlb-2afb41ee0a1b3723.elb.us-west-2.amazonaws.com/</span>
+            <span class="services__state"><span class="dot" aria-hidden="true"></span>🟢 如設計｜HTTP 404｜72 ms｜404 為無 SNI/Host 匹配之預設回應，如設計（經網域名存取為 200）</span>
           </li>
         </ul>
-        <p class="pagehead__note">量測方式：<code>curl -sk -o /dev/null -w "%{http_code}"</code>（2026-12-16 15:20–15:28 CST，Lab 恢復後重測）。完整端點總表見 repo 內 <code>docs/FINAL-URLS.md</code>；正式 CloudFront＋S3 發布（1.65）尚未執行，本網站目前以 RKE2 NodePort 作為可 demo 的替代路徑。</p>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-2">
+      <div class="wrap">
+        <h2 id="grp-2">NodePort／control</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://44.255.78.177:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15046 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://44.255.78.177:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15022 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://44.255.78.177:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15019 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://44.255.78.177:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15024 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-3">
+      <div class="wrap">
+        <h2 id="grp-3">NodePort／worker-1</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://34.210.13.1:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15020 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://34.210.13.1:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15019 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://34.210.13.1:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15020 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://34.210.13.1:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15016 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-4">
+      <div class="wrap">
+        <h2 id="grp-4">NodePort／worker-2</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://35.165.176.222:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15019 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://35.165.176.222:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15016 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://35.165.176.222:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://35.165.176.222:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15019 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-5">
+      <div class="wrap">
+        <h2 id="grp-5">NodePort／worker-3</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://184.36.72.83:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://184.36.72.83:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15039 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://184.36.72.83:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15018 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://184.36.72.83:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-6">
+      <div class="wrap">
+        <h2 id="grp-6">NodePort／worker-kvm</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://44.243.71.111:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15013 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://44.243.71.111:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://44.243.71.111:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15009 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://44.243.71.111:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="grp-7">
+      <div class="wrap">
+        <h2 id="grp-7">NodePort／worker-kvm-2</h2>
+        <ul class="services">
+          <li>
+            <span class="services__name">NodePort 30080</span>
+            <span class="services__url">http://35.90.107.92:30080/（demo/nginx）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15011 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30081</span>
+            <span class="services__url">http://35.90.107.92:30081/（demo/whoami）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15014 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30082</span>
+            <span class="services__url">http://35.90.107.92:30082/（site-demo/hwyuan-site）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15016 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+          <li>
+            <span class="services__name">NodePort 30090</span>
+            <span class="services__url">http://35.90.107.92:30090/（hwyuan-portal/frontend）</span>
+            <span class="services__state"><span class="dot dot--muted" aria-hidden="true"></span>⚪ 如設計（不對外）｜HTTP ERR｜15017 ms｜錯誤：URLError: &lt;urlopen error timed out&gt;</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <section class="plain" aria-labelledby="about-title">
+      <div class="wrap">
+        <h2 id="about-title">關於本頁</h2>
+        <p class="pagehead__note">量測方式：urllib GET、不跟隨轉址、connect timeout 5s／max 15s、TLS 驗證關閉（對應 <code>docs/FINAL-URLS.md</code> 之 <code>curl -sk</code>）。NodePort 公網 IP 預設由 <code>resolve_nodes()</code> 動態查詢 AWS（查不到才用 <code>_NODES_FALLBACK</code> 硬編碼備援）；Lab 重啟後如仍有變動，請更新 <code>tools/status_check.py</code> 之備援清單。本頁由 CronJob 自動更新（WORKPKG-SC）；repo 內 <code>site/status.html</code> 為靜態設計基準。</p>
       </div>
     </section>
   </main>

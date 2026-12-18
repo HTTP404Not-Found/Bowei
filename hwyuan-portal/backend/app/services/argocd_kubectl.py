@@ -11,6 +11,9 @@ operators/app-reconciler ``k8s_client.py`` 的範式）。
 - ``apply``             → ``kubectl apply -f -``（Application manifest 經 stdin；
                           kubectl apply 為冪等 upsert，create/update 語意相同）
 - ``delete``            → ``kubectl delete application.argoproj.io/<name> -n <ns> --ignore-not-found``
+- apply 後主動硬刷新（WORKPKG-PR3）→ ``kubectl annotate`` 先移除再設定
+  ``argocd.argoproj.io/refresh=hard``（消除 repo-server 旧 chart 快取算繪新
+  Application 的時序窗口，見 ``hard_refresh``）
 
 Manifest 慣例（漂移比對的 source of truth）：
 - Application 名 = ``AppSpec.name``（portal 慣例 ``<tenant>--<app>``）。
@@ -50,6 +53,13 @@ MANAGED_LABEL_VALUE = "app-reconciler"
 APP_SPEC_ANNOTATION = "hwyuan.uk/app-spec"
 TASK_ANNOTATION = "hwyuan.uk/task"
 DESTINATION_SERVER = "https://kubernetes.default.svc"
+
+# WORKPKG-PR3（DF1 §4 缺口 1）：ArgoCD 硬刷新觸發 annotation。chart 更新推送後
+# repo-server 可能以旧 revision 快取算繪新 Application → helm template 對旧
+# schema 失敗 → ComparisonError；設此 annotation 為 hard 会让 controller 做一
+# 次绕过快取的硬刷新（v2.13 處理後自動移除 annotation，故每次 apply 重設可再觸發）。
+REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
+HARD_REFRESH_VALUE = "hard"
 
 # WORKPKG-BO1：TLS／imagePullSecret／entrypoint 默认值（env 可覆盖；显式设空值＝
 # 停用该参数）。与 direct_deploy.DEFAULT_TLS_CERT 及 BD1 手動修正的集群實態一致。
@@ -193,22 +203,95 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
             f"無法確定 HTTP 主埠：ports {int_ports} 全部是 SSH 埠（22），"
             "請指定 run_options.primary_port 或調整映像曝露埠"
         )
+    # WORKPKG-PA2：dict port 的 ``protocol`` 下傳到 chart（舊寫死 TCP → UDP 無法生效；
+    # Service／NetworkPolicy／containerPort 的 protocol 全部來自此參數）。名稱規則
+    # 穩定：HTTP 主埠＝``http``、其餘＝``port-<n>-<proto>``（如 ``port-22-tcp``、
+    # ``port-53-udp``）——dict 未填 name 時不再一律預設 ``http``（多個未命名埠會
+    # 同名衝突，Service port name 必須唯一）；显式 name 照用，撞名時加數字後綴。
+    used_names: set[str] = set()
+
+    def unique_name(base: str) -> str:
+        name = base
+        n = 2
+        while name in used_names:
+            name = f"{base}-{n}"
+            n += 1
+        used_names.add(name)
+        return name
+
+    # WORKPKG-PA4：per-port 对外 hostname 的追蹤旗標——bare <subdomain> 只配給
+    # 「主 http 埠」一個（其余 http／tls 埠用 <port>-<subdomain>）。
+    base_hostname_assigned = False
     for i, port in enumerate(ports):
         if isinstance(port, dict):
-            name = str(port.get("name") or "http")
             container = int(port.get("containerPort") or port.get("port") or 80)
+            protocol = str(port.get("protocol") or "TCP").upper()
+            if protocol not in ("TCP", "UDP"):
+                protocol = "TCP"  # 未知協定回落 TCP（chart schema 只收 TCP|UDP）
             expose = str(port.get("expose") or "http")
+            if expose == "only-cluster":  # 前端詞彙（PA3）→ 後端詞彙（PA4）
+                expose = "none"
+            name = str(port.get("name") or "").strip()
+            if not name:
+                name = (
+                    "http"
+                    if expose == "http"
+                    else f"port-{container}-{protocol.lower()}"
+                )
         else:
             container = int(port)
+            protocol = "TCP"
             if primary is not None and container == primary:
                 name, expose = "http", "http"
             else:
-                name, expose = f"port-{container}", "tcp"
-        put(f"ports[{i}].name", name)
+                name, expose = f"port-{container}-tcp", "tcp"
+        put(f"ports[{i}].name", unique_name(name))
         put(f"ports[{i}].containerPort", container)
-        put(f"ports[{i}].protocol", "TCP")
-        if expose in ("http", "tcp", "udp", "none"):
+        put(f"ports[{i}].protocol", protocol)
+        if expose in ("http", "tls", "tcp", "udp", "none"):
             put(f"ports[{i}].expose", expose)
+        # WORKPKG-PA4：每埠对外 hostname（只有 http／tls 埠有）。
+        # 主 http 埠 → <subdomain>（不變；primary 未定時——全 dict 埠的舊資料——
+        # 第一個 http 埠拿 bare subdomain，維持 PA4 前行為）；其余 http 埠与
+        # tls 埠 → <port>-<subdomain>（例 8080-myapp-user1.apps.hwyuan.uk，
+        # 现有 wildcard *.apps.hwyuan.uk 已蓋；Traefik 依網域名稱／SNI 轉到
+        # 对应埠，使用者一律走 443）。tcp／udp／none 埠无对外 hostname，不送。
+        if hostname and expose in ("http", "tls"):
+            if (
+                expose == "http"
+                and not base_hostname_assigned
+                and (primary is None or container == primary)
+            ):
+                put(f"ports[{i}].hostname", hostname)
+                base_hostname_assigned = True
+            else:
+                put(f"ports[{i}].hostname", f"{container}-{hostname}")
+    # WORKPKG-PR5：volumes 传递——compose named volume → PVC（StatefulSet
+    # volumeClaimTemplates）／host path、anonymous → emptyDir。旧实作不送
+    # volumes → chart 收到 ``volumes: []`` → Deployment 没有挂载、没有 PVC，
+    # 也没有任何警告（USER-JOURNEY-4 P1-2 静默缺口）。阵列语法
+    # ``volumes[i].*``；chart schema：path（``^/``）、type（emptyDir|
+    # persistent）、name、size、storageClass、readOnly。
+    for i, v in enumerate(values.get("volumes") or []):
+        if not isinstance(v, dict):
+            continue
+        path = str(v.get("path") or "")
+        if not path.startswith("/"):
+            continue  # chart schema 要求 ^/；无效值已在转换层挡下
+        put(f"volumes[{i}].path", path)
+        vtype = str(v.get("type") or "emptyDir")
+        put(
+            f"volumes[{i}].type",
+            vtype if vtype in ("emptyDir", "persistent") else "emptyDir",
+        )
+        if v.get("name"):
+            put(f"volumes[{i}].name", str(v["name"]))
+        if v.get("size"):
+            put(f"volumes[{i}].size", str(v["size"]))
+        if v.get("storageClass"):
+            put(f"volumes[{i}].storageClass", str(v["storageClass"]))
+        if v.get("readOnly"):
+            put(f"volumes[{i}].readOnly", "true")
     entry_point = _cfg("ARGOCD_ENTRY_POINT", DEFAULT_ENTRY_POINT)
     if entry_point:
         put("ingressRoute.entryPoints[0]", entry_point)
@@ -334,8 +417,48 @@ class KubectlArgoCDClient:
         return apps
 
     def apply(self, spec: AppSpec) -> None:
-        """建立或更新 Application（kubectl apply 冪等 upsert）。"""
+        """建立或更新 Application（kubectl apply 冪等 upsert）。
+
+        WORKPKG-PR3：apply 後主動觸發一次硬刷新（``hard_refresh``），消除
+        「chart 已更新但 repo-server 以旧快取算繪」的時序窗口（DF1 §4 缺口 1：
+        新 Application ComparisonError）。dry-run 不落盤資源，不刷新。
+        """
         self._apply(spec, f"apply application {spec.name}")
+        if not self.dry_run:
+            self.hard_refresh(spec.name)
+
+    def hard_refresh(self, name: str) -> None:
+        """WORKPKG-PR3：對 Application 觸發一次硬刷新（绕過 repo-server 快取）。
+
+        根因（DF1 §4 缺口 1）：chart 更新推送後，ArgoCD repo-server 可能仍以
+        旧 revision 快取算繪 → helm template 對旧 schema 失敗 → Application
+        ComparisonError、app 卡 error（df1-nginx 首測實測）。DF1 實測：設
+        ``argocd.argoproj.io/refresh=hard`` 立即恢复 Synced。
+
+        實作：先移除再設定（兩次 annotate）——annotation 已是同值時直接
+        overwrite 不會產生變更事件、controller 不会重觸發；移除不存在的
+        annotation 對 API server 為 no-op，故兩步恒安全。後端 SA 已具 argocd ns
+        applications 的 patch 權限（gitops platform/portal/rbac.yaml，BZ5），
+        无需额外 RBAC。失敗抛 ``KubectlError``（fail-loud，sync_app 會記
+        ``app.reconcile_failed`` audit）。
+        """
+        for patch in (
+            f"{REFRESH_ANNOTATION}-",
+            f"{REFRESH_ANNOTATION}={HARD_REFRESH_VALUE}",
+        ):
+            rc, _out, err = self._run(
+                self._argv(
+                    "annotate",
+                    f"application.argoproj.io/{name}",
+                    "-n",
+                    self.namespace,
+                    patch,
+                    "--overwrite",
+                )
+            )
+            self._check(
+                rc, err, f"hard-refresh annotation {patch} for application {name}"
+            )
 
     def delete(self, name: str) -> None:
         rc, _out, err = self._run(

@@ -23,7 +23,9 @@ bash tests/vap/run-vap-tests.sh
 | S2 | 参数填真实 ECR host + 非 ECR digest 映像（docker.io/...） | 拒绝 |
 | S3 | 参数填真实 host + 合法 ECR 前缀 digest | 放行 |
 | S4 | 参数填真实 host + 别人租户路径（tenants/<other>/） | 拒绝 |
-| S5 | 参数填真实 host + 自己租户路径 digest | 放行 |
+| S5 | 参数填真实 host + 自己租户路径 digest（label username 慣例） | 放行 |
+| S5b | 【DF1／DD1】自己租户路径 digest（namespace 物件名慣例＝build 實際落點 tenants/t-<id>/） | 放行 |
+| S5c | 【DF1／DD1】别人租户的 t- 前缀路径（放宽不得造成跨租户） | 拒绝 |
 | S6 | 参数 ConfigMap 删除 + parameterNotFoundAction: Allow | 放行 |
 
 ### system-nodes-create-only（1.17a 防伪造）

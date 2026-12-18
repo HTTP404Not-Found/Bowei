@@ -54,7 +54,8 @@ results:
     resources:
       - t-shared1/deny-nodeselector
     result: fail
-  # 拒絕：設定 nodeName
+  # 拒絕：設定 nodeName（CREATE 情境；UPDATE 且 nodeName 未變放行之修正見
+  # tests/shared-pool-validate-cel-update/，WORKPKG-PM2）
   - isValidatingPolicy: true
     kind: Pod
     policy: shared-pool-validate-cel

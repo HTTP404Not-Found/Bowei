@@ -1,0 +1,100 @@
+# WORKPKG-PN1：殭屍／舊 Pod 清理 CronJob——每 30 分鐘跑一輪清理。
+# 與 admin API（POST /v1/admin/cleanup）共用同一 service：app.services.pod_cleanup
+# （候選規則僅限四條、不擴大）：
+#   1. 過舊 Failed／Succeeded Pod（>1h，排除系統 ns 白名單）
+#   2. 孤兒 Pod（ownerReferences 指向不存在的 owner；只有明確 NotFound 才算缺失）
+#   3. 卡 Terminating 超過 10 分鐘的 Pod（--force --grace-period=0）
+#   4. 失敗 Job（>1h 且 status.failed > 0）
+#
+# RBAC（WORKPKG-BZ5 相關）：portal backend SA 刻意收窄（無全集群 pods delete），
+# 故本 CronJob 不复用 backend SA——用專屬 pod-cleanup SA＋ClusterRole
+# （janitor 式最小集：pods／jobs get/list/watch/delete＋owner 資源唯讀）。
+# 系統 ns 排除由 service 層保證（kube-system／kube-node-lease／kube-public，
+# 可用 POD_CLEANUP_SYSTEM_NAMESPACES 加值）。
+#
+# 安全：不寫任何金鑰；不連 DB、不寫 audit_logs（刪除證據在 K8s events 與
+# Job log）。觀察期可把 POD_CLEANUP_DRY_RUN 改 true（只算不刪）。
+#
+# 注意（PX1 已解除）：PN1 原写 image :latest（旧映像无 app.jobs.pod_cleanup，
+# 直接 apply 会 ModuleNotFoundError）；PX1（2026-12-18）build 新映像
+# tag px1-20261218（digest sha256:aac2647c…520）并钉选于本档，可安全 apply。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pod-cleanup
+  namespace: hwyuan-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hwyuan-pod-cleanup
+rules:
+  # 規則 1／2／3：pod 掃描與刪除（卡 Terminating 需 force delete）
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  # 規則 4：失敗 Job 清理
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "delete"]
+  # 規則 2 孤兒檢查：owner 資源唯讀（只檢查存在性、不刪 owner）
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["replicationcontrollers"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hwyuan-pod-cleanup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hwyuan-pod-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: pod-cleanup
+    namespace: hwyuan-portal
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pod-cleanup
+  namespace: hwyuan-portal
+spec:
+  schedule: "*/30 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          serviceAccountName: pod-cleanup
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+          containers:
+            - name: pod-cleanup
+              # PX1：钉选含 app.jobs.pod_cleanup 的映像（PN1 原写 :latest 为
+              # 旧映像会 ModuleNotFoundError；PX1 起随 backend 同一次 build 产出）。
+              image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend:py1-20261218  # PY1: 與 backend 主部署同映像（前值 px1-20261218）
+              command: ["python", "-m", "app.jobs.pod_cleanup", "--once"]
+              env:
+                # 觀察模式：true＝只算候選不刪除（結果看 Job log）
+                - name: POD_CLEANUP_DRY_RUN
+                  value: "false"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+          imagePullSecrets:
+            - name: ecr-pull

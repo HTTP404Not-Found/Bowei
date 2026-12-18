@@ -142,14 +142,29 @@ def _dockerconfig_auth(host: str, path: str) -> Optional[str]:
     Lab 环境（IAM 明确 deny ``ecr:GetAuthorizationToken``）的凭据来源：
     ``ecr-pull``／``ecr-push-auth`` secret 挂载档（与 buildkitd 的
     ``DOCKER_CONFIG=/docker-config`` 同惯例）。
+
+    WORKPKG-PR4：kubernetes secret volume 挂载 dockerconfigjson 时档名是
+    ``.dockerconfigjson``（secret 的 key 名），不是 ``config.json``——两个
+    候选名都试，避免挂载了 secret 却因档名不符静默退回 boto3 路径。
     """
     import base64
     import json
+    import os
 
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            cfg = json.load(fh)
-    except (OSError, ValueError):
+    candidates = [path]
+    directory = os.path.dirname(path)
+    stem = os.path.basename(path)
+    if stem != ".dockerconfigjson":
+        candidates.append(os.path.join(directory, ".dockerconfigjson"))
+    cfg = None
+    for cand in candidates:
+        try:
+            with open(cand, "r", encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if cfg is None:
         return None
     auths = cfg.get("auths") or {}
     entry = auths.get(host) or {}
@@ -200,6 +215,15 @@ def _ecr_basic_auth(host: str, *, token_provider: Optional[Callable[[], str]] = 
         raw = data.get("authorizationToken") or ""
         if not raw:
             raise RegistryUpstreamError(401, "ECR get_authorization_token 无 token")
+        # WORKPKG-PR4（根因修正）：boto3 的 ``authorizationToken`` **已经是**
+        # base64("AWS:<password>")；再 encode 一次会双重编码 → ECR 回 401
+        # 「Not Authorized」（实测：pod 内双重编码 header → /v2/ 401，
+        # 解码后 → 200）。先解码还原成 ``AWS:<token>`` 原文，再与
+        # token_provider seam 统一走下面的单次编码。
+        try:
+            raw = base64.b64decode(raw).decode()
+        except Exception:
+            pass  # 已是原文（非 base64）→ 维持原样
     header = "Basic " + base64.b64encode(raw.encode()).decode()
     _ECR_BASIC_CACHE[host] = (clock(), header)
     return header

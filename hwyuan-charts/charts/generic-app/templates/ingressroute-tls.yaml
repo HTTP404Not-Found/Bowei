@@ -1,0 +1,35 @@
+{{- /* WORKPKG-PA4：expose=tls 埠 → TLS SNI passthrough IngressRoute（獨立資源，
+       不影響 http 的 IngressRoute）。Traefik 不終結 TLS（tls.passthrough: true、
+       不掛 secretName），依 ClientHello 的 SNI（HostSNI）轉到对应 Service 埠；
+       憑證由應用自己提供。entryPoints 固定 websecure（443 TLS 入口）。
+       hostname 由 portal 產生為 <port>-<subdomain>（wildcard *.apps.hwyuan.uk
+       已蓋）；未設定時回落 .Values.hostname。 */ -}}
+{{- if and (or (eq .Values.mode "service") (eq .Values.mode "interactive")) .Values.hostname }}
+{{- $tlsPorts := list }}
+{{- range .Values.ports }}
+{{- if eq .expose "tls" }}
+{{- $tlsPorts = append $tlsPorts . }}
+{{- end }}
+{{- end }}
+{{- if $tlsPorts }}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}-tls
+  labels:
+    {{- include "generic-app.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    {{- range $tlsPorts }}
+    - match: HostSNI(`{{ .hostname | default $.Values.hostname }}`)
+      kind: Rule
+      services:
+        - name: {{ $.Release.Name }}
+          port: {{ .name }}
+    {{- end }}
+  tls:
+    passthrough: true
+{{- end }}
+{{- end }}

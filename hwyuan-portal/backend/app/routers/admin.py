@@ -19,6 +19,10 @@ WORKPKG-W3（UA10 後端殘缺）：
 - GET /v1/admin/control-plane            控制節點即時狀態（UA10-B5）
 - GET /v1/admin/autoscaling/groups       ASG list（UA10-B4）
 - NodeOut 加 requests 欄位（UA10-B1，见 schemas.py／node_sync.py）
+
+WORKPKG-PN1：
+- POST /v1/admin/cleanup                 殭屍／舊 Pod 清理（dry-run→execute；
+                                         規則見 app/services/pod_cleanup.py）
 """
 import json
 
@@ -31,6 +35,8 @@ from app.models import AbuseReport, AuditLog, AutoscalingGroup, Node, RebalanceS
 from app.schemas import (
     AsgOut,
     AsgUpdate,
+    CleanupOut,
+    CleanupRequest,
     ControlPlaneOut,
     InviteCreate,
     InviteOut,
@@ -50,6 +56,7 @@ from app.services.cluster_executor import (
 )
 from app.services.control_plane import get_control_plane_status
 from app.services.node_sync import list_node_pods, sync_nodes
+from app.services.pod_cleanup import run_cleanup
 from app.services.events import Event, bus
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -587,3 +594,52 @@ def create_invite(
         backend=invited.backend,
         audit_log_id=log.id,
     )
+
+
+# ---------------------------------------------------------------------------
+# WORKPKG-PN1：殭屍／舊 Pod 清理（admin 手動按鈕；CronJob 路徑
+# app.jobs.pod_cleanup 與本端點共用同一 service）。
+# POST /v1/admin/cleanup — body {"dry_run": true}（預設 true）只列候選；
+# explicit false 才實際刪除。候選規則僅限 app.services.pod_cleanup 定義的
+# 四條（不擴大）：過舊 Failed／Succeeded Pod、孤兒 Pod、卡 Terminating Pod、
+# 失敗 Job。每次呼叫寫 AuditLog（admin.cleanup）；K8s API 失敗轉 502。
+# ---------------------------------------------------------------------------
+
+
+@router.post("/cleanup", response_model=CleanupOut)
+def cleanup_pods(
+    body: CleanupRequest,
+    operator: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
+    """殭屍／舊 Pod 清理：dry-run 先列候選，確認後再實際刪除。
+
+    - ``dry_run=true``（預設）：只列候選（``deleted`` 為空），供前端預覽。
+    - ``dry_run=false``：逐項實際刪除；個別失敗不中斷，記在
+      ``deleted[].status=failed``＋``error``（如 SA 無 delete 權限）。
+
+    孤兒檢查保守：只有 kubectl 明確回 NotFound 才視 owner 缺失；
+    Forbidden 等無法確認者跳過並記在 ``errors``——絕不誤刪 owner 實際
+    存在的 Pod（WORKPKG-BZ5 的 RBAC 收窄下 backend SA 可能無 owner 權限）。
+    """
+    try:
+        result = run_cleanup(dry_run=body.dry_run)
+    except (ClusterCommandError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"集群清理查詢失敗：{exc}") from exc
+    log = AuditLog(
+        tenant_id=None,
+        actor=operator.sub,
+        action="admin.cleanup",
+        target=None,
+        detail={
+            "dry_run": body.dry_run,
+            "candidate_count": len(result["candidates"]),
+            "deleted_count": sum(1 for d in result["deleted"] if d["status"] == "deleted"),
+            "candidates": result["candidates"][:50],
+            "errors": result["errors"][:20],
+        },
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return CleanupOut(audit_log_id=log.id, **result)

@@ -1,0 +1,19 @@
+# PF1：cloud.hwyuan.uk 憑證（cert-manager＋LE，HTTP01 via ClusterIssuer
+# letsencrypt-prod，platform/cert-manager/issuer.yaml）。簽發後寫入 secret
+# cloud-hwyuan-uk-tls，供 ingressroute-websecure.yaml 挂載。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cloud-hwyuan-uk
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  secretName: cloud-hwyuan-uk-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - cloud.hwyuan.uk

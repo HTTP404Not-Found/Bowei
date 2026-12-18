@@ -1,0 +1,30 @@
+# WORKPKG-PM2：UPDATE 模擬資源（搭配 kyverno-test.yaml 的 globalValues request.operation: UPDATE）。
+# 兩個 pod 均合法（kata＋pool=shared），讓斷言單獨聚焦「nodeName 未變的 UPDATE」這條規則。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: update-pod-finalizer-only
+  namespace: t-shared1
+  finalizers:
+    - batch.kubernetes.io/job-tracking
+spec:
+  runtimeClassName: kata
+  nodeName: ip-172-31-10-44
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: update-pod-no-nodename
+  namespace: t-shared1
+spec:
+  runtimeClassName: kata
+  nodeSelector:
+    node-restriction.kubernetes.io/pool: shared
+  containers:
+    - name: app
+      image: nginx

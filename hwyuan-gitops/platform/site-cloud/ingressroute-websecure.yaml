@@ -1,0 +1,31 @@
+# PF1 新增：cloud.hwyuan.uk 的 websecure(443) 路由（PU3R 真問題：443 無路由無憑證
+# → Traefik 預設 404＋TRAEFIK DEFAULT CERT）。憑證由 certificate.yaml（cert-manager
+# LE HTTP01）簽發至 secret cloud-hwyuan-uk-tls；routes 與 web 版一致（含 /status
+# rewrite；/architecture 由 nginx try_files 補 .html），使
+# https://cloud.hwyuan.uk/ 與 http 版行為對齊。
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hwyuan-site-cloud-secure
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`cloud.hwyuan.uk`) && Path(`/status`)
+      middlewares:
+        - name: site-status-rewrite
+      services:
+        - name: hwyuan-site
+          port: 80
+    - kind: Rule
+      match: Host(`cloud.hwyuan.uk`)
+      services:
+        - name: hwyuan-site
+          port: 80
+  tls:
+    secretName: cloud-hwyuan-uk-tls

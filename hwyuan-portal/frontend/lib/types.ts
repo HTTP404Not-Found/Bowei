@@ -10,6 +10,8 @@ export type AppStatus =
 
 export interface AppTemplate {
   id: string;
+  /** PJ1：真實映像引用（如 n8nio/n8n:latest）；部署連結應帶此值而非 id。 */
+  image?: string;
   name: string;
   official: boolean;
   description: string;

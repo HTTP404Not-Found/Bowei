@@ -2,7 +2,8 @@
 """status_cron.py — hwyuan Cloud 動態狀態頁的 CronJob 入口（WORKPKG-SC）。
 
 每 5 分鐘（ns site-demo 的 CronJob hwyuan-status-check）執行一次：
-叫用 status_check.check_all() 探測 23 個端點，渲染三份產物，經 in-cluster
+叫用 status_check.check_all() 探測端點（清單見 status_check.ENDPOINTS，
+WORKPKG-PF1 起為 31 項），渲染三份產物，經 in-cluster
 Kubernetes API（strategic-merge patch，ServiceAccount token）寫入
 ConfigMap hwyuan-site 的三個按鍵，由既有 nginx 直接服務（服務器端渲染、
 無 JavaScript、無外部資源）：
@@ -20,7 +21,7 @@ ConfigMap hwyuan-site 的三個按鍵，由既有 nginx 直接服務（服務器
     exit code 0 只代表「寫入成功」，健康與否看頁面內容與 stdout 摘要。
 
 用法：
-  python3 status_cron.py                      # 探測＋寫 ConfigMap（叢集内 CronJob 用）
+  python3 status_cron.py                      # 探測＋寫 ConfigMap（叢集內 CronJob 用）
   python3 status_cron.py --render-only DIR    # 本機演練：三份產物寫到 DIR，不碰 API
   python3 status_cron.py --workers 8          # 調整並行數（預設 8，同 status_check）
 """
@@ -38,13 +39,13 @@ import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import status_check  # noqa: E402  （同目录 ConfigMap 挂载）
+import status_check  # noqa: E402  （同目錄 ConfigMap 掛載）
 from status_check import check_all, summarize  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 INTERVAL_MIN = 5
 
-# --- in-cluster Kubernetes API（CronJob 内建 SA token）-----------------------
+# --- in-cluster Kubernetes API（CronJob 內建 SA token）-----------------------
 API_SERVER = os.environ.get("STATUS_API_SERVER", "https://kubernetes.default.svc")
 CM_NAMESPACE = os.environ.get("STATUS_CM_NAMESPACE", "site-demo")
 CM_NAME = os.environ.get("STATUS_CM_NAME", "hwyuan-site")
@@ -116,6 +117,8 @@ def _dot_class(state: str) -> str:
         return "dot dot--down"
     if state == status_check.STATE_DEGRADED:
         return "dot dot--warn"
+    if state == status_check.STATE_BY_DESIGN:
+        return "dot dot--muted"  # WORKPKG-PF1：如設計（不對外）＝中性灰
     return "dot"
 
 
@@ -172,14 +175,15 @@ def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
             "    </section>")
 
     lead = (
-        f"本頁為<strong>動態狀態頁</strong>：叢集内的 CronJob <code>hwyuan-status-check</code> "
+        f"本頁為<strong>動態狀態頁</strong>：叢集內的 CronJob <code>hwyuan-status-check</code> "
         f"每 {INTERVAL_MIN} 分鐘執行 <code>tools/status_check.py</code>，探測 "
         f"{summary['total']} 個端點（清單來源：<code>docs/FINAL-URLS.md</code>），"
         "結果由服務器端渲染後直接寫入本頁，無 JavaScript、無外部資源。")
     note = (
         f"<span class=\"{_overall_dot(summary)}\" aria-hidden=\"true\"></span>"
         f"{html.escape(summary['overall'])}｜最近檢查：{html.escape(ts)}｜"
-        f"健康 {summary['ok']}／非預期 {summary['degraded']}／不可達 {summary['down']}"
+        f"健康 {summary['ok']}／如設計 {summary['expected']}／不對外 {summary['by_design']}"
+        f"／非預期 {summary['degraded']}／不可達 {summary['down']}"
         f"（共 {summary['total']}）｜"
         f"機器可讀：<a href=\"/status-report.json\">/status-report.json</a>｜"
         f"報告頁：<a href=\"/status-report.html\">/status-report.html</a>")
@@ -192,7 +196,7 @@ def render_site_page(results: list[dict], summary: dict, ts: str) -> str:
         "NodePort 公網 IP 預設由 <code>resolve_nodes()</code> 動態查詢 AWS"
         "（查不到才用 <code>_NODES_FALLBACK</code> 硬編碼備援）；Lab 重啟後如仍有變動，"
         "請更新 <code>tools/status_check.py</code> 之備援清單。"
-        "本頁由 CronJob 自動更新（WORKPKG-SC）；repo 内 <code>site/status.html</code> 為静态設計基準。</p>\n"
+        "本頁由 CronJob 自動更新（WORKPKG-SC）；repo 內 <code>site/status.html</code> 為靜態設計基準。</p>\n"
         "      </div>\n"
         "    </section>")
 

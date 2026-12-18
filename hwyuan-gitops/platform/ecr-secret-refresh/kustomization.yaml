@@ -1,4 +1,8 @@
-# ecr-secret-refresh：每 6 小時刷新 ECR pull secret 的 CronJob（含 SA/RBAC）。
+# ecr-secret-refresh：每 6 小時刷新 ECR dockerconfigjson secret 的 CronJob（含 SA/RBAC）。
+# 【DF1／DC1 2026-12-18】刷新範圍＝hwyuan-portal/ecr-pull＋build-system/ecr-push-auth
+#   （後者為 buildkitd 推送憑証，12h 效期；原本无人刷新→mirror 全滅，見 docs/WORKPKG-DC1.md）。
+# 【PR3 2026-12-18】再扩到所有租戶 ns：列舉 t-* ns 逐一刷 ecr-pull＋ClusterRole RBAC
+#   （見 docs/WORKPKG-PR3.md；根因＝租戶 ns 凭證无人刷→12h 後新映像拉取全滅）。
 # 憑証來源：節點 LabRole（IMDS），不嵌入任何金鑰。
 # 驗證：kubectl kustomize platform/ecr-secret-refresh/
 apiVersion: kustomize.config.k8s.io/v1beta1

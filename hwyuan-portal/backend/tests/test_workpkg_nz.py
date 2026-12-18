@@ -129,7 +129,11 @@ def test_apply_and_delete_argv():
     from app.services.app_reconciler import AppSpec
 
     client.apply(AppSpec(name="alice--web", image="nginx:1.27"))
-    argv, stdin = runner.calls[-1]
+    # WORKPKG-PR3：apply 後會接硬刷新 annotate（先移除再設 hard），此处挑出
+    # apply 呼叫断言（刷新行為的完整断言見 test_workpkg_pr3.py）。
+    apply_calls = [c for c in runner.calls if "apply" in c[0]]
+    assert len(apply_calls) == 1
+    argv, stdin = apply_calls[0]
     assert "apply" in argv and "-" in argv
     manifest = json.loads(stdin)
     assert manifest["metadata"]["name"] == "alice--web"
@@ -462,17 +466,47 @@ def test_apply_cert_backend_default_and_acm(monkeypatch):
 
 
 def test_acm_dns_provisioner_fake_client():
+    # WORKPKG-PR6 P1-3：provisioner 契約改為回 dict（真實狀態＋validation CNAME），
+    # 不再「拿到 ARN 就回字串」。fake client 需實作 list/describe/request。
     class OkAcm:
+        def get_paginator(self, _name):
+            class _Pag:
+                def paginate(self):
+                    return []  # 無既有憑證 → 請求新的
+
+            return _Pag()
+
         def request_certificate(self, **kw):
             assert kw["ValidationMethod"] == "DNS"
             return {"CertificateArn": "arn:aws:acm:us-east-1:1:cert/x"}
 
+        def describe_certificate(self, CertificateArn):
+            return {
+                "Certificate": {
+                    "Status": "PENDING_VALIDATION",
+                    "DomainValidationOptions": [
+                        {
+                            "ValidationStatus": "PENDING",
+                            "ResourceRecord": {
+                                "Name": "_abc.example.com",
+                                "Value": "_xyz.acm-validations.aws",
+                                "Type": "CNAME",
+                            },
+                        }
+                    ],
+                }
+            }
+
     class BadAcm:
-        def request_certificate(self, **kw):
+        def get_paginator(self, _name):
             raise RuntimeError("access denied")
 
-    assert certs_boto.acm_dns_provisioner("example.com", client=OkAcm()) == \
-        "arn:aws:acm:us-east-1:1:cert/x"
+    res = certs_boto.acm_dns_provisioner("example.com", client=OkAcm())
+    assert res["certificate_arn"] == "arn:aws:acm:us-east-1:1:cert/x"
+    assert res["status"] == "PENDING_VALIDATION"
+    assert res["validation_records"] == [
+        {"name": "_abc.example.com", "value": "_xyz.acm-validations.aws", "type": "CNAME"}
+    ]
     assert certs_boto.acm_dns_provisioner("example.com", client=BadAcm()) is None
 
 

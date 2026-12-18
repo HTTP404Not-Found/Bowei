@@ -141,7 +141,7 @@ export default function LoginPage() {
         <AppUrl host="blog-wai.apps.hwyuan.uk" appName="blog" linked={false} />
         <p className="muted">
           從商店選範本、貼上映像，或上傳 docker-compose.yml。
-          <a href="https://www.hwyuan.uk" target="_blank" rel="noreferrer">
+          <a href="https://cloud.hwyuan.uk" target="_blank" rel="noreferrer">
             了解平台
           </a>
         </p>

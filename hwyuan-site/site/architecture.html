@@ -43,7 +43,7 @@
       <div class="wrap">
         <h1 id="page-title">平台架構圖</h1>
         <p class="pagehead__lead">hwyuan Cloud 在 AWS 上怎麼運作：網路與入口、部署流程、租戶隔離、自動擴縮，以及平台本身怎麼更新，共 15 張圖。這些圖出自平台的規劃文件，正式上線前仍可能調整。</p>
-        <p class="pagehead__note">Lab 現況註記（2026-12-16）：圖中的「3 台工作節點」是目標架構；目前 Lab 示範叢集實際為 5 個節點——3 台 terraform 管理工作節點之外，另有 1 台手動啟動的 Kata／KVM 驗證節點（hwyuan-worker-kvm），Lab 重設後可能消失，不屬於 terraform 管理。各圖與規劃文件的比對結果（15/15 一致）見 <code>docs/WORKPKG-AO.md</code>。</p>
+        <p class="pagehead__note">Lab 現況註記（2026-12-18 更新）：圖中的「3 台工作節點」是目標架構；目前 Lab 示範叢集實際為 6 個節點（含 1 台控制節點）——3 台 terraform 管理工作節點（hwyuan-worker-1／2／3）之外，另有 2 台手動啟動的 Kata／KVM 驗證節點（hwyuan-worker-kvm、hwyuan-worker-kvm-2），Lab 重設後可能消失，不屬於 terraform 管理。各圖與規劃文件的比對結果（15/15 一致）見 <code>docs/WORKPKG-AO.md</code>。</p>
         <p class="pagehead__note">比較寬的圖可以在圖上左右捲動，或點圖下方的「開啟原尺寸」，用瀏覽器放大來看。</p>
         <nav class="toc" id="toc" aria-label="本頁目錄">
           <div class="toc__group">

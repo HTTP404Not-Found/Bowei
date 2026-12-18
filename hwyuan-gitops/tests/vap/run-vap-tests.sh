@@ -28,7 +28,10 @@ trap cleanup EXIT
 
 echo "== 准备：临时 ns＋bctest 政策副本 =="
 kubectl create ns bc-vap-test >/dev/null
-kubectl label ns bc-vap-test platform.hwyuan.uk/tenant=bc-test platform.hwyuan.uk/tier=shared --overwrite >/dev/null
+# 【DF1】只带专用 vap-bctest label（不帶 tenant label）：生产 tenant-image-source 已
+# enforcement（WORKPKG-LB），若测试 ns 带 tenant label 会被生产政策先拒绝。-bctest 副本的
+# selector/tenant 变量已改读 platform.hwyuan.uk/vap-bctest（见上方 python 改写）。
+kubectl label ns bc-vap-test platform.hwyuan.uk/vap-bctest=bc-test platform.hwyuan.uk/tier=shared --overwrite >/dev/null
 
 python3 - "$VAP_DIR" <<'EOF'
 import sys, yaml
@@ -39,6 +42,18 @@ for d in docs:
     if d['kind'] == 'ValidatingAdmissionPolicyBinding':
         d['spec']['policyName'] += '-bctest'
         d['spec']['paramRef']['name'] += '-bctest'
+    if d['kind'] == 'ValidatingAdmissionPolicy':
+        # 【DF1 2026-12-18】隔离：生产 tenant-image-source 已 enforcement（WORKPKG-LB 填真实
+        # ECR host），其 namespaceSelector＝tenant label Exists。测试 ns 若带 tenant label 会先
+        # 被生产政策拒绝（S1–S6 全灭）。-bctest 副本改用专用 label 作 selector＋tenant 变量源，
+        # 测试 ns 只带专用 label → 生产政策不匹配，语义不变（tenant＝label 值、tenantNs＝ns 名）。
+        sel = d['spec']['matchConstraints']['namespaceSelector']['matchExpressions'][0]
+        assert sel['key'] == 'platform.hwyuan.uk/tenant', sel
+        sel['key'] = 'platform.hwyuan.uk/vap-bctest'
+        for v in d['spec']['variables']:
+            if v['name'] == 'tenant':
+                v['expression'] = v['expression'].replace(
+                    'platform.hwyuan.uk/tenant', 'platform.hwyuan.uk/vap-bctest')
 open('/tmp/bctest-imgsrc.yaml','w').write(yaml.safe_dump_all(docs))
 cm = yaml.safe_load(open(f'{vap_dir}/tenant-image-source-params.yaml'))
 cm['metadata']['name'] += '-bctest'
@@ -72,6 +87,10 @@ EOF
 }
 
 echo "== tenant-image-source 情境 =="
+# 【DF1】S1 不再依賴 git 檔的佔位字（WORKPKG-LB 已回填真實 host）：自行 patch 成佔位字。
+kubectl patch configmap tenant-image-source-params-bctest -n kube-system --type merge \
+  -p '{"data":{"ecr-registry-host":"REPLACE_ME_ECR_HOST"}}' >/dev/null
+sleep 6
 OUT=$(mkpod img-s1 'docker.io/library/nginx:1.27' | kubectl apply --dry-run=server -f - 2>&1 || true)
 check_not_contains "S1 占位字参数→放行" "denied request" "$OUT"
 
@@ -88,7 +107,16 @@ OUT=$(mkpod img-s4 '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/tenants/t-
 check_contains "S4 别人租户路径→拒绝" "tenant-image-source-bctest" "$OUT"
 
 OUT=$(mkpod img-s5 '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/tenants/bc-test/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' | kubectl apply --dry-run=server -f - 2>&1 || true)
-check_not_contains "S5 自己租户路径→放行" "denied request" "$OUT"
+check_not_contains "S5 自己租户路径（label username）→放行" "denied request" "$OUT"
+
+# 【DF1／DD1 回归】build 推送实际落点＝tenants/<namespace 物件名>/（＝t-<username>）。
+# 测试 ns 物件名＝bc-vap-test → tenants/bc-vap-test/ 必须放行（原 VAP 只认 label，会拒）。
+OUT=$(mkpod img-s5b '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/tenants/bc-vap-test/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' | kubectl apply --dry-run=server -f - 2>&1 || true)
+check_not_contains "S5b 自己租户路径（namespace 物件名，DD1 build 落点）→放行" "denied request" "$OUT"
+
+# 【DF1／DD1 回归】别人 namespace 物件名的 t- 路径仍须拒绝（放宽不得造成跨租户）。
+OUT=$(mkpod img-s5c '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/tenants/t-bc-test/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' | kubectl apply --dry-run=server -f - 2>&1 || true)
+check_contains "S5c 别人租户 t- 路径→拒绝" "tenant-image-source-bctest" "$OUT"
 
 kubectl delete configmap tenant-image-source-params-bctest -n kube-system >/dev/null
 sleep 6

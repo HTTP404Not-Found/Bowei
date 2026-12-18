@@ -121,7 +121,8 @@ jobs:
 
   # 過渡期雙版本並行（WORKPKG-JV §四-4）：legacy 4 測試目錄只能由 v1.19.2 執行。
   # v1.19.2 跑 MutatingPolicy 測試會 panic，故本 job 只跑 legacy 4 目錄，
-  # 與上方 kyverno job（v1.20.0，7 目錄 45 斷言）合計 61/61，與 WORKPKG-JP §2.3 矩陣一致。
+  # 與上方 kyverno job（v1.20.0，8 目錄 47 斷言；PM2 新增 shared-pool-validate-cel-update）
+  # 合計 63/63（WORKPKG-JP §2.3 矩陣為 7 目錄時期之 61/61 歷史紀錄）。
   kyverno-legacy:
     name: kyverno test legacy（CLI v1.19.2，過渡期）
     runs-on: ubuntu-latest

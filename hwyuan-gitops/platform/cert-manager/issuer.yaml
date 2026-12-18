@@ -1,0 +1,22 @@
+# ClusterIssuer：Let's Encrypt 正式憑證（PF1／WORKPKG-PF1，2026-12-18）。
+# HTTP01 solver：經 ingressClassName traefik 建 solver Ingress，challenge 路徑
+# /.well-known/acme-challenge/* 走 web:80（NLB→Traefik→pod，:80 已驗證可達）。
+# 不用 DNS01：本帳號 Route53 無 hwyuan.uk  zona（只有 apps/tcp/node/internal 子 zone），
+# 無法建 _acme-challenge.cloud.hwyuan.uk TXT。
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+  labels:
+    app.kubernetes.io/part-of: hwyuan-site
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # 不設 email：LE 拒绝保留網域（example.com → invalidContact），且本帳號無可用聯絡邮箱；
+    # 無 contact 不影響簽發，只是沒有到期警告邮件（Lab 可接受，與既有 lego account 空 email 一致）。
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

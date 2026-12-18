@@ -10,8 +10,10 @@ import {
   fetchControlPlane,
   rebalance,
   inviteUser,
+  runCleanup,
   ApiError,
   type ApiAuditLog,
+  type ApiCleanupResult,
   type ApiControlPlane,
   type ApiNode,
   type ApiRebalanceResult,
@@ -22,7 +24,8 @@ import { openSseStream } from '@/lib/sse';
 /**
  * 營運總覽：節點加總 GET /v1/admin/nodes；控制節點 GET /v1/admin/control-plane；
  * 重新平衡 POST /v1/admin/rebalance（plan／execute／pause／resume＋門檻）；
- * 事件 GET /v1/admin/audit-logs＋SSE /v1/admin/events/stream；邀請 POST /v1/admin/invites。
+ * 事件 GET /v1/admin/audit-logs＋SSE /v1/admin/events/stream；邀請 POST /v1/admin/invites；
+ * 清理 POST /v1/admin/cleanup（WORKPKG-PN1：先 dry-run 列候選，再執行實刪）。
  * 只有 loading／error／empty／data 四態，不顯示示意數字。
  */
 
@@ -42,6 +45,22 @@ function sseToEventText(data: string, event: string): string {
   } catch {
     return `${event}：${data}`;
   }
+}
+
+/** WORKPKG-PN1：清理原因→中文標籤（未知代碼 fallback 顯示原值）。 */
+const CLEANUP_REASON_LABELS: Record<string, string> = {
+  failed_pod: 'Failed Pod（>1 小時）',
+  succeeded_pod: 'Succeeded Pod（>1 小時）',
+  orphan_pod: '孤兒 Pod（owner 不存在）',
+  stuck_terminating: '卡 Terminating（>10 分鐘）',
+  failed_job: '失敗 Job（>1 小時）',
+};
+
+/** WORKPKG-PN1：秒數年齡→人讀（分鐘／小時／天）。 */
+function fmtAge(seconds: number): string {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} 分鐘`;
+  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)} 小時`;
+  return `${(seconds / 86400).toFixed(1)} 天`;
 }
 
 export default function AdminPage() {
@@ -71,6 +90,11 @@ export default function AdminPage() {
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteResult, setInviteResult] = useState<ApiInviteResult | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
+
+  // WORKPKG-PN1：殭屍／舊 Pod 清理（POST /v1/admin/cleanup；先 dry-run 再執行）
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<ApiCleanupResult | null>(null);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
 
   // WORKPKG-W3（UA10-B5）：控制節點即時狀態（GET /v1/admin/control-plane）
   const [cp, setCp] = useState<ApiControlPlane | null>(null);
@@ -224,6 +248,21 @@ export default function AdminPage() {
       setInviteError(e instanceof ApiError ? e.message : '發生錯誤。');
     } finally {
       setInviteBusy(false);
+    }
+  }
+
+  // ---------- WORKPKG-PN1：殭屍／舊 Pod 清理（dry-run → execute） ----------
+  /** dry_run=true 只列候選；dry_run=false 實際刪除（預覽後才出現執行按鈕）。 */
+  async function runCleanupAction(dryRun: boolean) {
+    setCleanupBusy(true);
+    setCleanupError(null);
+    try {
+      const out = await runCleanup(dryRun);
+      setCleanupResult(out);
+    } catch (e) {
+      setCleanupError(e instanceof ApiError ? e.message : '發生錯誤。');
+    } finally {
+      setCleanupBusy(false);
     }
   }
 
@@ -436,6 +475,92 @@ export default function AdminPage() {
             </div>
           </Section>
         </div>
+
+        <Section
+          title="殭屍 Pod 清理"
+          hint="清理過舊的 Failed／Succeeded Pod（>1 小時）、孤兒 Pod、卡 Terminating（>10 分鐘）的 Pod 與失敗 Job（>1 小時）；系統命名空間不動。先 dry-run 預覽清單，再執行實刪。"
+        >
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => runCleanupAction(true)}
+              disabled={cleanupBusy}
+              data-testid="cleanup-dryrun-btn"
+            >
+              {cleanupBusy ? '處理中…' : '預覽清理清單'}
+            </button>
+            {cleanupResult?.dry_run && cleanupResult.candidates.length > 0 && (
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => runCleanupAction(false)}
+                disabled={cleanupBusy}
+                data-testid="cleanup-execute-btn"
+              >
+                {cleanupBusy ? '清理中…' : `執行清理（${cleanupResult.candidates.length} 筆）`}
+              </button>
+            )}
+          </div>
+          <div className="mt">
+            {cleanupError && <Notice tone="err" testId="cleanup-error">{cleanupError}</Notice>}
+            {cleanupResult && (
+              <>
+                <p className="caption" data-testid="cleanup-summary">
+                  {cleanupResult.dry_run ? 'Dry-run' : '已執行'} · 候選 {cleanupResult.candidates.length} 筆
+                  {cleanupResult.deleted.length > 0 &&
+                    ` · 刪除成功 ${cleanupResult.deleted.filter((d) => d.status === 'deleted').length} 筆`}
+                </p>
+                {cleanupResult.candidates.length === 0 ? (
+                  <p className="caption">沒有需要清理的 Pod 或 Job。</p>
+                ) : (
+                  <div className="table-scroll">
+                    <table className="table" data-testid="cleanup-table">
+                      <thead>
+                        <tr>
+                          <th>命名空間</th>
+                          <th>名稱</th>
+                          <th>原因</th>
+                          <th className="num">年齡</th>
+                          {!cleanupResult.dry_run && <th>結果</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {cleanupResult.candidates.map((c, i) => {
+                          const del = cleanupResult.deleted.find(
+                            (d) => d.ns === c.ns && d.name === c.name,
+                          );
+                          return (
+                            <tr key={`${c.ns}/${c.name}/${i}`}>
+                              <td className="mono">{c.ns}</td>
+                              <td className="mono">{c.name}</td>
+                              <td>{CLEANUP_REASON_LABELS[c.reason] ?? c.reason}</td>
+                              <td className="num">{fmtAge(c.age)}</td>
+                              {!cleanupResult.dry_run && (
+                                <td>
+                                  {del
+                                    ? del.status === 'deleted'
+                                      ? <Status tone="on">已刪除</Status>
+                                      : <Status tone="down">{del.error ?? '失敗'}</Status>
+                                    : '—'}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {(cleanupResult.errors ?? []).length > 0 && (
+                  <p className="caption" data-testid="cleanup-errors">
+                    部分資訊無法讀取（不影響其他候選）：{(cleanupResult.errors ?? []).join('；')}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </Section>
 
         <Section
           title="最近事件"

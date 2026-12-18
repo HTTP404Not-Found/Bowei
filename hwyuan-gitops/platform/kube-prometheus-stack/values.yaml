@@ -1,3 +1,10 @@
+# ⚠ WORKPKG-PT1（2026-12-18）：避 KVM 節點的 nodeAffinity 直接寫在 manifests.yaml（渲染产物、ArgoCD 實際套用）。
+#   若以 helm template 重渲染 manifests.yaml，必須手動補回相同 nodeAffinity：
+#   - loki single-binary / prometheus CR：kvm DoesNotExist ＋ topology.kubernetes.io/zone In [us-west-2c]
+#     （EBS PVC 綁 2c；非 KVM 的 2c 節點只有 ip-172-31-0-41）
+#   - loki gateway / grafana / prometheus-operator / kube-state-metrics：kvm DoesNotExist
+#   細節見 docs/WORKPKG-PT1.md。
+
 # 任務 1.9：基礎監控（kube-prometheus-stack chart 96.2.2 / Prometheus v0.95.2 系）
 # WORKPKG-BL 調整：4×t3.large（32GB）小Cluster —
 #   - 控制節點 CPU 已滿（requests 86%），全部元件改排 worker（移除 control-plane nodeSelector/toleration）

@@ -434,11 +434,23 @@ class CustomDomain(Base):
         DateTime(timezone=True), nullable=True
     )
     certificate_ref: Mapped[str | None] = mapped_column(String(253), nullable=True)
+    # WORKPKG-PR6 P1-3：ACM 憑證真實狀態與 DNS validation CNAME（DomainOut
+    # 曝光；ISSUED 才標 active，名實相符）。
+    cert_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cert_validation_name: Mapped[str | None] = mapped_column(String(253), nullable=True)
+    cert_validation_value: Mapped[str | None] = mapped_column(String(253), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )
+
+    @property
+    def cname_target(self) -> str:
+        """WORKPKG-PR6 P1-2：用戶應指向的 CNAME 目標（DomainOut 曝光；不入庫）。"""
+        from app.config import settings
+
+        return settings.custom_domain_cname_target
 
 
 # ---------- 1.34 catalog Docker Hub 搜尋快取（PostgreSQL） ----------

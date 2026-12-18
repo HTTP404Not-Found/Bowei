@@ -51,7 +51,17 @@ spec:
          request.object.spec.nodeSelector['node-restriction.kubernetes.io/pool'] == 'shared')
       message: "共享池 Pod 的 nodeSelector 只允許 node-restriction.kubernetes.io/pool=shared"
     # 不得設定 nodeName（legacy deny-nodename）
-    - expression: "!has(request.object.spec.nodeName)"
+    # PM2 修正（WORKPKG-PM2）：原寫法「有任何 nodeName 就拒」會擋住所有對已排定 pod 的
+    #   UPDATE（例如 kube-controller-manager 清 job-tracking finalizer、任何 metadata patch），
+    #   導致殭屍 pod 無法清理。改為：只在（a）CREATE 且已設 nodeName，或（b）UPDATE 且
+    #   nodeName 由空→非空（新設定／改值）時拒；UPDATE 而 nodeName 未變（只改 finalizers 等）放行。
+    #   排定器的節點綁定走 pods/binding 子資源（不在本政策 resourceRules），不受影響。
+    - expression: >-
+        !(has(request.object.spec.nodeName) && request.object.spec.nodeName != '') ||
+        (request.operation == 'UPDATE' &&
+         has(request.oldObject) && has(request.oldObject.spec) &&
+         has(request.oldObject.spec.nodeName) &&
+         request.oldObject.spec.nodeName == request.object.spec.nodeName)
       message: "租戶 Pod 不得設定 nodeName"
     # 拒絕 hostNetwork、hostPID、hostIPC（legacy deny-host-namespaces；全部 has() 守衛，Service 安全）
     - expression: >-

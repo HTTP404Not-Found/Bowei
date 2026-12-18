@@ -1,0 +1,46 @@
+# WORKPKG-PM2：shared-pool-validate-cel「nodeName 不得設定」規則的 UPDATE 模擬測試。
+# 背景（PM2 卡點）：原寫法「!has(request.object.spec.nodeName)」對「任何」已排定 pod 的
+#   UPDATE 都拒（含 kube-controller-manager 清 job-tracking finalizer、任何 metadata patch），
+#   導致 t-test 兩個 jobrun 殭屍 pod 無法清理。修正後：只在 CREATE 已設 nodeName，或
+#   UPDATE 且 nodeName 由空→非空（新設定／改值）時拒；UPDATE 而 nodeName 未變放行。
+# 模擬方式：values.globalValues request.operation: UPDATE（CLI operation simulation，
+#   kyverno PR #16787）。【CLI v1.20.0 限制】UPDATE 模擬下 oldObject 一律為資源自身的
+#   拷貝，無法構造「舊空→新有」的前後 differs（kyverno/kyverno#18346，未修）；故本目錄
+#   只涵蓋修正核心「UPDATE 而 nodeName 未變→放行」；「由空→非空要拒」的 deny 分支與
+#   CREATE 共用同一表達式路徑，由 tests/shared-pool-validate-cel 的 deny-nodename
+#   （CREATE＋nodeName→fail）斷言覆蓋。
+# namespaceSelector 經 values 提供（同主測試目錄：CLI 不以 clusterResources 的 Namespace
+#   解析 namespaceSelector）。
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-pool-validate-cel-update
+policies:
+  - ../../shared-pool-validate-cel.yaml
+values:
+  namespaceSelector:
+    - name: t-shared1
+      labels:
+        platform.hwyuan.uk/tier: shared
+        platform.hwyuan.uk/tenant: t-shared1
+  globalValues:
+    request.operation: UPDATE
+resources:
+  - clusterresources.yaml
+  - resources-update.yaml
+results:
+  # 核心（PM2）：已排定 pod（nodeName 已設）＋job-tracking finalizer 的 UPDATE
+  #   （模擬 controller 清 finalizer／patch metadata，nodeName 未變）→ 必須放行
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/update-pod-finalizer-only
+    result: pass
+  # UPDATE 而無 nodeName（例：只 patch labels/annotations）→ 放行
+  - isValidatingPolicy: true
+    kind: Pod
+    policy: shared-pool-validate-cel
+    resources:
+      - t-shared1/update-pod-no-nodename
+    result: pass

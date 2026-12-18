@@ -1,0 +1,35 @@
+# PF1：/architecture 404 修補（nginx rewrite／try_files，WORKPKG-PF1）。
+# site pod 為 nginx:1.27-alpine，原只掛靜態檔（cm hwyuan-site）無自訂 conf；
+# 本 cm 由 deploy hwyuan-site 掛至 /etc/nginx/conf.d/default.conf（手動 patch，
+# 見 docs/WORKPKG-PF1.md；site 部署本體尚未收編 gitops）。
+# 效果：無副檔名路徑自動補 .html（/architecture、/status 等），未命中回品牌 404 頁。
+# 注意：try_files 對「/」會把根目錄當目錄（非檔案）而落空、不觸發 index 模組，
+# 故需 location = / 精確回退 index.html（上線後 / 回 404 的回歸教訓，WORKPKG-PF1 §3）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hwyuan-site-nginx
+  namespace: site-demo
+  labels:
+    app: hwyuan-site
+    app.kubernetes.io/part-of: hwyuan-site
+data:
+  default.conf: |
+    server {
+        listen 80;
+        server_name _;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        location = / {
+            # 根路徑精確回退（try_files 不把目錄當檔案）
+            try_files /index.html =404;
+        }
+
+        location / {
+            # 無副檔名路徑補 .html（PU3R：/architecture 只有 /architecture.html）
+            try_files $uri $uri.html =404;
+        }
+
+        error_page 404 /404.html;
+    }

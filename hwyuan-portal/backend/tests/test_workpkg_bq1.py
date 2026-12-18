@@ -253,7 +253,8 @@ def _params(spec):
 
 def test_helm_parameters_gitea_primary_http_rest_tcp():
     params = _params(_spec(run_options={"ports": [22, 3000]}))
-    assert params["ports[0].name"] == "port-22"
+    # WORKPKG-PA2：int 非主埠名稱＝port-<n>-<proto>（stable，避免同名）
+    assert params["ports[0].name"] == "port-22-tcp"
     assert params["ports[0].containerPort"] == "22"
     assert params["ports[0].expose"] == "tcp"  # 非主埠不 expose http
     assert params["ports[1].name"] == "http"
@@ -269,14 +270,14 @@ def test_helm_parameters_ssh_only_service_raises():
 def test_helm_parameters_ssh_only_job_mode_ok():
     # job/cronjob 無對外 HTTP 需求 → 不報錯，全部 tcp
     params = _params(_spec(run_options={"ports": [22]}, mode="job"))
-    assert params["ports[0].name"] == "port-22"
+    assert params["ports[0].name"] == "port-22-tcp"
     assert params["ports[0].expose"] == "tcp"
 
 
 def test_helm_parameters_explicit_primary_port():
     params = _params(_spec(run_options={"ports": [3000, 22], "primary_port": 3000}))
     assert params["ports[0].name"] == "http"
-    assert params["ports[1].name"] == "port-22"
+    assert params["ports[1].name"] == "port-22-tcp"
 
 
 def test_helm_parameters_bo1_regressions():
