@@ -1,0 +1,10 @@
+[
+ {
+  "id": {
+   "S": "cc415085-ded8-4c9b-ad61-4fa2c475cff0"
+  },
+  "body": {
+   "S": "{\"from\": \"step-functions\"}"
+  }
+ }
+]
