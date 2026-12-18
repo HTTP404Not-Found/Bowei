@@ -2,7 +2,7 @@
 
 Endpoints:
 - POST   /v1/builds            register a public GitHub repo + enqueue
-- GET    /v1/builds            list jobs
+- GET    /v1/builds            list jobs（QD3：最新在前，created_at desc／id desc）
 - GET    /v1/builds/{id}       read one job
 - POST   /v1/builds/{id}:cancel  cancel a queued job
 
@@ -101,7 +101,9 @@ def list_builds(
     jobs = (
         db.query(BuildJob)
         .filter(BuildJob.tenant_id == tenant.id)
-        .order_by(BuildJob.created_at)
+        # QD3（2026-12-18）：建置清單最新在上——created_at desc，
+        # 同一時間以 id desc 當 tie-breaker（原本 asc 造成最舊排最上）。
+        .order_by(BuildJob.created_at.desc(), BuildJob.id.desc())
         .all()
     )
     return [_build_out(j, tenant) for j in jobs]

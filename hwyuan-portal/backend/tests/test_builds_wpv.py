@@ -107,3 +107,36 @@ def test_build_jobs_isolated_between_tenants(client, tenant, db_session):
     r = client.get(f"/v1/builds/{job_id}", headers={"X-Test-Sub": "test-sub-bob"})
     assert r.status_code == 404
     assert client.get("/v1/builds", headers={"X-Test-Sub": "test-sub-bob"}).json() == []
+
+
+def test_list_builds_newest_first(client, tenant, db_session):
+    """QD3：GET /v1/builds 由最新到最舊（created_at desc，相同時 id desc）。"""
+    from datetime import datetime, timedelta, timezone
+
+    resp = client.post(
+        "/v1/builds",
+        json={"repo_url": "https://github.com/acme/old", "image_name": "old"},
+        headers=HDRS,
+    )
+    assert resp.status_code == 201, resp.text
+    old_id = resp.json()["id"]
+    resp = client.post(
+        "/v1/builds",
+        json={"repo_url": "https://github.com/acme/new", "image_name": "new"},
+        headers=HDRS,
+    )
+    assert resp.status_code == 201, resp.text
+    new_id = resp.json()["id"]
+
+    # 明確钉住 created_at，不依賴插入時間的時鐘精度
+    now = datetime.now(timezone.utc)
+    db_session.query(BuildJob).filter(BuildJob.id == old_id).update(
+        {"created_at": now - timedelta(hours=1)}
+    )
+    db_session.query(BuildJob).filter(BuildJob.id == new_id).update(
+        {"created_at": now}
+    )
+    db_session.commit()
+
+    body = client.get("/v1/builds", headers=HDRS).json()
+    assert [b["id"] for b in body] == [new_id, old_id]

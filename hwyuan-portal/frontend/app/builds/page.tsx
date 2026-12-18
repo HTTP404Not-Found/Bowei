@@ -44,6 +44,20 @@ function repoShort(url: string): string {
 }
 
 /**
+ * 工作包 QD3（2026-12-18）：建置清單「最新在上」——created_at desc，
+ * 相同時間以 id desc 當 tie-breaker。後端 GET /v1/builds 已 ORDER BY
+ * created_at DESC, id DESC；前端再 defensive sort 一層，即使打到舊版
+ * 後端（ascending）顯示次序也正確。
+ */
+function sortBuildsNewestFirst(list: ApiBuild[]): ApiBuild[] {
+  return [...list].sort((a, b) => {
+    const t = Date.parse(b.created_at) - Date.parse(a.created_at);
+    if (Number.isFinite(t) && t !== 0) return t;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+/**
  * 工作包 CU1：成功建置 →「以此映像部署」入口。
  * 後端 ``image_uri``＝完整 ECR 引用（``<registry>/tenants/<ns>/<image>@<digest>``，
  * digest 已釘選）；舊後端無此欄位時退回 ``image_name``（用戶仍需自貼 URI）。
@@ -129,7 +143,7 @@ export default function BuildsPage() {
       try {
         const list = await fetchBuilds();
         if (cancelled) return;
-        setBuilds(list);
+        setBuilds(sortBuildsNewestFirst(list));
         setSource('api');
       } catch (e) {
         if (cancelled) return;

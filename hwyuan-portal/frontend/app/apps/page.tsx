@@ -1,23 +1,29 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import AppState from '@/components/AppState';
 import TenantSetup from '@/components/TenantSetup';
-import { Empty, Loading, PageHead, Stats } from '@/components/ui';
+import { Empty, Loading, Notice, PageHead, Section, Stats, Status, fmtDate } from '@/components/ui';
 import {
   fetchApps,
+  fetchStacks,
   fetchUsageSummary,
   formatDollars,
   ApiError,
   getAuthToken,
   type ApiApp,
+  type ApiStack,
 } from '@/lib/api';
+import { stackServices, stackStatusTone, STACK_STATUS_LABEL } from '@/lib/stacks';
 
 /**
  * 我的應用：GET /v1/apps＋本月費用 GET /v1/usage/summary。
  * 未登入顯示登入提示；後端回 404「租戶尚未建立」時顯示建立租戶表單。
+ *
+ * WORKPKG-QE4：下方另加「堆疊服務」區（GET /v1/stacks，非 deleted）——
+ * compose 堆疊及其服務列在那裡顯示；堆疊 fetch 失敗只影響該區，不影響應用表。
  */
 
 export default function AppsPage() {
@@ -27,6 +33,21 @@ export default function AppsPage() {
   // 當月費用（GET /v1/usage/summary）：app_id → cost_cents；無資料顯示「—」
   const [monthlyCostCents, setMonthlyCostCents] = useState<Record<string, number>>({});
   const [monthTotalCents, setMonthTotalCents] = useState<number | null>(null);
+  // WORKPKG-QE4：堆疊服務（GET /v1/stacks）。stacks=null 且無 error → 載入中；
+  // collapsedStacks 收「收合中」的 stack id（預設全部展開，見 toggleStack）。
+  const [stacks, setStacks] = useState<ApiStack[] | null>(null);
+  const [stacksError, setStacksError] = useState<string | null>(null);
+  const [collapsedStacks, setCollapsedStacks] = useState<Set<string>>(new Set());
+
+  /** 收合／展開某個堆疊的服務列（預設展開）。 */
+  function toggleStack(id: string) {
+    setCollapsedStacks((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -68,6 +89,17 @@ export default function AppsPage() {
         }
       }
     })();
+    // WORKPKG-QE4：堆疊為加值資訊——平行 fetch，失敗只影響「堆疊服務」區，
+    // 不影響應用表（租戶尚未建立時兩邊都會 404，該區不会渲染）。
+    fetchStacks()
+      .then((list) => {
+        if (cancelled) return;
+        setStacks(list);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setStacksError(e instanceof Error ? e.message : '無法載入堆疊清單。');
+      });
     return () => {
       cancelled = true;
     };
@@ -194,6 +226,113 @@ export default function AppsPage() {
             </table>
           </div>
         </div>
+      )}
+
+      {/* WORKPKG-QE4：堆疊服務（GET /v1/stacks，非 deleted）。服務列似 app 列，
+          但**不**連 /apps/{id}（堆疊不在 apps 表，連了會 404）；管理去 /compose。 */}
+      {source === 'api' && (
+        <Section
+          title="堆疊服務"
+          hint="Compose 部署的多服務堆疊。服務狀態與堆疊部署狀態一致；編輯、重部署與刪除請到 Compose 頁。"
+          actions={
+            <Link href="/compose" className="linkbtn">
+              到 Compose 管理堆疊
+            </Link>
+          }
+        >
+          {stacksError && <Notice tone="err">{stacksError}</Notice>}
+          {stacks === null && !stacksError && <p className="muted caption">堆疊載入中…</p>}
+          {stacks !== null && stacks.length === 0 && !stacksError && (
+            <p className="muted caption">
+              還沒有堆疊。到{' '}
+              <Link href="/compose" className="linkbtn">
+                Compose
+              </Link>{' '}
+              貼上 compose 檔，建立第一個多服務堆疊。
+            </p>
+          )}
+          {stacks !== null && stacks.length > 0 && (
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>堆疊／服務</th>
+                    <th>狀態</th>
+                    <th>網址</th>
+                    <th className="num">副本</th>
+                    <th>每個副本</th>
+                    <th className="num">本月費用</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stacks.map((s) => {
+                    const services = stackServices(s.definition);
+                    const collapsed = collapsedStacks.has(s.id);
+                    const statusLabel = STACK_STATUS_LABEL[s.status] ?? s.status;
+                    const statusTone = stackStatusTone(s.status);
+                    return (
+                      <Fragment key={s.id}>
+                        <tr>
+                          <td>
+                            <span className="table__main">{s.name}</span>{' '}
+                            <button
+                              type="button"
+                              className="linkbtn"
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleStack(s.id)}
+                            >
+                              {collapsed ? '展開服務' : '收合服務'}
+                            </button>
+                            <span className="table__sub">
+                              {services.length} 個服務 · 最後更新 {fmtDate(s.updated_at)}
+                            </span>
+                          </td>
+                          <td>
+                            <Status tone={statusTone}>{statusLabel}</Status>
+                          </td>
+                          <td>
+                            <span className="muted">—</span>
+                          </td>
+                          <td className="num">
+                            <span className="muted">—</span>
+                          </td>
+                          <td>
+                            <span className="muted">—</span>
+                          </td>
+                          <td className="num">
+                            <span className="muted">—</span>
+                          </td>
+                        </tr>
+                        {!collapsed &&
+                          services.map((svc) => (
+                            <tr key={`${s.id}-${svc.name}`} className="table__subrow">
+                              <td className="table__indent">
+                                <span className="table__main">{svc.name}</span>
+                                <span className="table__sub mono">{svc.image}</span>
+                              </td>
+                              <td>
+                                <Status tone={statusTone}>{statusLabel}</Status>
+                              </td>
+                              <td>
+                                <span className="muted">—</span>
+                              </td>
+                              <td className="num">{svc.replicas}</td>
+                              <td className="nowrap">
+                                {svc.cpu_millicores / 1000} vCPU · {svc.memory_mb} MiB
+                              </td>
+                              <td className="num">
+                                <span className="muted">—</span>
+                              </td>
+                            </tr>
+                          ))}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
       )}
     </AppShell>
   );

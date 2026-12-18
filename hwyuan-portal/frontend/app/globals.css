@@ -487,6 +487,9 @@ input[type="range"] { accent-color: var(--link); width: 100%; }
 .table__main { font-weight: 600; color: var(--ink); text-decoration: none; }
 a.table__main:hover { color: var(--link); text-decoration: underline; }
 .table__sub { display: block; color: var(--muted); }
+/* WORKPKG-QE4：/apps 頁堆疊服務子列（縮排＋淺底，與堆疊列區隔）。 */
+.table tr.table__subrow td { background: #FBFCFD; }
+.table td.table__indent { padding-left: 1.75rem; }
 
 .bar-cell { width: 8rem; vertical-align: middle !important; }
 .bar { display: block; height: 0.5rem; min-width: 2px; background: var(--link); border-radius: 2px; }

@@ -22,8 +22,12 @@ Application 命名沿用商店慣例 ``<tenant_username>--<stack>-<service>``
 把非終態任務重新入列（apply 冪等，重跑收斂到相同狀態）。
 
 已知限制（chart 現狀，非本包缺陷）：``_helm_parameters`` 只映射
-ports／resources／mode／os／replicas 等——compose 的 ``command``／``env``
-會保留在 definition 但暂不渲染進叢集。
+ports／resources／mode／os／replicas 等。WORKPKG-QE3（2026-12-18）：
+``build_spec`` 已把 definition 服务的 ``env``（dict）与 ``command``
+（list／string→argv）放进 ``run_options``——``_helm_parameters`` 的
+``env[i].name/value``／``command[i]`` 映射＋chart schema／模板本就支援，
+此前是 build_spec 不传导致 db 服务 env 全丢（MARIADB_ROOT_PASSWORD
+缺失→CrashLoopBackOff）。
 
 WORKPKG-PR5（2026-12-18，USER-JOURNEY-4 P1-2）：compose 服務層 ``volumes``
 挂载已接通——``chart_volumes`` 把 definition 的 mounts 轉為 chart
@@ -38,6 +42,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -144,6 +149,24 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
     name = service_app_name(tenant, stack.name, str(svc.get("name") or ""))
     # WORKPKG-PR5：compose volumes 挂载進 values（chart 渲染 PVC／emptyDir）。
     vols = chart_volumes(svc)
+    # WORKPKG-QE3：service ``env``（dict）與 ``command`` 進 ``run_options``——
+    # ``_helm_parameters`` 已支援 ``run_options.env``（dict→``env[i].name/value``）
+    # 與 ``run_options.command``（list→``command[i]``），chart schema 亦有 env／
+    # command 欄位；舊 build_spec 不傳 → db 等服務 env 全丢（MARIADB_ROOT_PASSWORD
+    # 缺失 → CrashLoopBackOff）。env 值一律轉字串（chart schema 收 string）。
+    run_options: dict = {"ports": ports}
+    env = svc.get("env")
+    if isinstance(env, dict) and env:
+        run_options["env"] = {str(k): "" if v is None else str(v) for k, v in env.items()}
+    command = svc.get("command")
+    if isinstance(command, list) and command:
+        run_options["command"] = [str(c) for c in command]
+    elif isinstance(command, str) and command.strip():
+        # compose command 可以是字串（shell 形式）——拆成 argv list 送 chart
+        # （chart schema ``command`` 為字串 array）。
+        argv = shlex.split(command)
+        if argv:
+            run_options["command"] = argv
     return AppSpec(
         name=name,
         image=image,
@@ -151,7 +174,7 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
         values={
             "os": "linux",
             "mode": "service",
-            "run_options": {"ports": ports},
+            "run_options": run_options,
             # WORKPKG-QD1：stack 服務預設預留 250m→100m（definition 未填時）。
             "cpu_millicores": int(svc.get("cpu_millicores") or 100),
             "memory_mb": int(svc.get("memory_mb") or 256),

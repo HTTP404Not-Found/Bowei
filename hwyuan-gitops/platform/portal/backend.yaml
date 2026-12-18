@@ -87,7 +87,12 @@ spec:
           # QT1（2026-12-18）：shared-mini 对外 port 不設限——plans.yaml
           # max_external_ports／services_nodeports 0 → 65535；拆 plans_data
           # 「shared-mini must not allow ports」验证；digest 见 ECR tag qt1-20261218。
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:f44939c06d2f1cb15b10d97266f282c0fe7c3ce27aca55788d923906155d93d0  # QD1: qd1-20261218（CPU 預設預留 250m→100m：compose_convert／stacks router／stack_deploy／schemas StackServiceIn 預設值）@sha256:f44939c0…（前值 QT1 @be1b1aba…）
+          # QD3（2026-12-18）：/v1/builds 列表改最新在上（order_by created_at
+          # desc, id desc）；digest 见 ECR tag qd3-20261218。
+          # QE3（2026-12-18）：stack_deploy.build_spec 渲染 service env／command
+          # 進 chart（修 my-stack-db CrashLoop：MARIADB_ROOT_PASSWORD 丢失）；
+          # digest 见 ECR tag qe3-20261218。
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:c7f367f7a425e883ca7c4c361212111aa1157279f09bfc15367deaf605a41e93  # QE3: qe3-20261218（stack service env 渲染）@sha256:c7f367f7…e93（前值 QD3 @2eefdd9f…d12）
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
