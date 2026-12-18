@@ -473,3 +473,20 @@ details p { padding: 0 0 1.25rem; color: var(--muted); max-width: 42em; }
   .services__name { grid-row: auto; }
   .toc { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 專題介紹區塊：組員、動機、POC、雲端服務、參考資料 */
+.intro { color: var(--muted); max-width: 42em; margin-top: 0.75rem; }
+.team { list-style: none; margin: 2rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--gap); }
+.team li { text-align: center; }
+.team__photo { display: grid; place-items: center; width: 9rem; height: 9rem; margin: 0 auto 0.9rem; border-radius: 50%; background: var(--mist); border: 1px solid var(--rule); color: var(--muted); font-family: var(--mono); font-size: 1.75rem; object-fit: cover; }
+.team h3 { font-size: 1.1rem; }
+.team p { color: var(--muted); font-size: 0.9rem; }
+.svc { width: 100%; margin-top: 1.5rem; border-collapse: collapse; background: var(--paper); border: 1px solid var(--rule); }
+.svc th, .svc td { padding: 0.8rem 1rem; text-align: left; border-top: 1px solid var(--rule); vertical-align: top; }
+.svc thead th { border-top: 0; background: var(--paper); color: var(--muted); font-size: 0.85rem; }
+.svc tbody th { font-family: var(--mono); font-weight: 600; font-size: 0.85rem; white-space: nowrap; width: 14rem; }
+.sub { margin-top: 2.5rem; }
+.sub + .checks { margin-top: 0.75rem; }
+.refs { margin: 1.25rem 0 0; padding-left: 1.2rem; }
+.refs li { padding: 0.2rem 0; }
+@media (max-width: 600px) { .svc tbody th { white-space: normal; width: auto; } }
