@@ -407,3 +407,26 @@ def test_update_stack_retains_named_volumes(client, tenant, db_session):
         AuditLog.action == "stack.update"
     ).one()
     assert log.detail["retained_volumes"] == ["pgdata"]
+
+def test_update_stack_removed_service_deletes_application(client, tenant, db_session, monkeypatch):
+    """從 stack 拿掉服務時，對應叢集端 Application 要一併移除。"""
+    from app.services import stack_deploy
+
+    deleted: list[str] = []
+
+    class _Fake:
+        def delete(self, name):
+            deleted.append(name)
+
+    monkeypatch.setattr(stack_deploy, "get_argocd_client", lambda: _Fake())
+    stack = _create_stack(client)
+    resp = client.patch(
+        f"/v1/stacks/{stack['id']}:update",
+        json={"services": [{"name": "web", "image": "nginx:1.27"}]},
+        headers=HDRS,
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(deleted) == 1 and deleted[0].endswith("db") or "db" in deleted[0]
+    log = db_session.query(AuditLog).filter(AuditLog.action == "stack.update").one()
+    assert log.detail["removed"] == ["db"]
+    assert log.detail["applications_deleted"] == deleted

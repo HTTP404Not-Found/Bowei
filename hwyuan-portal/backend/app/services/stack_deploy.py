@@ -433,6 +433,26 @@ def deploy_stack(
     )
 
 
+def delete_service_applications(
+    tenant: Tenant, stack_name: str, service_names: list[str]
+) -> tuple[list[str], str]:
+    """best-effort 移除已從 stack 拿掉的服務對應的叢集端 Application
+    （:update 刪除服務時呼叫；失敗不阻斷更新，錯誤回傳給 audit）。"""
+    if not service_names:
+        return [], ""
+    client = get_argocd_client()
+    deleted: list[str] = []
+    error = ""
+    for svc in service_names:
+        name = service_app_name(tenant, stack_name, svc)
+        try:
+            client.delete(name)
+            deleted.append(name)
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"[:300]
+    return deleted, error
+
+
 def delete_stack_applications(tenant: Tenant, stack: Stack) -> tuple[list[str], str]:
     """best-effort 移除叢集端 Application（與部署同名慣例；失敗不阻斷軟刪除）。"""
     client = get_argocd_client()
