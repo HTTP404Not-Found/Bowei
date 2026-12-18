@@ -226,6 +226,9 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
             labels.get("topology.kubernetes.io/zone")
             or labels.get("failure-domain.beta.kubernetes.io/zone")
         )
+        kvm = labels.get("node-restriction.kubernetes.io/kvm") == "true" or labels.get(
+            "katacontainers.io/kata-runtime"
+        ) == "true"
         capacity = (item.get("status") or {}).get("capacity") or {}
         cpu_cap = parse_cpu_millicores(capacity.get("cpu"))
         mem_cap = parse_memory_mb(capacity.get("memory"))
@@ -239,6 +242,7 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
                 zone=zone,
                 cpu_capacity_millicores=cpu_cap,
                 memory_capacity_mb=mem_cap,
+                kvm=kvm,
                 status="cordoned" if unschedulable else "active",
             )
             db.add(node)
@@ -246,6 +250,7 @@ def sync_nodes(db: Session, runner: Callable[..., str] | None = None) -> dict:
         else:
             summary["updated"] += 1
             node.instance_type = instance_type or node.instance_type
+            node.kvm = kvm
             if zone:
                 node.zone = zone
             if cpu_cap:
@@ -325,13 +330,16 @@ def list_node_pods(db: Session, node_name: str, runner: Callable[..., str] | Non
         labels = meta.get("labels") or {}
         app_id = labels.get(APP_ID_LABEL) or None
         tenant_id = None
+        tenant_name = None
+        app_name = None
         app = apps_by_id.get(app_id) if app_id else None
         if app is not None:
             tenant_id = app.tenant_id
-        else:
-            tenant = tenants_by_ns.get(namespace)
-            if tenant is not None:
-                tenant_id = tenant.id
+            app_name = app.name
+        tenant = tenants_by_ns.get(namespace)
+        if tenant is not None:
+            tenant_id = tenant_id or tenant.id
+            tenant_name = tenant.username
         phase = (item.get("status") or {}).get("phase") or ""
         cpu_req, mem_req = _pod_requests(item)
         rows.append(
@@ -343,6 +351,8 @@ def list_node_pods(db: Session, node_name: str, runner: Callable[..., str] | Non
                 "memory_mb": mem_req,
                 "app_id": app_id,
                 "tenant_id": tenant_id,
+                "tenant_name": tenant_name,
+                "app_name": app_name,
             }
         )
     rows.sort(key=lambda r: (r["namespace"], r["name"]))

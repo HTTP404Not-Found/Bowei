@@ -348,6 +348,8 @@ class NodeOut(BaseModel):
     # optional、預設 0＝無資料，向後相容舊 client）
     cpu_requested_millicores: int = 0
     memory_requested_mb: int = 0
+    # 支援 KVM（Kata 隔離）＝可跑租戶容器；舊資料預設 False
+    kvm: bool = False
     zone: str | None = None
 
     model_config = {"from_attributes": True}
@@ -370,6 +372,9 @@ class NodePodOut(BaseModel):
     memory_mb: int = 0
     app_id: str | None = None
     tenant_id: str | None = None
+    # 人看得懂的歸屬：租戶帳號名與應用名（無法解析為 None）
+    tenant_name: str | None = None
+    app_name: str | None = None
 
 
 class ControlPlaneNodeOut(BaseModel):
