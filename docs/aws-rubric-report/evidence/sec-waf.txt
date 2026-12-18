@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# WAF hwyuan-console-waf ['AWSManagedRulesCommonRuleSet', 'rate-limit-2000', 'console-admin-path-deny', 'waf-injection-query', 'waf-injection-path', 'AWSManagedRulesKnownBadInputsRuleSet']

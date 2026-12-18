@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# Cognito ['hwyuan-tenants', 'hwyuan-operators']

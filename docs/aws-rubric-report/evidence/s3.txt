@@ -1,0 +1,10 @@
+# S3 buckets
+hwyuan-etcd-snapshot
+hwyuan-irsa-oidc
+hwyuan-lab-artifacts-175827184138
+hwyuan-loki
+hwyuan-node-broker
+hwyuan-site-ky-175827184138
+hwyuan-tfstate-175827184138
+hwyuan-trail-175827184138
+hwyuan-velero-175827184138

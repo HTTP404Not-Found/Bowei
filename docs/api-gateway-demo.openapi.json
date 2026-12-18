@@ -1,0 +1,23 @@
+{
+  "openapi" : "3.0.1",
+  "info" : {
+    "title" : "hwyuan-demo-api",
+    "version" : "2026-12-18T21:16:57Z"
+  },
+  "servers" : [ {
+    "url" : "https://wyq2snqorf.execute-api.us-west-2.amazonaws.com/{basePath}",
+    "variables" : {
+      "basePath" : {
+        "default" : "prod"
+      }
+    }
+  } ],
+  "paths" : {
+    "/items" : {
+      "get" : { },
+      "post" : { }
+    }
+  },
+  "components" : { },
+  "x-amazon-apigateway-security-policy" : "TLS_1_0"
+}

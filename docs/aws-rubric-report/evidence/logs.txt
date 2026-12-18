@@ -1,0 +1,8 @@
+## invocations & avg duration (ms)
+   {'invocations': '4', 'avg_ms': '88.6675', 'max_mb': '85.8307'}
+## errors
+## recent REPORT lines
+   {'@timestamp': '2026-12-18 21:17:38.334', '@requestId': '2581f32a-705b-48f2-b2ad-e9c79f971bef', '@duration': '23.31'}
+   {'@timestamp': '2026-12-18 21:17:19.094', '@requestId': 'c569e4d0-8246-4570-832b-50b5fb7c721c', '@duration': '23.82'}
+   {'@timestamp': '2026-12-18 21:17:18.515', '@requestId': '778dcf51-4d7d-4f72-971b-e956e22d0a6f', '@duration': '26.71'}
+   {'@timestamp': '2026-12-18 21:17:00.035', '@requestId': '79bc0f23-6400-4679-8bc6-70b37bae9e9f', '@duration': '280.83'}

@@ -1,0 +1,22 @@
+$ ls */.github/workflows/
+hwyuan-charts/.github/workflows/:
+helm.yml
+
+hwyuan-gitops/.github/workflows/:
+isolation-daily.yml
+validate.yml
+
+hwyuan-infra/.github/workflows/:
+terraform.yml
+
+hwyuan-operators/.github/workflows/:
+exposure-scan.yml
+isolation-test.yml
+security-admission-test.yml
+tests.yml
+
+hwyuan-portal/.github/workflows/:
+ci.yml
+
+hwyuan-site/.github/workflows/:
+deploy.yml

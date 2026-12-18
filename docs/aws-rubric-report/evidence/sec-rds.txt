@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# RDS [('hwyuan-portal-db', '18.3', 'MultiAZ', True)]

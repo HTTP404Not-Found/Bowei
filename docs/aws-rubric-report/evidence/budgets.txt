@@ -1,0 +1,40 @@
+[
+ {
+  "BudgetName": "hwyuan-monthly",
+  "BudgetLimit": {
+   "Amount": "50.0",
+   "Unit": "USD"
+  },
+  "CostTypes": {
+   "IncludeTax": true,
+   "IncludeSubscription": true,
+   "UseBlended": false,
+   "IncludeRefund": true,
+   "IncludeCredit": true,
+   "IncludeUpfront": true,
+   "IncludeRecurring": true,
+   "IncludeOtherSubscription": true,
+   "IncludeSupport": true,
+   "IncludeDiscount": true,
+   "UseAmortized": false
+  },
+  "TimeUnit": "MONTHLY",
+  "TimePeriod": {
+   "Start": "2026-12-01 00:00:00+00:00",
+   "End": "2087-06-15 00:00:00+00:00"
+  },
+  "CalculatedSpend": {
+   "ActualSpend": {
+    "Amount": "0.0",
+    "Unit": "USD"
+   },
+   "ForecastedSpend": {
+    "Amount": "14.132",
+    "Unit": "USD"
+   }
+  },
+  "BudgetType": "COST",
+  "LastUpdatedTime": "2026-12-18 21:17:02.429000+00:00",
+  "HealthStatus": {
+   "Status": "HEALTHY",
+   "LastUpdatedTime": "2026-12-18 21:17:01.708000+00:00"
