@@ -88,6 +88,8 @@
 | Cloudflare API token | `dns` 模組用（若啟用） |
 | TLS 憑證／私鑰 | 重簽（lego／cert-manager） |
 
+> 📋 以上帳號相關變數的**集中速查表**（含 region／ECR／Cognito／DNS zone／AMI 等 15 項）見 **§7 新帳號必改變數速查**（QC3 補，2026-12-18）。
+
 ## 5. 排除清單（相對原工作區，不入庫）
 
 - **建置產物／依賴**：`.terraform/`（providers，原樹 ~10G）、`node_modules/`、`.next/`、`.venv/`、`__pycache__/`、`*.pyc`、`dist/`、`build/`
@@ -105,3 +107,26 @@
 - `STATUS-MATRIX.md`（166 任務總覽）、`docs/INDEX.md`（文件總索引）
 
 > 注意：`docs/`、`lab/` 內出现的帳號 ID、公網 IP、`sg-`／`subnet-`／`ami-` ID 等為原 Lab 帳號的歷史記錄（**非秘密**，原工作區文件已判定可記錄）；新帳號重建時換成自己的值即可。
+
+## 7. 新帳號必改變數速查（QC3 補，2026-12-18）
+
+> 在第二個 AWS 帳號重建時，逐項替換下表變數。原值均屬舊 Lab 帳號（175827184138、us-west-2），僅供結構參考；**不得**把舊帳號值直接沿用。
+
+| # | 變數／位置 | 舊 Lab 值（參考） | 新帳號做法 |
+|---|---|---|---|
+| 1 | AWS account_id | `175827184138` | `aws sts get-caller-identity` 確認自己的帳號；填入 `ca-iam` 等模組 tfvars 的 `account_id` |
+| 2 | region | `us-west-2` | 各模組 tfvars 的 `region`、`AWS_DEFAULT_REGION`、portal backend 的 `COGNITO_REGION`、`bootstrap/applicationset-platform.yaml` 的 `REPLACE_REGION` |
+| 3 | AWS CLI profile | `hwyuan` | 自建 profile（`~/.aws/credentials`，chmod 600） |
+| 4 | TF state bucket | `hwyuan-tfstate-175827184138` | 新帳號自建 S3 bucket＋`terraform init -backend-config="bucket=***"`（§3.1.4） |
+| 5 | ECR registry 路徑 | `<account-id>.dkr.ecr.us-west-2.amazonaws.com` | `bootstrap/applicationset-platform.yaml` 的 `REPLACE_ACCOUNT`／`REPLACE_REGION`（§3.3.2） |
+| 6 | GitOps repoURL | `REPLACE_OWNER` placeholder | `bootstrap/root-app.yaml` 指向自己的 git repo（§3.3.2） |
+| 7 | Cognito 池／client | Lab 自建池＋public client | 新建池與 client；backend env：`COGNITO_USER_POOL_ID`、`COGNITO_AUDIENCE`；frontend：`NEXT_PUBLIC_COGNITO_DOMAIN`、`NEXT_PUBLIC_COGNITO_CLIENT_ID`、`NEXT_PUBLIC_COGNITO_SCOPES`（§3.5） |
+| 8 | RDS／DATABASE_URL | Lab RDS | 新 RDS（master 密碼走 Secrets Manager `--manage-master-user-password`）；backend 只認 `DATABASE_URL`（§3.5） |
+| 9 | 網域／Cloudflare zone | `apps.hwyuan.uk`＋Cloudflare 三 zone | `dns` 模組（Cloudflare API token）；backend env：`SUBDOMAIN_BASE_DOMAIN`、`CUSTOM_DOMAIN_CNAME_TARGET`（§3.1.6、§3.5） |
+| 10 | Route53 zone／external-dns | `*.apps.hwyuan.uk` alias 到 NLB（zone `Z02622313PJERHS2R12NW`） | 若启用 external-dns（provider aws／Route53）：改 values 的 zone 與 `domainFilters`；ACM 憑證與 NLB SNI 需对新帳號重簽（見 `lab/site/ingress.yaml`、`lab/DNS-CLOUDFLARE.md`） |
+| 11 | AMI ID | us-west-2 的 Ubuntu AMI | `lab-control-asg` tfvars 的 `ami_id`——**AMI ID 因 region 而異**，新 region 需重新查詢（§3.1.2） |
+| 12 | RKE2 cluster token | SSM `/hwyuan/rke2-token` | `TF_VAR_rke2_token` 環境變數注入，或新帳號發布到 SSM（`lab/rke2-token-publish.sh`）（§3.1.3） |
+| 13 | Grafana admin 密碼 | 已去識別（`REDACTED-BX1`） | chart 隨機產生或自行注入 Secret（§3.3.5） |
+| 14 | TLS／ACME 憑證 | `lab/tls/`（不入庫） | 对新網域重簽（lego／cert-manager）（§3.1.6） |
+| 15 | 文件內歷史 ID | `sg-*`／`subnet-*`／`ami-*`／公網 IP | 舊帳號歷史記錄（非秘密）；重建時換成自己的值（見 §6 末尾注） |
+
