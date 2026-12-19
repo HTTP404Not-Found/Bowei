@@ -48,6 +48,23 @@ etcd-snapshot-schedule-cron: "0 * * * *"
 EOC
 )
 
+# RKE2 內建 Traefik 的 HelmChartConfig（線上：容許排到 control-plane）
+mkdir -p /var/lib/rancher/rke2/server/manifests
+cat > /var/lib/rancher/rke2/server/manifests/rke2-traefik-config.yaml <<'EOM'
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  failurePolicy: reinstall
+  valuesContent: |-
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+EOM
+
 systemctl enable --now rke2-server
 
 echo "BOOTSTRAP_DONE" >> /var/log/hwyuan-bootstrap.log

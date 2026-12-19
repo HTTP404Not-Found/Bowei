@@ -64,3 +64,24 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 - **`hwyuan-rke2-reg`**：internal NLB，只掛 control 所在子網路，9345→`hwyuan-rke2-9345`、6443→`hwyuan-rke2-6443`（instance 型 TCP，healthy 2／unhealthy 3，保留 client IP）。
 - **`hwyuan-dedicated-nodes-sg`**：入站只收 `hwyuan-lab-sg` 與自己；出站 6443、9345（節點 SG）、53 tcp／udp、443。
 - 匯出時間點所有 EC2 皆為 stopped（Lab session 結束），IP 在重啟後會改變。
+
+## 7. 叢集與節點內部（2026-12-19 開機後唯讀匯出）
+
+**RKE2 / 節點**
+- RKE2 `v1.37.3+rke2r1`，Ubuntu 24.04.5、kernel 7.0.0-1021-aws。6 個節點全 Ready；control 帶 taint `node-role.kubernetes.io/control-plane:NoSchedule`。
+- control `/etc/rancher/rke2/config.yaml`：token、`write-kubeconfig-mode "0644"`、`tls-san`（公網 IP）、kubelet 參數（system-reserved cpu 200m／mem 500Mi／ephemeral 1Gi；kube-reserved cpu 200m／mem 500Mi；eviction-hard nodefs／imagefs <1Gi；pod-max-pids 4096；image-gc 80／70）、controller-manager／scheduler `bind-address=0.0.0.0`、`etcd-expose-metrics`、etcd S3 每小時快照（保留 24、folder `etcd/<node>`）。已寫入 `lab-replica` 的 control userdata。
+- `rke2-pss.yaml`：PodSecurity 預設 enforce=privileged（不限制），由 Kyverno／VAP 負責准入。
+- 載入模組 `nf_conntrack`；sysctl 為 Ubuntu 預設，無自訂。
+- `HelmChartConfig/rke2-traefik`（kube-system）：僅加 control-plane toleration；已寫入 control userdata 的 `/var/lib/rancher/rke2/server/manifests/`。
+- 節點標籤：worker 以 kubelet 帶 `hwyuan.uk/pool=shared`；`node-restriction.kubernetes.io/pool=shared`、`/kvm=true` 由 node-attestor 標記；`kata-deploy.katacontainers.io/default`、`katacontainers.io/kata-runtime` 由 kata-deploy 標記（只在 m8i KVM 節點）。這些是控制器寫的，重建後自動出現。
+
+- worker 節點（kvm-2、kvm 已讀）：`/etc/rancher/rke2/config.yaml` 只有 `server: https://<control 私有 IP>:9345`、token、`kubelet-arg` image-gc 80／70，kvm-2 另有 `node-label hwyuan.uk/pool=shared`（kvm 沒有，由 node-attestor 標記）；`/dev/kvm` 存在；kata 由 kata-deploy 裝到 `/opt/kata`；模組只載 `nf_conntrack`。
+
+**叢集內**
+- StorageClass：`gp3`（ebs.csi，預設，WaitForFirstConsumer，Delete）、`efs-cb-sc`（efs.csi，Retain，測試用）。RuntimeClass：crun、kata、kata-qemu-runtime-rs、nvidia、nvidia-experimental、sysbox、windows-2022。
+- Argo CD：43 個 Application（`platform-*` 皆指向 `hwyuan-gitops` 的 `platform/<名稱>`，租戶應用指向 `charts/generic-app`）、AppProject `default`／`tenants`、ApplicationSet `platform`。目前 40 Synced/Healthy、3 Progressing；`platform-kube-prometheus-stack` 為 Degraded（記錄當下狀態，非設定）。
+- 平台命名空間：argocd、build-system、cert-manager、descheduler、external-dns、external-secrets、git-source、hwyuan-portal、kyverno、logging、monitoring、nvidia-device-plugin、opencost、site-demo、system-upgrade、test-app、traefik、usage-dashboard、velero 等；租戶命名空間 `t-<id>` 由 portal 動態建立。
+- CronJob：descheduler（每 2 分）、ecr-secret-refresh（每 6 小時）、pod-cleanup（每 30 分）、retention-purge（每日 03:30）、hwyuan-status-check（每 5 分）、velero-cred-refresh（每 2 小時）。
+- PV（EBS CSI 動態配置）：Prometheus 20 GiB、Alertmanager 2 GiB、Loki 5 GiB、portal backend-data 1 GiB、git-source 2 GiB，另有租戶 stack 的資料庫卷。
+
+**與 repo 的比對結論**：Argo 管的 platform／policies、portal、site-cloud、traefik-admin／security、velero 等都已在 `hwyuan-gitops`；`site-demo` 狀態頁（`lab/site-status/`）、portal 前端（`hwyuan-portal/deploy/frontend.yaml`）、git-source（`lab/rc4-git/`）在 Bowei。原本 repo 沒有的是 `HelmChartConfig/rke2-traefik`、節點 userdata／config、ALB／NLB／SG／WAF／Backup／CloudTrail／Budgets，這些現已全部補入（`lab-replica`、`account-extras`、本檔）。
