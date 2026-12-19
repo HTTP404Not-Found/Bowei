@@ -72,6 +72,33 @@
       </div>
     </section>
 
+    <section class="plain" id="lab" aria-labelledby="lab-title">
+      <div class="wrap">
+        <h2 id="lab-title">Lab 控制</h2>
+        <div class="labctl" id="labctl" data-api="https://lab-api.hwyuan.uk" hidden>
+          <dl class="labctl__grid">
+            <div><dt>Lab 狀態</dt><dd id="lab-state">—</dd></div>
+            <div><dt>剩餘時間</dt><dd id="lab-time">—</dd></div>
+            <div><dt>已用額度</dt><dd id="lab-usd">—</dd></div>
+            <div><dt>EC2</dt><dd id="lab-ec2">—</dd></div>
+          </dl>
+          <p class="labctl__msg" id="lab-msg" role="status" aria-live="polite"></p>
+          <div class="labctl__actions">
+            <button class="btn" type="button" id="lab-start">啟動全部服務</button>
+            <button class="btn btn--ghost" type="button" id="lab-pause">暫停 Lab</button>
+            <button class="btn btn--ghost" type="button" id="lab-resume">恢復</button>
+            <button class="btn btn--ghost" type="button" id="lab-logout">登出</button>
+          </div>
+          <form class="labctl__login" id="lab-login" hidden>
+            <label for="lab-token">存取密碼</label>
+            <input id="lab-token" type="password" autocomplete="current-password" required>
+            <button class="btn btn--small" type="submit">登入</button>
+          </form>
+        </div>
+        <noscript><p>Lab 控制需要開啟 JavaScript。</p></noscript>
+      </div>
+    </section>
+
 
     <section class="plain" id="team" aria-labelledby="team-title">
       <div class="wrap">
@@ -322,32 +349,6 @@ volumes:
       </div>
     </section>
 
-    <section class="plain" id="lab" aria-labelledby="lab-title">
-      <div class="wrap">
-        <h2 id="lab-title">Lab 控制</h2>
-        <div class="labctl" id="labctl" data-api="https://lab-api.hwyuan.uk" hidden>
-          <dl class="labctl__grid">
-            <div><dt>Lab 狀態</dt><dd id="lab-state">—</dd></div>
-            <div><dt>剩餘時間</dt><dd id="lab-time">—</dd></div>
-            <div><dt>已用額度</dt><dd id="lab-usd">—</dd></div>
-            <div><dt>EC2</dt><dd id="lab-ec2">—</dd></div>
-          </dl>
-          <p class="labctl__msg" id="lab-msg" role="status" aria-live="polite"></p>
-          <div class="labctl__actions">
-            <button class="btn" type="button" id="lab-start">啟動全部服務</button>
-            <button class="btn btn--ghost" type="button" id="lab-pause">暫停 Lab</button>
-            <button class="btn btn--ghost" type="button" id="lab-resume">恢復</button>
-            <button class="btn btn--ghost" type="button" id="lab-logout">登出</button>
-          </div>
-          <form class="labctl__login" id="lab-login" hidden>
-            <label for="lab-token">存取密碼</label>
-            <input id="lab-token" type="password" autocomplete="current-password" required>
-            <button class="btn btn--small" type="submit">登入</button>
-          </form>
-        </div>
-        <noscript><p>Lab 控制需要開啟 JavaScript。</p></noscript>
-      </div>
-    </section>
 
     <section class="plain" id="references" aria-labelledby="references-title">
       <div class="wrap">
