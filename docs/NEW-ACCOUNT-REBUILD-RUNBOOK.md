@@ -121,7 +121,7 @@ root modules 在 `hwyuan-infra/terraform/`（`modules/` 是可 reuse 積木）�
 
 **租戶池（portal 用）**：
 1. 建 User Pool（例 `hwyuan-tenants`）：UsernameAttributes=`email`、AutoVerified=`email`、AllowAdminCreateUserOnly=false、MFA OFF、PasswordPolicy 8 字元＋四類字元。
-2. 建 **public app client**（例 `hwyuan-portal-client`）：無 secret；ExplicitAuthFlows=`ALLOW_USER_SRP_AUTH`＋`ALLOW_REFRESH_TOKEN_AUTH`（**不用 USER_PASSWORD_AUTH**——舊池實測不可用）；scopes `openid/email/profile`。
+2. 建 **public app client**（例 `hwyuan-portal-client`）：無 secret；ExplicitAuthFlows=`ALLOW_USER_SRP_AUTH`＋`ALLOW_USER_PASSWORD_AUTH`＋`ALLOW_REFRESH_TOKEN_AUTH`（以線上實際設定為準，見 `docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`）；scopes `openid/email/profile`。
 3. 建 **domain**（hosted UI，例 `hwyuan-tenants.auth.<region>.amazoncognito.com`）；callback URL 依 frontend 路由填（PKCE 流程）。
 4. frontend 環境變數：`NEXT_PUBLIC_COGNITO_DOMAIN`、`NEXT_PUBLIC_COGNITO_CLIENT_ID`、`NEXT_PUBLIC_COGNITO_SCOPES`（皆 build-time ARG）。
 5. lambda：`hwyuan-portal/lambda/presignup-domain-allowlist` 掛 pre-signup trigger（租戶網域白名單）。
@@ -185,3 +185,4 @@ root modules 在 `hwyuan-infra/terraform/`（`modules/` 是可 reuse 積木）�
 - **映像 digest 不會跟著帳號走**：`platform/portal/backend.yaml` 等處的 `@sha256:` 指向舊 ECR；新帳號 build/push 後要回填新 digest（§9）。腳本會列出殘留位置。
 - **`scripts/aws-extras/deploy.py`**：建立 CloudFormation／Lambda／API Gateway／Step Functions／CloudTrail／Budgets 示範；Lab 用 `LabRole`，新帳號請設環境變數 `ROLE_ARN` 指向自建的 Lambda／Step Functions 執行角色。
 - 憑證只放環境變數（`AWS_ACCESS_KEY_ID`／`AWS_SECRET_ACCESS_KEY`／`AWS_SESSION_TOKEN`），不寫入任何檔案。
+- **線上實際設定對照基準**：`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`（EC2 規格、SG 規則、WAF 6 條、Backup、Cognito、RDS、Route53／ACM），與 Terraform 不一致處以該檔為準。

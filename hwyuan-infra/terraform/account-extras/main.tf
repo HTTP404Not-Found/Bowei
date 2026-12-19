@@ -8,13 +8,15 @@ variable "alb_arn" {
 }
 
 locals {
-  managed_rules = {
-    CommonRuleSet  = { name = "AWSManagedRulesCommonRuleSet", priority = 10 }
-    KnownBadInputs = { name = "AWSManagedRulesKnownBadInputsRuleSet", priority = 20 }
-    SQLi           = { name = "AWSManagedRulesSQLiRuleSet", priority = 30 }
-    LinuxRuleSet   = { name = "AWSManagedRulesLinuxRuleSet", priority = 40 }
-    IpReputation   = { name = "AWSManagedRulesAmazonIpReputationList", priority = 50 }
-  }
+  # 與舊帳號線上 hwyuan-console-waf 一致（2026-12-19 用 get-web-acl 匯出）：
+  # 1 CommonRuleSet → 2 rate-limit → 3 console 後台路徑封鎖 → 4/5 注入特徵（query／path）→ 6 KnownBadInputs
+  injection_regex = file("${path.module}/injection.regex")
+}
+
+variable "console_host" {
+  description = "console 站網域；此 Host 的 /admin、/api/v1/admin、/v1/admin 路徑一律由 WAF 擋（後台只走 admin 站）"
+  type        = string
+  default     = "console.hwyuan.uk"
 }
 
 resource "aws_wafv2_web_acl" "console" {
@@ -25,43 +27,154 @@ resource "aws_wafv2_web_acl" "console" {
     allow {}
   }
 
-  dynamic "rule" {
-    for_each = local.managed_rules
-    content {
-      name     = rule.key
-      priority = rule.value.priority
-      override_action {
-        none {}
+  rule {
+    name     = "AWSManagedRulesCommonRuleSet"
+    priority = 1
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesCommonRuleSet"
+        vendor_name = "AWS"
       }
-      statement {
-        managed_rule_group_statement {
-          name        = rule.value.name
-          vendor_name = "AWS"
-        }
-      }
-      visibility_config {
-        cloudwatch_metrics_enabled = true
-        metric_name                = "${var.name_prefix}-${rule.key}"
-        sampled_requests_enabled   = true
-      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-common"
+      sampled_requests_enabled   = true
     }
   }
 
   rule {
-    name     = "rate-limit"
-    priority = 5
+    name     = "rate-limit-2000"
+    priority = 2
     action {
       block {}
     }
     statement {
       rate_based_statement {
-        limit              = var.waf_rate_limit
-        aggregate_key_type = "IP"
+        limit                 = var.waf_rate_limit
+        aggregate_key_type    = "IP"
+        evaluation_window_sec = 300
       }
     }
     visibility_config {
       cloudwatch_metrics_enabled = true
       metric_name                = "${var.name_prefix}-rate-limit"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "console-admin-path-deny"
+    priority = 3
+    action {
+      block {}
+    }
+    statement {
+      and_statement {
+        statement {
+          byte_match_statement {
+            search_string         = var.console_host
+            positional_constraint = "EXACTLY"
+            field_to_match {
+              single_header {
+                name = "host"
+              }
+            }
+            text_transformation {
+              priority = 0
+              type     = "NONE"
+            }
+          }
+        }
+        statement {
+          regex_match_statement {
+            regex_string = "^/(admin|api/v1/admin|v1/admin)([/?].*)?$"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "NONE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-console-admin-path-deny"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "waf-injection-query"
+    priority = 4
+    action {
+      block {}
+    }
+    statement {
+      regex_match_statement {
+        regex_string = local.injection_regex
+        field_to_match {
+          query_string {}
+        }
+        text_transformation {
+          priority = 0
+          type     = "NONE"
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-injection-query"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "waf-injection-path"
+    priority = 5
+    action {
+      block {}
+    }
+    statement {
+      regex_match_statement {
+        regex_string = local.injection_regex
+        field_to_match {
+          uri_path {}
+        }
+        text_transformation {
+          priority = 0
+          type     = "NONE"
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-injection-path"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "AWSManagedRulesKnownBadInputsRuleSet"
+    priority = 6
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesKnownBadInputsRuleSet"
+        vendor_name = "AWS"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-known-bad-inputs"
       sampled_requests_enabled   = true
     }
   }

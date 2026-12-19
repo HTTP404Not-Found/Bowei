@@ -18,7 +18,7 @@ Terraform 基礎設施、Argo CD GitOps、Helm charts、Go operators、portal（
 > [`hwyuan-gitops`](https://github.com/http404not-found/hwyuan-gitops)。入口是 [`REBUILD.md`](REBUILD.md) 與
 > [`docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`](docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md)；新增
 > `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）與 `scripts/new-account/retarget.sh`（替換帳號專屬值）。
-> 重建流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)「跨帳號重建」。
+> 線上實際設定快照見 [`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`](docs/LIVE-AWS-SNAPSHOT-2026-12-19.md)；重建流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)「跨帳號重建」。
 
 ## 目錄結構
 
