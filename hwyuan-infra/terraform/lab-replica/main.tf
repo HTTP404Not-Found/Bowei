@@ -137,11 +137,12 @@ resource "aws_instance" "node" {
   }
 
   user_data = each.value.role == "control" ? templatefile("${path.module}/templates/control-userdata.sh.tftpl", {
-    token        = random_password.rke2_token.result
-    rke2_version = var.rke2_version
-    etcd_bucket  = var.etcd_snapshot_bucket
-    region       = var.region
-    etcd_folder  = "etcd/${each.key}"
+    token              = random_password.rke2_token.result
+    rke2_version       = var.rke2_version
+    etcd_bucket        = var.etcd_snapshot_bucket
+    region             = var.region
+    etcd_folder        = "etcd/${each.key}"
+    refresh_san_script = file("${path.module}/templates/refresh-rke2-san.sh")
     }) : templatefile("${path.module}/templates/worker-userdata.sh.tftpl", {
     token        = random_password.rke2_token.result
     rke2_version = var.rke2_version
