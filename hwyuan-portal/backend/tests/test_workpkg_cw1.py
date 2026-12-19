@@ -378,3 +378,19 @@ def test_open_session_no_pod_still_not_found():
         import asyncio
 
         asyncio.run(client.open_session(_exec_app(name="ubuntu"), command=["sh"]))
+
+def test_env_numeric_values_are_forced_to_string():
+    """純數字 env（如 MYSQL_ROOT_PASSWORD=123456）要加 forceString，否則 helm 解析成數字、StatefulSet 驗證失敗。"""
+    from app.services.app_reconciler import AppSpec
+    from app.services.argocd_kubectl import _helm_parameters
+
+    spec = AppSpec(
+        name="u--db",
+        image="mariadb:11",
+        replicas=1,
+        values={"namespace": "t-u", "run_options": {"env": {"PW": "123456", "NAME": "x"}}},
+    )
+    by_name = {p["name"]: p for p in _helm_parameters(spec)}
+    assert by_name["env[0].value"]["value"] == "123456"
+    assert by_name["env[0].value"].get("forceString") is True
+    assert by_name["env[1].value"].get("forceString") is True
