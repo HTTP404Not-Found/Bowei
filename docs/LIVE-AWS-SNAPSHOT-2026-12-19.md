@@ -16,6 +16,9 @@
 
 Launch template（專屬節點）：`hwyuan-dedicated-x86`、`hwyuan-dedicated-gpu`、`hwyuan-dedicated-graviton`（`hwyuan-infra/terraform/modules/dedicated-node`）。
 
+> 節點上除根碟外的額外 EBS（control 2 GiB；worker 1／2／5／20 GiB，`DeleteOnTermination=false`）是 EBS CSI 動態配置的 PVC，不是 EC2 本身的設定。
+> 重建用 Terraform：`hwyuan-infra/terraform/lab-replica`。
+
 ## 2. 網路
 
 - 預設 VPC `172.31.0.0/16`，4 個預設子網路（a／b／c／d 各一，`172.31.{32,16,0,48}.0/20`）；**沒有 NAT Gateway**（節點用公網 IP 出網）。

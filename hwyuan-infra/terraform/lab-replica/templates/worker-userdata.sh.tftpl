@@ -1,0 +1,32 @@
+#!/bin/bash
+# worker 節點 userdata：安裝 RKE2 agent 並加入 control。內容取自線上 hwyuan-worker-kvm-2 的 user-data（Lab 現況）
+set -x
+exec > /var/log/hwyuan-bootstrap.log 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+
+# SSM agent
+snap install amazon-ssm-agent --classic || true
+systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service
+
+# RKE2 agent
+curl -sfL https://get.rke2.io -o /tmp/rke2-install.sh
+INSTALL_RKE2_VERSION="${rke2_version}" INSTALL_RKE2_TYPE=agent sh /tmp/rke2-install.sh
+
+mkdir -p /etc/rancher/rke2
+( umask 077
+cat > /etc/rancher/rke2/config.yaml <<EOC
+server: https://${server_ip}:9345
+token: ${token}
+kubelet-arg:
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+node-label:
+  - "hwyuan.uk/pool=shared"
+EOC
+)
+chmod 600 /etc/rancher/rke2/config.yaml
+
+systemctl enable --now rke2-agent
+echo "BOOTSTRAP_DONE" >> /var/log/hwyuan-bootstrap.log

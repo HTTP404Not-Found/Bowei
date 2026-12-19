@@ -17,7 +17,7 @@ Terraform 基礎設施、Argo CD GitOps、Helm charts、Go operators、portal（
 > 🔁 **換到另一個 AWS 帳號重建（2026-12-19）**：整套 IaC／GitOps／chart／portal 原始碼都在本 repo 與
 > [`hwyuan-gitops`](https://github.com/http404not-found/hwyuan-gitops)。入口是 [`REBUILD.md`](REBUILD.md) 與
 > [`docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`](docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md)；新增
-> `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）與 `scripts/new-account/retarget.sh`（替換帳號專屬值）。
+> `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）`hwyuan-infra/terraform/lab-replica/`（照線上現況重建 6 台 EC2）與 `scripts/new-account/retarget.sh`（替換帳號專屬值）。
 > 線上實際設定快照見 [`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`](docs/LIVE-AWS-SNAPSHOT-2026-12-19.md)；重建流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)「跨帳號重建」。
 
 ## 目錄結構

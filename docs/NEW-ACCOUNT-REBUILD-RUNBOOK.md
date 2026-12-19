@@ -186,3 +186,4 @@ root modules 在 `hwyuan-infra/terraform/`（`modules/` 是可 reuse 積木）�
 - **`scripts/aws-extras/deploy.py`**：建立 CloudFormation／Lambda／API Gateway／Step Functions／CloudTrail／Budgets 示範；Lab 用 `LabRole`，新帳號請設環境變數 `ROLE_ARN` 指向自建的 Lambda／Step Functions 執行角色。
 - 憑證只放環境變數（`AWS_ACCESS_KEY_ID`／`AWS_SECRET_ACCESS_KEY`／`AWS_SESSION_TOKEN`），不寫入任何檔案。
 - **線上實際設定對照基準**：`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`（EC2 規格、SG 規則、WAF 6 條、Backup、Cognito、RDS、Route53／ACM），與 Terraform 不一致處以該檔為準。
+- **要「和舊 Lab 一模一樣」的 EC2 層**：用 `hwyuan-infra/terraform/lab-replica`（預設 VPC、單一 SG、6 台 EC2、internal NLB、userdata 取自線上實際值），取代 §3 步驟 6 的 ASG 版模組。
