@@ -14,7 +14,7 @@ systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service
 curl -sfL https://get.rke2.io -o /tmp/rke2-install.sh
 INSTALL_RKE2_VERSION="${rke2_version}" INSTALL_RKE2_TYPE=server sh /tmp/rke2-install.sh
 
-# 公網 IP 不寫死：每次 rke2-server 啟動前由 ExecStartPre 腳本從 IMDS 取得並寫入 config.yaml.d/10-public-ip.yaml（tls-san、node-external-ip）
+# 公網 IP 不寫死：每次 rke2-server 啟動前由 ExecStartPre 腳本從 IMDS 取得並寫入 config.yaml.d/10-public-ip.yaml（只設 tls-san；不可設 node-external-ip，否則 apiserver 會以公網 IP 對外宣告，叢集內 Pod 連不到 10.43.0.1）
 cat > /usr/local/bin/hwyuan-refresh-rke2-san.sh <<'EOS'
 ${refresh_san_script}
 EOS

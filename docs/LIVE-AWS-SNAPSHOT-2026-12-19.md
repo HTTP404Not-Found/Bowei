@@ -92,3 +92,4 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 - **Kata Pod 重啟後卡住**：重開機後 Kata 沙箱殘留（`created network with unattached endpoints`／container unknown state）會讓租戶 Pod 與 `buildkitd` 卡在 CrashLoopBackOff／Terminating。處置：刪除該 Pod（必要時 `--force --grace-period=0`），Deployment 會重建。
 - **`kube-prometheus-stack` Degraded**：只是重開機期間的暫態，Pod 回來後自動轉 Healthy。
 - **`retention-purge`**：CronJob 映像 `hwyuan-portal-backend:latest` 在 ECR 不存在 → ImagePullBackOff；已改為與 backend 相同的 digest（hwyuan-gitops #8）。
+- **不可設 `node-external-ip`**：一度為了更新 tls-san 一併寫入公網 IP，結果 apiserver `--advertise-address` 變公網 IP、`kubernetes` Service endpoint 指向公網 IP，worker 上的 Pod 連 `10.43.0.1:443` 逾時（CNI 與 kube-state-metrics 等失敗）。已移除，只保留 `tls-san`。

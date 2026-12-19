@@ -24,7 +24,7 @@ terraform apply -var etcd_snapshot_bucket=hwyuan-lab-artifacts-<帳號ID>   # �
 
 ## 公網 IP 不寫死（2026-12-19）
 
-EC2 停止再啟動後公網 IP 會變。control 的 `tls-san`／`node-external-ip` 不再寫進 `config.yaml`，而是由 `rke2-server` 的 `ExecStartPre`（`templates/refresh-rke2-san.sh`）在每次啟動前從 IMDS 取得目前公網 IP，寫到 `/etc/rancher/rke2/config.yaml.d/10-public-ip.yaml`（`tls-san+` 為附加）。線上 control 已套用同一做法並驗證憑證 SAN 為新 IP。若改用 Elastic IP，這支腳本仍然適用。
+EC2 停止再啟動後公網 IP 會變。control 的 `tls-san` 不再寫進 `config.yaml`，而是由 `rke2-server` 的 `ExecStartPre`（`templates/refresh-rke2-san.sh`）在每次啟動前從 IMDS 取得目前公網 IP，寫到 `/etc/rancher/rke2/config.yaml.d/10-public-ip.yaml`（`tls-san+` 為附加）。**刻意不設 `node-external-ip`**：設了之後 apiserver 的 advertise-address 變成公網 IP，`kubernetes` Service 的 endpoint 指向公網 IP，節點 SG 只放行 VPC 內來源，Pod 經 `10.43.0.1` 會連線逾時（2026-12-19 實測，造成 Pod 沙箱建立失敗）。線上 control 已套用同一做法並驗證憑證 SAN 為新 IP。若改用 Elastic IP，這支腳本仍然適用。
 
 ## 負載平衡器（`lb.tf`，2026-12-19 補，來自線上匯出）
 
