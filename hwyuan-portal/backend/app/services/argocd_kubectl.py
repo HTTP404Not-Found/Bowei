@@ -562,15 +562,20 @@ class KubectlArgoCDClient:
         if rc == 0:
             return
         username = spec.name.split("--", 1)[0]
-        rc, _o, err = self._run(
-            self._argv(
-                "create", "namespace", ns,
-                f"--label=platform.hwyuan.uk/tenant={username}",
-                "--label=platform.hwyuan.uk/tier=shared",
-            )
-        )
-        if rc != 0 and "AlreadyExists" not in err:
-            self._check(rc, err, f"create namespace {ns}")
+        # kubectl create namespace 不支援 --label，改用 apply manifest（冪等）。
+        manifest = {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": ns,
+                "labels": {
+                    "platform.hwyuan.uk/tenant": username,
+                    "platform.hwyuan.uk/tier": "shared",
+                },
+            },
+        }
+        rc, _o, err = self._run(self._argv("apply", "-f", "-"), stdin=json.dumps(manifest))
+        self._check(rc, err, f"create namespace {ns}")
 
     def _apply(self, spec: AppSpec, what: str) -> None:
         if self.ensure_namespace and not self.dry_run:
