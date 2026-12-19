@@ -22,14 +22,23 @@ terraform apply -var etcd_snapshot_bucket=hwyuan-lab-artifacts-<帳號ID>   # �
 
 接著：用 `terraform output control_public_ip` 取 control 位址，等 `BOOTSTRAP_DONE`，再照 `docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md` §8 起裝 Argo CD 與 gitops。
 
+## 負載平衡器（`lb.tf`，2026-12-19 補，來自線上匯出）
+
+- **console ALB `hwyuan-console-alb`**：443（TLS13-1-2-2021-06＋ACM 憑證）／80 轉 443；規則 1 admin 站（Cognito 登入→traefik-admin 8443）、2 grafana、3 console 站後台路徑 403、4 console 站→traefik、100 其他一律 403；4 個 target group（ip 型）與線上同名同埠同健康檢查。
+- **apps NLB `hwyuan-apps-nlb`**：80→30879、443→30091（ip 型，指 worker 節點）。
+- SG：`hwyuan-console-alb-sg`、`hwyuan-apps-nlb-sg`、`hwyuan-dedicated-nodes-sg`，以及節點 SG 的 8443／30091／30879 來源規則。
+- 必填變數：`console_cert_arn`（先在 `dns` 模組簽好 ACM）、`operators_user_pool_arn`、`operators_client_id`。
+- 把 `terraform output console_alb_arn` 帶給 `../account-extras` 的 `alb_arn`，WAF 就會關聯。
+
 ## 不在這裡建的東西
 
-- **節點上額外的 EBS 卷**（control 的 2 GiB、worker 的 1／2／5／20 GiB 等，`DeleteOnTermination=false`）都是 EBS CSI 動態配置的 PVC，叢集重建後由 PVC 自動產生。
-- **console ALB、apps NLB、Traefik NLB 與它們的 SG**：由 alb-controller／Service 建立。LB 建好後，要在 `hwyuan-lab-sg` 追加入站規則：8443 來自 console ALB 的 SG；30091 來自 apps NLB 與 console ALB 的 SG；30879 來自 apps NLB 的 SG（數值見線上快照 §2）。
+- **節點上額外的 EBS 卷**（control 的 2 GiB、worker 的 1／2／5／20 GiB 等）是 EBS CSI 動態配置的 PVC，叢集重建後自動產生。
+- **Traefik Service 的 NLB `k8s-traefik-traefik-*` 與它的 SG**：由 alb-controller 依 Service 建立（線上帶 `REPLACE_CLUSTER_NAME` 的占位名，重建時請在 alb-controller 的 clusterName 填真實值）。
 - WAF／CloudTrail／Backup／Budgets：見 `../account-extras`。RDS、ECR、S3、SNS：見 `../lab`。
 
 ## 已知與線上不同、待核對
 
 - 線上 worker-1／worker-3 的 user-data 是較舊版本（無 `node-label`、無 GC 參數），pool 標籤是後來手動補的；本模組一律用最新版的 worker 樣板。
-- 線上 hwyuan-worker-kvm／-3 的 user-data 未逐字比對（以 kvm-2 為準）。
-- Kata／containerd 在節點上的實際設定（`/opt/kata`）由 gitops 的 `platform/kata-deploy` 安裝，未納入 userdata。
+- 線上 hwyuan-worker-kvm／-3 的 user-data 未逐字比對（以 kvm-2 為準）；兩台 m8i worker 節點內部設定因 EC2 已停止、SSM 連不到而未讀取。Kata／containerd 設定由 gitops 的 `platform/kata-deploy` 安裝。
+- 線上 ALB／NLB 的 target 還留著一個已退役節點的 IP（172.31.30.184）；Terraform 只註冊現有 worker。
+- ALB 的 Cognito 動作 scope 在匯出時被截斷，假設為 `openid`（見 `lb.tf` 規則 1），請與線上核對。
