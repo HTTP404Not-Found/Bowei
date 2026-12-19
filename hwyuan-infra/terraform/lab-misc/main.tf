@@ -6,6 +6,8 @@ terraform {
     aws     = { source = "hashicorp/aws", version = ">= 6.0" }
     archive = { source = "hashicorp/archive", version = ">= 2.4" }
   }
+  # state：terraform init -backend-config="bucket=hwyuan-tfstate-430998106816" -backend-config="key=lab-misc.tfstate" -backend-config="region=us-west-2"
+  backend "s3" {}
 }
 
 variable "region" {
@@ -35,23 +37,29 @@ locals {
 }
 
 # ── 介紹站靜態網站 bucket（公開讀；舊帳號 hwyuan-site-ky-<acct>）──
-resource "aws_s3_bucket" "site" {
+# 註：Learner Lab 的 SCP 明確拒絕 s3:GetBucketObjectLockConfiguration，
+# 導致 aws_s3_bucket 資源的 read 必定失敗（v5/v6 皆同），故 bucket 本體先以
+# aws s3api create-bucket 建立，Terraform 只以 data source 參照，
+# 並管理 website / public access block / policy 三個子資源。
+#   aws s3api create-bucket --bucket hwyuan-site-ky-430998106816 \
+#     --create-bucket-configuration LocationConstraint=us-west-2
+data "aws_s3_bucket" "site" {
   bucket = "${var.name_prefix}-site-ky-${local.acct}"
 }
 resource "aws_s3_bucket_public_access_block" "site" {
-  bucket                  = aws_s3_bucket.site.id
+  bucket                  = data.aws_s3_bucket.site.id
   block_public_acls       = false
   block_public_policy     = false
   ignore_public_acls      = false
   restrict_public_buckets = false
 }
 resource "aws_s3_bucket_website_configuration" "site" {
-  bucket = aws_s3_bucket.site.id
+  bucket = data.aws_s3_bucket.site.id
   index_document { suffix = "index.html" }
   error_document { key = "404.html" }
 }
 resource "aws_s3_bucket_policy" "site" {
-  bucket     = aws_s3_bucket.site.id
+  bucket     = data.aws_s3_bucket.site.id
   depends_on = [aws_s3_bucket_public_access_block.site]
   policy = jsonencode({
     Version = "2012-10-17"
@@ -60,7 +68,7 @@ resource "aws_s3_bucket_policy" "site" {
       Effect    = "Allow"
       Principal = "*"
       Action    = "s3:GetObject"
-      Resource  = "${aws_s3_bucket.site.arn}/*"
+      Resource  = "${data.aws_s3_bucket.site.arn}/*"
     }]
   })
 }

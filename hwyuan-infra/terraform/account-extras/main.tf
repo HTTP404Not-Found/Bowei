@@ -193,14 +193,19 @@ resource "aws_wafv2_web_acl_association" "console" {
 }
 
 # ───────────── CloudTrail ─────────────
-resource "aws_s3_bucket" "trail" {
+# 註：Learner Lab 的 SCP 明確拒絕 s3:GetBucketObjectLockConfiguration，
+# aws_s3_bucket 資源的 read 必定失敗，故 bucket 先用 aws s3api create-bucket 建立，
+# Terraform 以 data source 參照並管理 public access block / policy。
+#   aws s3api create-bucket --bucket hwyuan-trail-430998106816 \
+#     --create-bucket-configuration LocationConstraint=us-west-2
+data "aws_s3_bucket" "trail" {
   count  = var.enable_trail ? 1 : 0
   bucket = "${var.name_prefix}-trail-${data.aws_caller_identity.me.account_id}"
 }
 
 resource "aws_s3_bucket_public_access_block" "trail" {
   count                   = var.enable_trail ? 1 : 0
-  bucket                  = aws_s3_bucket.trail[0].id
+  bucket                  = data.aws_s3_bucket.trail[0].id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -212,7 +217,7 @@ data "aws_iam_policy_document" "trail" {
   statement {
     sid       = "AclCheck"
     actions   = ["s3:GetBucketAcl"]
-    resources = [aws_s3_bucket.trail[0].arn]
+    resources = [data.aws_s3_bucket.trail[0].arn]
     principals {
       type        = "Service"
       identifiers = ["cloudtrail.amazonaws.com"]
@@ -221,7 +226,7 @@ data "aws_iam_policy_document" "trail" {
   statement {
     sid       = "Write"
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.trail[0].arn}/AWSLogs/${data.aws_caller_identity.me.account_id}/*"]
+    resources = ["${data.aws_s3_bucket.trail[0].arn}/AWSLogs/${data.aws_caller_identity.me.account_id}/*"]
     principals {
       type        = "Service"
       identifiers = ["cloudtrail.amazonaws.com"]
@@ -236,14 +241,14 @@ data "aws_iam_policy_document" "trail" {
 
 resource "aws_s3_bucket_policy" "trail" {
   count  = var.enable_trail ? 1 : 0
-  bucket = aws_s3_bucket.trail[0].id
+  bucket = data.aws_s3_bucket.trail[0].id
   policy = data.aws_iam_policy_document.trail[0].json
 }
 
 resource "aws_cloudtrail" "main" {
   count                 = var.enable_trail ? 1 : 0
   name                  = "${var.name_prefix}-trail"
-  s3_bucket_name        = aws_s3_bucket.trail[0].id
+  s3_bucket_name        = data.aws_s3_bucket.trail[0].id
   is_multi_region_trail = false
   depends_on            = [aws_s3_bucket_policy.trail]
 }
