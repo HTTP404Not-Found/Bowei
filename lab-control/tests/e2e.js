@@ -1,4 +1,4 @@
-// 用法：node e2e.js  （需要 playwright；起假的 Hermes API + 靜態站，實際點按鈕）
+// 用法：node e2e.js  （需要 playwright；LAB_REQUIRE_TOKEN=1 的 API：狀態可看、按鈕被拒時顯示提示）。免密碼流程見 e2e_noauth.js
 const { chromium } = require('playwright');
 const { spawn, execSync } = require('child_process');
 const path = require('path'), fs = require('fs'), os = require('os');
@@ -17,32 +17,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   await sleep(1200);
   const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1000, height: 900 } });
-  const errs = []; pg.on('requestfailed', r => console.log('RF', r.url(), r.failure().errorText)); pg.on('console', m => console.log('C', m.text())); pg.on('pageerror', e => errs.push(e.message));
+  const errs = []; pg.on('pageerror', e => errs.push(e.message));
   await pg.goto('http://127.0.0.1:18789/index.html');
   const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
   await sleep(1500);
-  ok((await pg.textContent('#lab-state')) === '執行中' && (await pg.textContent('#lab-usd')) === '$31.25 / $50', '未登入就看得到狀態與餘額: ' + await pg.textContent('#lab-usd'));
-  ok(!(await pg.locator('#lab-login').isVisible()), '未按動作前不顯示登入表單');
+  ok((await pg.textContent('#lab-usd')) === '$31.25 / $50', '要密碼的 API 仍可看狀態: ' + await pg.textContent('#lab-usd'));
   await pg.click('#lab-start'); await sleep(1500);
-  ok(await pg.locator('#lab-login').isVisible() && !fs.existsSync(path.join(d, 'r.log')), '沒登入按啟動 → 跳出登入表單、沒有執行');
-  await pg.fill('#lab-token', 'wrong'); await pg.click('#lab-login button'); await sleep(1500);
-  ok((await pg.locator('#lab-msg').textContent()).includes('密碼'), '錯誤密碼被擋');
-  await pg.fill('#lab-token', 'secret'); await pg.click('#lab-login button'); await sleep(1500);
-  ok((await pg.textContent('#lab-state')) === '執行中', '狀態＝執行中: ' + await pg.textContent('#lab-state'));
-  ok(/^1:2\d:\d\d$|^1:30:0\d$|^1:29:\d\d$/.test(await pg.textContent('#lab-time')), '剩餘時間倒數: ' + await pg.textContent('#lab-time'));
-  ok((await pg.textContent('#lab-usd')) === '$31.25 / $50', '餘額: ' + await pg.textContent('#lab-usd'));
-  ok((await pg.textContent('#lab-ec2')).startsWith('1 / 2'), 'EC2: ' + await pg.textContent('#lab-ec2'));
-  await pg.click('#lab-start'); await sleep(2500);
-  ok(fs.existsSync(path.join(d, 'r.log')), '按啟動 → 觸發復原程式');
-  pg.on('dialog', x => x.accept());
-  await pg.click('#lab-pause'); await sleep(2500);
-  ok((await pg.textContent('#lab-state')) === '已暫停', '暫停後顯示已暫停');
-  ok(await pg.locator('#lab-start').isDisabled(), '暫停時啟動鈕停用');
-  ok(fs.readFileSync(ec2, 'utf8').split('\n').filter(l => l.endsWith('running')).length === 0, '暫停後 EC2 都停了');
-  await pg.click('#lab-resume'); await sleep(2500);
-  ok((await pg.textContent('#lab-state')) === '執行中', '恢復後回到執行中');
-  await pg.screenshot({ path: path.join(d, 'lab.png'), clip: { x: 0, y: 0, width: 1000, height: 900 } });
-  await pg.locator('#lab').scrollIntoViewIfNeeded(); await pg.locator('#lab').screenshot({ path: '/tmp/lab-card.png' });
-  ok(errs.length === 0, '無頁面錯誤 ' + errs.join(';'));
+  ok((await pg.textContent('#lab-msg')).includes('還是要求密碼'), '按鈕被拒時顯示更新提示: ' + await pg.textContent('#lab-msg'));
+  ok(await pg.locator('#lab-login').count() === 0, '頁面沒有密碼欄');
   await b.close(); api.kill(); web.kill();
 })().catch(e => { console.error(e); api.kill(); web.kill(); process.exit(1); });

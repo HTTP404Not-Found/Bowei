@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 E = os.environ.get
 CFG = lambda: dict(
     token=E("LAB_API_TOKEN", ""),
-    origins=[o for o in E("LAB_ALLOWED_ORIGINS", "https://cloud.hwyuan.uk").split(",") if o],
+    origins=[o for o in E("LAB_ALLOWED_ORIGINS", "https://cloud.hwyuan.uk,http://hwyuan-site-ky-175827184138.s3-website-us-west-2.amazonaws.com").split(",") if o],
     status_cmd=E("LAB_STATUS_CMD", "awsacademy status --json"),
     start_cmd=E("LAB_START_CMD", "/home/ubuntu/.local/bin/lab_recover.sh"),
     aws=E("LAB_AWS_BIN", "aws"),
