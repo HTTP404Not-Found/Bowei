@@ -126,8 +126,13 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     run_options = dict(values.get("run_options") or {})
     params: list[dict[str, str]] = []
 
-    def put(name: str, value: object) -> None:
-        params.append({"name": name, "value": str(value)})
+    def put(name: str, value: object, force_string: bool = False) -> None:
+        param: dict = {"name": name, "value": str(value)}
+        if force_string:
+            # 純數字／true／null 這類值，helm --set 會解析成數字或布林，
+            # env.value 等字串欄位就 unmarshal 失敗（例：MYSQL_ROOT_PASSWORD=123456）。
+            param["forceString"] = True
+        params.append(param)
 
     repository, digest, tag = _split_image_ref(spec.image)
     put("image.repository", repository)
@@ -190,16 +195,16 @@ def _helm_parameters(spec: AppSpec) -> list[dict[str, str]]:
     command = run_options.get("command")
     if isinstance(command, list) and command:
         for i, item in enumerate(command):
-            put(f"command[{i}]", str(item))
+            put(f"command[{i}]", str(item), force_string=True)
     args = run_options.get("args")
     if isinstance(args, list) and args:
         for i, item in enumerate(args):
-            put(f"args[{i}]", str(item))
+            put(f"args[{i}]", str(item), force_string=True)
     env = run_options.get("env")
     if isinstance(env, dict) and env:
         for i, (key, val) in enumerate(env.items()):
             put(f"env[{i}].name", str(key))
-            put(f"env[{i}].value", "" if val is None else str(val))
+            put(f"env[{i}].value", "" if val is None else str(val), force_string=True)
     # WORKPKG-BQ1: 通用主埠選擇（HTTP 候選優先、不取 SSH；無 per-image 特例）。
     # 原本所有 int port 都是 name=http/expose=http → 多埠映像（如 gitea 22+3000）
     # 會產生同名 Service port，且 chart IngressRoute 取最後一個 expose=http
