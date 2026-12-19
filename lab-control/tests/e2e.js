@@ -6,7 +6,7 @@ const T = __dirname, SITE = path.join(T, '../../hwyuan-site/site');
 const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lab-'));
 const ec2 = path.join(d, 'ec2.txt'); fs.writeFileSync(ec2, 'i-1,hwyuan-control,running\ni-2,hwyuan-worker-1,stopped\n');
 const env = { ...process.env, PATH: path.join(T, 'fakebin') + ':' + process.env.PATH, FAKE_EC2: ec2, FAKE_RECOVER_LOG: path.join(d, 'r.log'),
-  LAB_API_TOKEN: 'secret', LAB_PORT: '18788', LAB_ALLOWED_ORIGINS: 'http://127.0.0.1:18789', LAB_START_CMD: path.join(T, 'fakebin/fake_recover.sh'),
+  LAB_API_TOKEN: 'secret', LAB_REQUIRE_TOKEN: '1', LAB_PORT: '18788', LAB_ALLOWED_ORIGINS: 'http://127.0.0.1:18789', LAB_START_CMD: path.join(T, 'fakebin/fake_recover.sh'),
   LAB_PAUSE_FLAG: path.join(d, 'pause'), LAB_LOCK_FILE: path.join(d, 'lock'), LAB_RECOVER_STATE: path.join(d, 'x'), LAB_CACHE_TTL: '0' };
 const api = spawn('python3', ['-I', path.join(T, '../hermes/lab_api.py')], { env, stdio: ['ignore','inherit','inherit'] });
 const SITE2 = path.join(d, 'site'); fs.cpSync(SITE, SITE2, { recursive: true });

@@ -26,7 +26,7 @@ class T(unittest.TestCase):
                    FAKE_RECOVER_LOG=cls.rlog, LAB_API_TOKEN=TOKEN, LAB_PORT=str(PORT),
                    LAB_START_CMD=os.path.join(HERE, "fakebin", "fake_recover.sh"),
                    LAB_PAUSE_FLAG=os.path.join(cls.d, "pause"), LAB_LOCK_FILE=os.path.join(cls.d, "lock"),
-                   LAB_RECOVER_STATE=os.path.join(cls.d, "none"), LAB_CACHE_TTL="0", LAB_START_COOLDOWN="2")
+                   LAB_REQUIRE_TOKEN="1", LAB_RECOVER_STATE=os.path.join(cls.d, "none"), LAB_CACHE_TTL="0", LAB_START_COOLDOWN="2")
         cls.p = subprocess.Popen([sys.executable, "-I", API], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
             try: req("GET", "/health", token=None); break
@@ -94,7 +94,8 @@ class Cap(unittest.TestCase):
         d = tempfile.mkdtemp(); open(d + "/ec2.txt", "w").write("i-1,hwyuan-control,stopped\n")
         env = dict(os.environ, PATH=os.path.join(HERE, "fakebin") + ":" + os.environ["PATH"], FAKE_EC2=d + "/ec2.txt",
                    FAKE_SPENT="48.52", LAB_API_TOKEN=TOKEN, LAB_PORT=str(port), LAB_START_CMD=os.path.join(HERE, "fakebin", "fake_recover.sh"),
-                   FAKE_RECOVER_LOG=d + "/r.log", LAB_PAUSE_FLAG=d + "/pause", LAB_LOCK_FILE=d + "/lock", LAB_CACHE_TTL="0", **extra)
+                   FAKE_RECOVER_LOG=d + "/r.log", LAB_PAUSE_FLAG=d + "/pause", LAB_LOCK_FILE=d + "/lock", LAB_CACHE_TTL="0")
+        env.setdefault("LAB_REQUIRE_TOKEN", "1"); env.update(extra)
         p = subprocess.Popen([sys.executable, "-I", API], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(p.terminate)
         for _ in range(50):
@@ -112,11 +113,24 @@ class Cap(unittest.TestCase):
         self.assertEqual(req("GET", "/status", port=18793)[0], 200)
 
     def test_no_token_mode(self):
-        self.serve(18794, LAB_REQUIRE_TOKEN="0", LAB_BUDGET_CAP="49.5")
+        self.serve(18794, LAB_REQUIRE_TOKEN="0", LAB_BUDGET_CAP="49.5")  # 也是預設值
         self.assertEqual(req("GET", "/auth", token=None, port=18794)[0], 200)
         self.assertEqual(req("POST", "/start", token=None, port=18794)[0], 202)   # 不用密碼就能啟動
         self.assertEqual(req("POST", "/pause", token=None, port=18794)[0], 200)
         self.assertNotIn("recover", req("GET", "/status", token=None, port=18794)[1])  # 狀態仍是精簡版
+
+    def test_default_is_no_password(self):
+        d = tempfile.mkdtemp(); open(d + "/ec2.txt", "w").write("i-1,hwyuan-control,stopped\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LAB_")}
+        env.update(PATH=os.path.join(HERE, "fakebin") + ":" + os.environ["PATH"], FAKE_EC2=d + "/ec2.txt", LAB_PORT="18795",
+                   LAB_START_CMD=os.path.join(HERE, "fakebin", "fake_recover.sh"), FAKE_RECOVER_LOG=d + "/r.log",
+                   LAB_PAUSE_FLAG=d + "/pause", LAB_LOCK_FILE=d + "/lock", LAB_CACHE_TTL="0", FAKE_SPENT="10")
+        p = subprocess.Popen([sys.executable, "-I", API], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.terminate)
+        for _ in range(50):
+            try: req("GET", "/health", token=None, port=18795); break
+            except Exception: time.sleep(0.1)
+        self.assertEqual(req("POST", "/start", token=None, port=18795)[0], 202)   # 沒設任何變數：不用密碼
 
     def test_env_cap_allows(self):
         self.serve(18792, LAB_BUDGET_CAP="49.5")
