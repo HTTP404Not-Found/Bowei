@@ -177,3 +177,11 @@ root modules 在 `hwyuan-infra/terraform/`（`modules/` 是可 reuse 積木）�
 10. **Cloudflare proxied=false**：ACM 驗證 CNAME 與 ALB 指向記錄勿開 proxy，否则驗證失敗／ALB 記錄被 CDN 吃掉。
 11. **DNSSEC**：父 zone 開 DNSSEC 時子 zone 委派不需 DS，合法；但別在父 zone 誤加子 zone 的 DS。
 12. **kubeconfig／token 資安**：kubeconfig 600、勿提交；RKE2 token 永不寫檔；所有秘密見 `docs/SECRETS-MANAGEMENT.md`。
+
+## §12 補充（2026-12-19）：新增的一鍵素材
+
+- **`hwyuan-infra/terraform/account-extras/`**：WAF（`hwyuan-console-waf`）、CloudTrail、AWS Backup（主＋DR vault、每日計畫、保留 30 天）、Budgets。在 §3 之後 apply；ALB 建好後帶 `alb_arn` 關聯 WAF。已通過 `terraform validate`。
+- **`scripts/new-account/retarget.sh`**：複製 `config.env.example` → `config.env` 填新帳號 ID／region／Cognito 池 ID，然後 `retarget.sh <repo目錄>`（dry-run）→ `--apply`。對 Bowei 與 `hwyuan-gitops` 兩個 repo 各跑一次（gitops repo 內也附一份）。
+- **映像 digest 不會跟著帳號走**：`platform/portal/backend.yaml` 等處的 `@sha256:` 指向舊 ECR；新帳號 build/push 後要回填新 digest（§9）。腳本會列出殘留位置。
+- **`scripts/aws-extras/deploy.py`**：建立 CloudFormation／Lambda／API Gateway／Step Functions／CloudTrail／Budgets 示範；Lab 用 `LabRole`，新帳號請設環境變數 `ROLE_ARN` 指向自建的 Lambda／Step Functions 執行角色。
+- 憑證只放環境變數（`AWS_ACCESS_KEY_ID`／`AWS_SECRET_ACCESS_KEY`／`AWS_SESSION_TOKEN`），不寫入任何檔案。

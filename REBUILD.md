@@ -5,6 +5,8 @@
 > 本檔＝換到新帳號的重建步驟；工具安裝細節見 `docs/INSTALL.md`，秘密管理原則見 `docs/SECRETS-MANAGEMENT.md`。
 > 📘 **全流程 runbook（含人手步驟：tfvars 15 項、DNS 委派、ACM、Cognito）見 `docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`**（QC5，2026-12-19）。
 
+> 🆕 2026-12-19：新增 `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）與 `scripts/new-account/`（`retarget.sh` 替換舊帳號 ID／Cognito 池／zone，附 `config.env.example`）。`hwyuan-gitops/` 目錄已與線上 repo 同步。
+
 ## 1. repo 結構（可重建素材）
 
 | 路徑 | 內容 |

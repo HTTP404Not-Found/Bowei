@@ -1,0 +1,10 @@
+# 任務 2.10（WORKPKG-CB）：EFS CSI Driver manifests。
+# 來源：helm template efs-csi efs-csi/aws-efs-csi-driver --version 5.0.0（app v4.0.0），
+# namespace kube-system、controller.replicaCount=1。圖表預設不含 StorageClass。
+# 實測記錄見 lab/EFS-TEST.md 與 docs/WORKPKG-CB.md。
+# 注意：本目錄在 applicationset-platform.yaml 啟用後會自動成為 ArgoCD Application；
+# 目前該 ApplicationSet 尚未建立（cluster 上僅 cu-dummy-web），故為手動 apply 狀態。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests.yaml
