@@ -43,9 +43,23 @@ class T(unittest.TestCase):
         time.sleep(2.1)  # 讓冷卻過期
 
     def test_auth(self):
-        self.assertEqual(req("GET", "/status", token=None)[0], 401)
-        self.assertEqual(req("GET", "/status", token="wrong")[0], 401)
+        self.assertEqual(req("POST", "/start", token=None)[0], 401)
         self.assertEqual(req("POST", "/start", token="wrong")[0], 401)
+        self.assertEqual(req("POST", "/pause", token=None)[0], 401)
+        self.assertEqual(req("POST", "/resume", token="wrong")[0], 401)
+
+    def test_public_status_is_trimmed(self):
+        c, b, _ = req("GET", "/status", token=None)
+        self.assertEqual(c, 200); self.assertTrue(b["public"])
+        self.assertEqual(b["budget"]["spent"], 31.25); self.assertEqual(b["remaining_seconds"], 5400)
+        self.assertEqual(b["instances"], [{"state": "stopped"}, {"state": "stopped"}])
+        self.assertNotIn("recover", b); self.assertNotIn("ec2_error", b)
+        self.assertNotIn("hwyuan", json.dumps(b))   # 沒有 EC2 名稱
+        self.assertNotIn("public", req("GET", "/status")[1])  # 有 token 看到完整版
+
+    def test_auth_endpoint_checks_token(self):
+        self.assertEqual(req("GET", "/auth", token="wrong")[0], 401)
+        self.assertEqual(req("GET", "/auth")[0], 200)
 
     def test_status(self):
         c, b, _ = req("GET", "/status")
@@ -91,6 +105,18 @@ class Cap(unittest.TestCase):
         self.serve(18791)
         c, b, _ = req("GET", "/status", port=18791); self.assertEqual((c, b["cap"], b["lab_state"]), (200, 45.0, "running"))  # exit 1 仍解析
         c, b, _ = req("POST", "/start", port=18791); self.assertEqual(c, 403); self.assertIn("45.00", b["error"])
+
+    def test_public_status_can_be_disabled(self):
+        self.serve(18793, LAB_PUBLIC_STATUS="0")
+        self.assertEqual(req("GET", "/status", token=None, port=18793)[0], 401)
+        self.assertEqual(req("GET", "/status", port=18793)[0], 200)
+
+    def test_no_token_mode(self):
+        self.serve(18794, LAB_REQUIRE_TOKEN="0", LAB_BUDGET_CAP="49.5")
+        self.assertEqual(req("GET", "/auth", token=None, port=18794)[0], 200)
+        self.assertEqual(req("POST", "/start", token=None, port=18794)[0], 202)   # 不用密碼就能啟動
+        self.assertEqual(req("POST", "/pause", token=None, port=18794)[0], 200)
+        self.assertNotIn("recover", req("GET", "/status", token=None, port=18794)[1])  # 狀態仍是精簡版
 
     def test_env_cap_allows(self):
         self.serve(18792, LAB_BUDGET_CAP="49.5")

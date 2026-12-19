@@ -28,6 +28,8 @@ CFG = lambda: dict(
     reserve=float(E("LAB_BUDGET_RESERVE", "5")),  # 沒設 cap 時，保留多少美元不動
     cooldown=int(E("LAB_START_COOLDOWN", "600")),
     cache_ttl=int(E("LAB_CACHE_TTL", "30")),
+    require_token=E("LAB_REQUIRE_TOKEN", "1") == "1",  # 0＝啟動／暫停／恢復不需要密碼（任何知道網址的人都能按，見 README）
+    public_status=E("LAB_PUBLIC_STATUS", "1") == "1",  # 1＝未登入也能看 /status 的精簡版（狀態、剩餘時間、額度、EC2 台數）
 )
 
 _cache = {"t": 0, "v": None}
@@ -131,6 +133,15 @@ def gather(c, force=False):
     return out
 
 
+def public_view(st):
+    """未登入看得到的精簡版：不含 EC2 id／名稱、錯誤細節、復原紀錄。"""
+    inst = st.get("instances")
+    return {"public": True, "asof": st["asof"], "paused": st["paused"], "recovering": st["recovering"],
+            "lab_state": st.get("lab_state"), "remaining_seconds": st.get("remaining_seconds"),
+            "budget": st.get("budget"), "cap": st.get("cap"),
+            "instances": None if inst is None else [{"state": i["state"]} for i in inst]}
+
+
 def effective_cap(c, budget):
     """額度上限：LAB_BUDGET_CAP 優先；否則 limit − LAB_BUDGET_RESERVE；兩者都不可得回 None（不擋）。"""
     if c["cap_env"]:
@@ -199,10 +210,13 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Content-Length", "0"); self.end_headers()
 
-    def _auth(self, c):
+    def _authed(self, c):
         t = c["token"]
         got = self.headers.get("Authorization", "")
-        ok = bool(t) and got.startswith("Bearer ") and hmac.compare_digest(got[7:].encode(), t.encode())
+        return bool(t) and got.startswith("Bearer ") and hmac.compare_digest(got[7:].encode(), t.encode())
+
+    def _auth(self, c):
+        ok = self._authed(c) or not c["require_token"]
         if not ok:
             time.sleep(0.5); self._send(401, {"error": "未授權"})
         return ok
@@ -210,9 +224,15 @@ class H(BaseHTTPRequestHandler):
     def _route(self, method):
         c = CFG(); p = self.path.split("?")[0]
         if method == "GET" and p == "/health": return self._send(200, {"ok": True})
+        if method == "GET" and p == "/status" and c["public_status"] and not self._authed(c):
+            try: return self._send(200, public_view(gather(c)))
+            except Exception as e: return self._send(500, {"error": type(e).__name__})
+        if method == "GET" and p == "/auth":      # 驗證密碼用；不需密碼模式永遠 200
+            if not self._auth(c): return
+            return self._send(200, {"ok": True, "token_required": c["require_token"]})
         if not self._auth(c): return
         try:
-            if method == "GET" and p == "/status": return self._send(200, gather(c))
+            if method == "GET" and p == "/status": return self._send(200, gather(c) if self._authed(c) else public_view(gather(c)))
             if method == "POST" and p == "/start": return self._send(*do_start(c))
             if method == "POST" and p == "/pause": return self._send(*do_pause(c))
             if method == "POST" and p == "/resume": return self._send(*do_resume(c))
@@ -225,8 +245,8 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    if not CFG()["token"]:
-        raise SystemExit("LAB_API_TOKEN 未設定")
+    if CFG()["require_token"] and not CFG()["token"]:
+        raise SystemExit("LAB_API_TOKEN 未設定（或設 LAB_REQUIRE_TOKEN=0 讓動作不需密碼）")
     ThreadingHTTPServer((E("LAB_BIND", "127.0.0.1"), int(E("LAB_PORT", "8787"))), H).serve_forever()
 
 
