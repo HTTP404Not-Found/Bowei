@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 E = os.environ.get
 CFG = lambda: dict(
     token=E("LAB_API_TOKEN", ""),
-    origins=[o for o in E("LAB_ALLOWED_ORIGINS", "https://cloud.hwyuan.uk").split(",") if o],
+    origins=[o for o in E("LAB_ALLOWED_ORIGINS", "https://cloud.hwyuan.uk,http://hwyuan-site-ky-175827184138.s3-website-us-west-2.amazonaws.com").split(",") if o],
     status_cmd=E("LAB_STATUS_CMD", "awsacademy status --json"),
     start_cmd=E("LAB_START_CMD", "/home/ubuntu/.local/bin/lab_recover.sh"),
     aws=E("LAB_AWS_BIN", "aws"),
@@ -28,7 +28,7 @@ CFG = lambda: dict(
     reserve=float(E("LAB_BUDGET_RESERVE", "5")),  # 沒設 cap 時，保留多少美元不動
     cooldown=int(E("LAB_START_COOLDOWN", "600")),
     cache_ttl=int(E("LAB_CACHE_TTL", "30")),
-    require_token=E("LAB_REQUIRE_TOKEN", "1") == "1",  # 0＝啟動／暫停／恢復不需要密碼（任何知道網址的人都能按，見 README）
+    require_token=E("LAB_REQUIRE_TOKEN", "0") == "1",  # 預設 0＝啟動／暫停／恢復不需要密碼（任何知道網址的人都能按，見 README）；1＝需要 Bearer token
     public_status=E("LAB_PUBLIC_STATUS", "1") == "1",  # 1＝未登入也能看 /status 的精簡版（狀態、剩餘時間、額度、EC2 台數）
 )
 
@@ -246,7 +246,7 @@ class H(BaseHTTPRequestHandler):
 
 def main():
     if CFG()["require_token"] and not CFG()["token"]:
-        raise SystemExit("LAB_API_TOKEN 未設定（或設 LAB_REQUIRE_TOKEN=0 讓動作不需密碼）")
+        raise SystemExit("LAB_REQUIRE_TOKEN=1 但 LAB_API_TOKEN 未設定")
     ThreadingHTTPServer((E("LAB_BIND", "127.0.0.1"), int(E("LAB_PORT", "8787"))), H).serve_forever()
 
 

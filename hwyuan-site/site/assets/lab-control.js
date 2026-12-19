@@ -1,14 +1,13 @@
 // Lab 控制卡片：只呼叫自家的 lab-api，不載入任何第三方資源。所有文字都用 textContent，不用 innerHTML。
+// 不需要密碼：直接按。若 API 仍要求密碼（舊版 Hermes），顯示提示請更新。
 (function () {
   var root = document.getElementById('labctl');
   if (!root) return;
   var API = (root.getAttribute('data-api') || '').replace(/\/$/, '');
-  var KEY = 'lab-token';
   var $ = function (id) { return document.getElementById(id); };
   var remaining = null, asof = 0, timer = null;
   root.hidden = false;
 
-  function token() { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function say(t, err) { var m = $('lab-msg'); m.textContent = t || ''; m.className = 'labctl__msg' + (err ? ' is-err' : ''); }
   function fmt(sec) {
     if (sec == null) return '—';
@@ -19,11 +18,10 @@
   var STATE = { running: '執行中', stopped: '已停止', unknown: '未知' };
 
   function call(method, path) {
-    var h = token() ? { Authorization: 'Bearer ' + token() } : {};
-    return fetch(API + path, { method: method, headers: h, cache: 'no-store' })
+    return fetch(API + path, { method: method, cache: 'no-store' })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (b) {
-          if (r.status === 401) { setLoggedIn(false); showLogin(); throw new Error(token() ? '密碼錯誤或已過期' : '請先輸入存取密碼'); }
+          if (r.status === 401) throw new Error('Hermes 上的 API 還是要求密碼，請更新 lab_api.py（預設已改為免密碼）');
           if (!r.ok) throw new Error(b.error || ('錯誤 ' + r.status));
           return b;
         });
@@ -61,30 +59,13 @@
     if (confirmText && !window.confirm(confirmText)) return;
     say(label + '…');
     call(method, path).then(function () { say(label + '：已送出'); setTimeout(refresh, 1500); })
-      .catch(function (e) { say(e.message, true); });
+      .catch(function (e) { say(e.message === 'Failed to fetch' ? '連不到 Hermes（可能離線）' : e.message, true); });
   }
 
-  function showLogin() { $('lab-login').hidden = false; $('lab-token').focus(); }
-  // 狀態永遠顯示；密碼只在伺服器要求時才需要（按動作收到 401 才跳出登入表單）。登出＝清掉 token。
-  function setLoggedIn(on) {
-    $('lab-login').hidden = true;
-    $('lab-logout').hidden = !on;
-    if (!on) { try { sessionStorage.removeItem(KEY); } catch (e) {} }
-  }
-
-  $('lab-login').addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    try { sessionStorage.setItem(KEY, $('lab-token').value); } catch (e) {}
-    $('lab-token').value = '';
-    call('GET', '/auth').then(function () { $('lab-login').hidden = true; $('lab-logout').hidden = false; say('已登入'); refresh(); })
-      .catch(function (e) { say(e.message, true); });
-  });
-  $('lab-logout').addEventListener('click', function () { setLoggedIn(false); say('已登出'); });
   $('lab-start').addEventListener('click', function () { act('啟動', 'POST', '/start'); });
   $('lab-pause').addEventListener('click', function () { act('暫停', 'POST', '/pause', '暫停會關閉全部 hwyuan-* EC2，並停止自動開機。確定嗎？'); });
   $('lab-resume').addEventListener('click', function () { act('恢復', 'POST', '/resume'); });
 
-  $('lab-logout').hidden = !token(); $('lab-login').hidden = true;
   refresh();
   setInterval(refresh, 60000);
 })();
