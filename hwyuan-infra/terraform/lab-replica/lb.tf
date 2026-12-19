@@ -269,10 +269,12 @@ resource "aws_lb_listener_rule" "admin" {
     type  = "authenticate-cognito"
     order = 1
     authenticate_cognito {
-      user_pool_arn       = var.operators_user_pool_arn
-      user_pool_client_id = var.operators_client_id
-      user_pool_domain    = var.operators_domain_prefix
-      scope               = "openid"
+      user_pool_arn              = var.operators_user_pool_arn
+      user_pool_client_id        = var.operators_client_id
+      user_pool_domain           = var.operators_domain_prefix
+      scope                      = "openid email profile"
+      session_timeout            = 86400
+      on_unauthenticated_request = "authenticate"
     }
   }
   action {
