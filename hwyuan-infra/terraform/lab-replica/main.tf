@@ -102,8 +102,57 @@ locals {
   control_name = [for k, v in var.nodes : k if v.role == "control"][0]
 }
 
+# control 與 worker 拆成兩個資源：worker 的 userdata 要填 control 的私有 IP，
+# 單一 for_each 資源內互相參照會被 Terraform 判為 self-referential block（2026-12-19 重建實測）。
+resource "aws_instance" "control" {
+  for_each = { for k, v in var.nodes : k => v if v.role == "control" }
+
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = each.value.type
+  subnet_id              = data.aws_subnet.az[each.value.az_suffix].id
+  vpc_security_group_ids = [aws_security_group.node.id]
+  iam_instance_profile   = var.instance_profile
+
+  associate_public_ip_address = true
+  ebs_optimized               = false
+  monitoring                  = false
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = each.value.root_gb
+    iops                  = 3000
+    throughput            = 125
+    delete_on_termination = true
+  }
+
+  user_data = templatefile("${path.module}/templates/control-userdata.sh.tftpl", {
+    token              = random_password.rke2_token.result
+    rke2_version       = var.rke2_version
+    etcd_bucket        = var.etcd_snapshot_bucket
+    region             = var.region
+    etcd_folder        = "etcd/${each.key}"
+    refresh_san_script = file("${path.module}/templates/refresh-rke2-san.sh")
+  })
+
+  tags = {
+    Name    = each.key
+    project = "hwyuan"
+    role    = each.value.role
+  }
+
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
+}
+
 resource "aws_instance" "node" {
-  for_each = var.nodes
+  for_each = { for k, v in var.nodes : k => v if v.role != "control" }
 
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = each.value.type
@@ -136,17 +185,10 @@ resource "aws_instance" "node" {
     delete_on_termination = true
   }
 
-  user_data = each.value.role == "control" ? templatefile("${path.module}/templates/control-userdata.sh.tftpl", {
-    token              = random_password.rke2_token.result
-    rke2_version       = var.rke2_version
-    etcd_bucket        = var.etcd_snapshot_bucket
-    region             = var.region
-    etcd_folder        = "etcd/${each.key}"
-    refresh_san_script = file("${path.module}/templates/refresh-rke2-san.sh")
-    }) : templatefile("${path.module}/templates/worker-userdata.sh.tftpl", {
+  user_data = templatefile("${path.module}/templates/worker-userdata.sh.tftpl", {
     token        = random_password.rke2_token.result
     rke2_version = var.rke2_version
-    server_ip    = aws_instance.node[local.control_name].private_ip
+    server_ip    = aws_instance.control[local.control_name].private_ip
   })
 
   tags = {
@@ -184,12 +226,12 @@ resource "aws_lb_target_group" "api" {
 
 resource "aws_lb_target_group_attachment" "supervisor" {
   target_group_arn = aws_lb_target_group.supervisor.arn
-  target_id        = aws_instance.node[local.control_name].id
+  target_id        = aws_instance.control[local.control_name].id
 }
 
 resource "aws_lb_target_group_attachment" "api" {
   target_group_arn = aws_lb_target_group.api.arn
-  target_id        = aws_instance.node[local.control_name].id
+  target_id        = aws_instance.control[local.control_name].id
 }
 
 resource "aws_lb_listener" "supervisor" {

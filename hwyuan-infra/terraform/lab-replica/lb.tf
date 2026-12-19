@@ -223,7 +223,7 @@ resource "aws_lb_target_group_attachment" "alb_workers" {
 
 resource "aws_lb_target_group_attachment" "alb_admin_traefik" {
   target_group_arn = aws_lb_target_group.alb["hwyuan-admin-traefik-tg"].arn
-  target_id        = aws_instance.node[local.control_name].private_ip
+  target_id        = aws_instance.control[local.control_name].private_ip
   port             = 8443
 }
 
