@@ -93,3 +93,23 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 - **`kube-prometheus-stack` Degraded**：只是重開機期間的暫態，Pod 回來後自動轉 Healthy。
 - **`retention-purge`**：CronJob 映像 `hwyuan-portal-backend:latest` 在 ECR 不存在 → ImagePullBackOff；已改為與 backend 相同的 digest（hwyuan-gitops #8）。
 - **不可設 `node-external-ip`**：一度為了更新 tls-san 一併寫入公網 IP，結果 apiserver `--advertise-address` 變公網 IP、`kubernetes` Service endpoint 指向公網 IP，worker 上的 Pod 連 `10.43.0.1:443` 逾時（CNI 與 kube-state-metrics 等失敗）。已移除，只保留 `tls-san`。
+
+## 9. 最後一輪盤點補充（2026-12-19 晚）
+
+先前沒有 IaC 的項目，現已補進 `hwyuan-infra/terraform/lab-misc/`：
+
+| 項目 | 線上現況 | 對應 |
+|---|---|---|
+| 介紹站 S3 | `hwyuan-site-ky-<acct>`，靜態網站（index.html／404.html），bucket policy `PublicReadGetObject`，無 CORS、無 public-access-block | `lab-misc` |
+| DynamoDB | `hwyuan-tfstate-lock`（hash `LockID`）、`hwyuan-demo-items`（hash `id`），皆 PAY_PER_REQUEST | `lab-misc` |
+| Lambda | `hwyuan-rp-presignup`（env `ALLOWED_EMAIL_DOMAINS`）、`hwyuan-am-sns-bridge`（env `SNS_TOPIC_ARN`）、`hwyuan-rp-presignup-probe`、`hwyuan-demo-items`；皆 python3.12、LabRole | 原始碼在 `hwyuan-portal/lambda/*`；demo-items 由 `scripts/aws-extras/deploy.py` |
+| ECR | 除平台 repo 外，另有每租戶 `tenants/<id>/app`（執行期建立，不需 IaC） | — |
+| 其他 | API Gateway `hwyuan-demo-api`、CFN `hwyuan-demo`、Step Functions `hwyuan-demo-flow`、Budget `hwyuan-monthly` | `deploy.py`／`account-extras` |
+
+注意：`am-sns-bridge` 線上程式碼寫死舊帳號的 SNS topic ARN 當預設值；repo 版改為必填環境變數，由 Terraform 注入。
+
+叢集端：Argo 41 個 app 皆 Synced／Healthy，只有 `platform-velero`（執行期 Backup 物件）為 OutOfSync，屬正常。
+`hwyuan-gitops/` 快照已與線上 gitops main（#11：ecr-secret-refresh 每 10 分鐘、backend fs39）同步。
+
+**未完成的對照**：線上 ConfigMap `hwyuan-site` 與 repo `hwyuan-site/site` 在 `assets/lab-control.js`、`index.html` 有差異
+（status*.html／json 由 cron 產生，可忽略）。因 Lab 憑證已失效，本輪無法再拉線上內容比對，需下次有憑證時 diff。

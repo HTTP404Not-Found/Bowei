@@ -33,3 +33,5 @@ node_modules/
 # 測試產物（WORKPKG-BR 建議：避免測試 log 入庫）
 tests/logs/
 .pytest_cache/
+
+scripts/new-account/config.env
