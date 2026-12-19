@@ -14,17 +14,21 @@ systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service
 curl -sfL https://get.rke2.io -o /tmp/rke2-install.sh
 INSTALL_RKE2_VERSION="${rke2_version}" INSTALL_RKE2_TYPE=server sh /tmp/rke2-install.sh
 
-TOKEN_IMDS=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
-PUBIP=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN_IMDS" http://169.254.169.254/latest/meta-data/public-ipv4)
+# 公網 IP 不寫死：每次 rke2-server 啟動前由 ExecStartPre 腳本從 IMDS 取得並寫入 config.yaml.d/10-public-ip.yaml（tls-san、node-external-ip）
+cat > /usr/local/bin/hwyuan-refresh-rke2-san.sh <<'EOS'
+${refresh_san_script}
+EOS
+chmod 755 /usr/local/bin/hwyuan-refresh-rke2-san.sh
+mkdir -p /etc/systemd/system/rke2-server.service.d
+printf '[Service]\nExecStartPre=/usr/local/bin/hwyuan-refresh-rke2-san.sh\n' > /etc/systemd/system/rke2-server.service.d/10-refresh-san.conf
+systemctl daemon-reload
+/usr/local/bin/hwyuan-refresh-rke2-san.sh
 HOSTNAME_LOCAL=$(hostname)
 mkdir -p /etc/rancher/rke2
 ( umask 077
 cat > /etc/rancher/rke2/config.yaml <<EOC
 token: ${token}
 write-kubeconfig-mode: "0644"
-node-external-ip: $PUBIP
-tls-san:
-  - $PUBIP
 kubelet-arg:
   - "system-reserved=cpu=200m,memory=500Mi,ephemeral-storage=1Gi"
   - "kube-reserved=cpu=200m,memory=500Mi"

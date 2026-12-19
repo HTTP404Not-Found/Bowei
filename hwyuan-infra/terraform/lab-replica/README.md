@@ -22,6 +22,10 @@ terraform apply -var etcd_snapshot_bucket=hwyuan-lab-artifacts-<帳號ID>   # �
 
 接著：用 `terraform output control_public_ip` 取 control 位址，等 `BOOTSTRAP_DONE`，再照 `docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md` §8 起裝 Argo CD 與 gitops。
 
+## 公網 IP 不寫死（2026-12-19）
+
+EC2 停止再啟動後公網 IP 會變。control 的 `tls-san`／`node-external-ip` 不再寫進 `config.yaml`，而是由 `rke2-server` 的 `ExecStartPre`（`templates/refresh-rke2-san.sh`）在每次啟動前從 IMDS 取得目前公網 IP，寫到 `/etc/rancher/rke2/config.yaml.d/10-public-ip.yaml`（`tls-san+` 為附加）。線上 control 已套用同一做法並驗證憑證 SAN 為新 IP。若改用 Elastic IP，這支腳本仍然適用。
+
 ## 負載平衡器（`lb.tf`，2026-12-19 補，來自線上匯出）
 
 - **console ALB `hwyuan-console-alb`**：443（TLS13-1-2-2021-06＋ACM 憑證）／80 轉 443；規則 1 admin 站（Cognito 登入→traefik-admin 8443）、2 grafana、3 console 站後台路徑 403、4 console 站→traefik、100 其他一律 403；4 個 target group（ip 型）與線上同名同埠同健康檢查。
