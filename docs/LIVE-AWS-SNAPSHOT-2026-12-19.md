@@ -85,3 +85,10 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 - PV（EBS CSI 動態配置）：Prometheus 20 GiB、Alertmanager 2 GiB、Loki 5 GiB、portal backend-data 1 GiB、git-source 2 GiB，另有租戶 stack 的資料庫卷。
 
 **與 repo 的比對結論**：Argo 管的 platform／policies、portal、site-cloud、traefik-admin／security、velero 等都已在 `hwyuan-gitops`；`site-demo` 狀態頁（`lab/site-status/`）、portal 前端（`hwyuan-portal/deploy/frontend.yaml`）、git-source（`lab/rc4-git/`）在 Bowei。原本 repo 沒有的是 `HelmChartConfig/rke2-traefik`、節點 userdata／config、ALB／NLB／SG／WAF／Backup／CloudTrail／Budgets，這些現已全部補入（`lab-replica`、`account-extras`、本檔）。
+
+## 8. 開機後遇到的問題與處置（2026-12-19）
+
+- **公網 IP 變動**：EC2 重啟後公網 IP 全換。control 的 `tls-san` 原寫死舊 IP → 改成每次啟動自動取得（見 `lab-replica/README.md`「公網 IP 不寫死」），並已在線上套用、驗證憑證 SAN。
+- **Kata Pod 重啟後卡住**：重開機後 Kata 沙箱殘留（`created network with unattached endpoints`／container unknown state）會讓租戶 Pod 與 `buildkitd` 卡在 CrashLoopBackOff／Terminating。處置：刪除該 Pod（必要時 `--force --grace-period=0`），Deployment 會重建。
+- **`kube-prometheus-stack` Degraded**：只是重開機期間的暫態，Pod 回來後自動轉 Healthy。
+- **`retention-purge`**：CronJob 映像 `hwyuan-portal-backend:latest` 在 ECR 不存在 → ImagePullBackOff；已改為與 backend 相同的 digest（hwyuan-gitops #8）。
