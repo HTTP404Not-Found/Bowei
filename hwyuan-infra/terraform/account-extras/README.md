@@ -10,5 +10,5 @@ terraform apply -var region=<region> -var budget_email=<信箱> [-var alb_arn=<c
 ```
 
 - WAF 的 ALB 關聯：ALB 由 alb-controller 依 Ingress 建立，建好後再帶 `alb_arn` 重跑，或在 Ingress 加 annotation `alb.ingress.kubernetes.io/wafv2-acl-arn: <waf_acl_arn 輸出>`。
-- WAF 規則為 rate-limit＋Common／KnownBadInputs／SQLi／Linux／IpReputation（與舊帳號同類；舊帳號實際 6 條的精確清單請以 `aws wafv2 get-web-acl` 為準）。
+- WAF 6 條規則與舊帳號線上完全一致（2026-12-19 `get-web-acl` 匯出）：Common、rate-limit-2000、console 後台路徑封鎖、注入特徵 query／path（`injection.regex`）、KnownBadInputs。
 - Learner Lab 不能建 IAM 角色：`-var create_backup_role=false -var backup_role_arn=<LabRole ARN>`。
