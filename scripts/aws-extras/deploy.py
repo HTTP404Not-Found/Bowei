@@ -3,7 +3,8 @@ Credentials come from env vars (AWS_ACCESS_KEY_ID etc). Region us-west-2. Idempo
 import boto3, io, json, time, zipfile, pathlib
 R = "us-west-2"; here = pathlib.Path(__file__).parent
 acct = boto3.client("sts").get_caller_identity()["Account"]
-role = f"arn:aws:iam::{acct}:role/LabRole"
+import os
+role = os.environ.get("ROLE_ARN", f"arn:aws:iam::{acct}:role/LabRole")  # 新帳號：自建角色 ARN 放 ROLE_ARN
 def step(n):
     print("==", n)
 

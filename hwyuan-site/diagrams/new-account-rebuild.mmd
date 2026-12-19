@@ -1,0 +1,21 @@
+%% 來源：docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md §0、§3；改圖請兩邊一起改
+graph TD
+    CFG["config.env<br/>新帳號 ID、region、Cognito 池 ID"]
+    TFS["1 tfstate S3 bucket<br/>手動建一次"]
+    TF1["2 terraform lab<br/>VPC、SG、ECR、S3、RDS、SNS、GuardDuty"]
+    TF2["3 terraform ca-iam、rke2-ccm<br/>IAM 與 IRSA"]
+    TF3["4 terraform lab-control-asg、lab-cluster*<br/>EC2 control 與 worker，RKE2 userdata"]
+    TF4["5 terraform account-extras<br/>WAF、CloudTrail、Backup、Budgets"]
+    DNS["6 terraform dns<br/>Route53 與 ACM，Cloudflare 委派"]
+    COG["7 Cognito 兩個池與 Lambda presignup"]
+    RT["8 retarget.sh<br/>替換 repo 內舊帳號 ID 與池 ID"]
+    IMG["9 build 並推送映像到新 ECR<br/>回填新 digest"]
+    ARGO["10 apply bootstrap root-app<br/>Argo CD 同步 platform 與 policies"]
+    OK["11 驗證 checklist<br/>節點 Ready、portal、HTTPS、備份"]
+
+    CFG --> RT
+    TFS --> TF1 --> TF2 --> TF3 --> ARGO
+    TF1 --> TF4
+    TF1 --> DNS --> COG
+    COG --> RT --> IMG --> ARGO --> OK
+    TF4 --> OK

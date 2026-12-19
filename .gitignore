@@ -53,3 +53,5 @@ logs/
 .kube/
 *.sqlite
 dev.db
+# 新帳號重建參數（含帳號資訊，不入庫）
+**/config.env
