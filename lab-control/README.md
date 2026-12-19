@@ -24,6 +24,14 @@ curl -s localhost:8787/health
 4. 頁面上輸入的「存取密碼」就是 `LAB_API_TOKEN`，只存在該分頁的 sessionStorage，關閉分頁即清除。建議再在 Cloudflare Access 把 `lab-api.hwyuan.uk` 加一層登入（可選）。
 5. 若介紹頁加了 CSP（Cloudflare Transform Rule），`script-src` 要有 `'self'`，`connect-src` 要有 `https://lab-api.hwyuan.uk`。
 
+## 要不要密碼（兩個開關）
+| 環境變數 | 預設 | 作用 |
+|---|---|---|
+| `LAB_PUBLIC_STATUS` | `1` | 未登入也能看 `/status` 的精簡版：Lab 狀態、剩餘時間、已用／上限額度、EC2 台數（不含 EC2 名稱／id、錯誤細節、復原紀錄）。頁面因此一打開就看得到價格和時間 |
+| `LAB_REQUIRE_TOKEN` | `1` | 設成 `0`＝**啟動／暫停／恢復不需要密碼**，頁面直接按。 |
+
+⚠️ `LAB_REQUIRE_TOKEN=0` 的風險：任何知道網址的人都能按。他們最壞可以反覆「暫停」關掉你的 EC2、或在額度夠時「啟動」讓 EC2 開著燒錢。保留的保護：額度上限（超過就拒絕開機）、啟動冷卻 10 分鐘、flock 防重複。不能防的：有心人反覆按暫停。額度很少（< $2）時要不要開，請自行決定。要改回需密碼，把值改回 `1` 並重啟服務。頁面在收到 401 時才會跳出密碼欄，所以兩種模式用同一份頁面。
+
 ## 已知限制（沒有證實的部分）
 - **餘額欄位**：`awsacademy status --json` 有沒有餘額欄位未證實。程式會寬鬆比對 `spent/used/cost/limit/budget/remaining/balance` 類欄位；找不到就顯示「未提供」，也不會用額度上限擋開機。先在 Hermes 跑 `awsacademy status --json` 看實際欄位，必要時用 `LAB_BUDGET_FILE` 備援。
 - 剩餘時間用 `lab.remaining_seconds`（來自復原計畫對 status 的描述）。
