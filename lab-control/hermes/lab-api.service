@@ -1,0 +1,16 @@
+[Unit]
+Description=Lab control API
+After=network-online.target
+
+[Service]
+User=ubuntu
+EnvironmentFile=/etc/lab-api.env
+Environment=AWS_PROFILE=hwyuan
+Environment=XDG_CONFIG_HOME=/home/ubuntu/.hermes/bot-desktop/xdg
+Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I /opt/lab-api/lab_api.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
