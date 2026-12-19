@@ -78,7 +78,7 @@ AWS 託管服務在新帳號的來源：
 | 服務 | 由誰建立 |
 |---|---|
 | VPC、SG、ECR、S3、RDS Multi-AZ、SNS、GuardDuty | `hwyuan-infra/terraform/lab` |
-| EC2 control（ASG）與 worker、RKE2、SSM token | `lab-control-asg`、`lab-cluster`、`lab-cluster-kvm`、`lab-cluster3` |
+| EC2 control 與 worker、RKE2、SSM token（照線上現況：預設 VPC、單一 SG、6 台） | `lab-replica`（理想版 ASG 設計見 `lab-control-asg`、`lab-cluster*`） |
 | IAM／IRSA、Cloud Controller Manager 權限 | `ca-iam`、`rke2-ccm` |
 | WAF、CloudTrail、AWS Backup（含跨 Region DR）、Budgets | `account-extras`（新增，取代舊帳號手動建立） |
 | Route53、ACM | `dns` |
