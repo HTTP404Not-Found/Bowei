@@ -407,3 +407,89 @@ def test_update_stack_retains_named_volumes(client, tenant, db_session):
         AuditLog.action == "stack.update"
     ).one()
     assert log.detail["retained_volumes"] == ["pgdata"]
+
+def test_update_stack_removed_service_deletes_application(client, tenant, db_session, monkeypatch):
+    """從 stack 拿掉服務時，對應叢集端 Application 要一併移除。"""
+    from app.services import stack_deploy
+
+    deleted: list[str] = []
+
+    class _Fake:
+        def delete(self, name):
+            deleted.append(name)
+
+    monkeypatch.setattr(stack_deploy, "get_argocd_client", lambda: _Fake())
+    stack = _create_stack(client)
+    resp = client.patch(
+        f"/v1/stacks/{stack['id']}:update",
+        json={"services": [{"name": "web", "image": "nginx:1.27"}]},
+        headers=HDRS,
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(deleted) == 1 and deleted[0].endswith("db") or "db" in deleted[0]
+    log = db_session.query(AuditLog).filter(AuditLog.action == "stack.update").one()
+    assert log.detail["removed"] == ["db"]
+    assert log.detail["applications_deleted"] == deleted
+
+
+def test_stack_service_public_host_only_for_web_services(client, tenant):
+    """有 HTTP 埠的服務拿公開網址；資料庫類內部埠不對外。"""
+    resp = client.post(
+        "/v1/stacks",
+        json={
+            "name": "shop",
+            "services": [
+                {"name": "web", "image": "nginx:latest", "container_ports": [80]},
+                {"name": "db", "image": "mariadb:11", "container_ports": [3306]},
+            ],
+        },
+        headers=HDRS,
+    )
+    assert resp.status_code == 202, resp.text
+    got = client.get(f"/v1/stacks/{resp.json()['id']}", headers=HDRS).json()
+    assert list(got["service_urls"]) == ["web"]
+    assert got["service_urls"]["web"].startswith("web-shop-")
+    assert got["service_urls"]["web"].endswith(".apps.hwyuan.uk")
+
+
+def test_stack_services_get_app_rows(client_and_db=None):
+    """sync_service_apps：每個服務一列 App，被拿掉的服務軟刪除。"""
+    from app.db import SessionLocal
+    from app.models import App, Stack, Tenant
+    from app.services import stack_deploy
+
+    db = SessionLocal()
+    try:
+        tenant = db.query(Tenant).first()
+        if tenant is None:
+            tenant = Tenant(username="alice", cognito_sub="sub-x", namespace="t-alice")
+            db.add(tenant)
+            db.flush()
+        stack = Stack(
+            tenant_id=tenant.id,
+            name="shop",
+            status="running",
+            definition={
+                "services": [
+                    {"name": "web", "image": "nginx", "container_ports": [80]},
+                    {"name": "db", "image": "mysql", "container_ports": [3306]},
+                ]
+            },
+        )
+        db.add(stack)
+        db.commit()
+        ids = stack_deploy.sync_service_apps(db, tenant, stack)
+        assert set(ids) == {"web", "db"}
+        web = db.get(App, ids["web"])
+        assert web.name == "shop-web" and web.subdomain
+        assert db.get(App, ids["db"]).subdomain is None
+        stack.definition = {"services": [stack.definition["services"][0]]}
+        db.commit()
+        ids2 = stack_deploy.sync_service_apps(db, tenant, stack)
+        assert set(ids2) == {"web"}
+        assert db.get(App, ids["db"]).deleted_at is not None
+        from app.services.app_reconciler import spec_for
+
+        assert spec_for(db, web) is None
+    finally:
+        db.close()

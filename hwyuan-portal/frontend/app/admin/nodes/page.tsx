@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/AdminShell';
 import { EmptyBox, ErrorBox, LoadingBox } from '@/components/AdminStates';
-import { Notice, PageHead, Section, Status } from '@/components/ui';
+import { Dialog, Notice, PageHead, Section, Stats, Status } from '@/components/ui';
 import {
   fetchAdminNodes,
   fetchNodePods,
@@ -28,47 +28,80 @@ import {
 
 type Source = 'loading' | 'api' | 'error';
 
-const OP_LABEL = { cordon: '封鎖', uncordon: '解除封鎖', drain: '排空' } as const;
+
 
 const NODE_STATUS: Record<string, { label: string; tone: 'on' | 'warn' | 'busy' | 'down' | 'off' }> = {
-  active: { label: '可用', tone: 'on' },
-  cordoned: { label: '已封鎖', tone: 'warn' },
-  draining: { label: '排空中', tone: 'busy' },
-  drained: { label: '已排空', tone: 'off' },
+  active: { label: '正常', tone: 'on' },
+  cordoned: { label: '暫停接新容器', tone: 'warn' },
+  draining: { label: '搬移中', tone: 'busy' },
+  drained: { label: '已搬空', tone: 'off' },
   notready: { label: '未就緒', tone: 'down' },
 };
 
-function Meter({ label, pct, detail }: { label: string; pct: number; detail: string }) {
+/** 一條資源條：主條＝已分配給容器的量（決定新容器排不排得進去），旁邊文字補實際用量。 */
+function Meter({ label, pct, reserved, used, total }: { label: string; pct: number; reserved: string; used: string; total: string }) {
   const tone = pct >= 90 ? 'meter__fill--down' : pct >= 75 ? 'meter__fill--warn' : '';
   return (
     <div className="meter">
       <div className="meter__head">
-        <span>{label}</span>
-        <span className="num">
-          {pct}% <span className="muted">· {detail}</span>
-        </span>
+        <span className="strong">{label}</span>
+        <span className="num">已分配 {reserved} ／ 共 {total}</span>
       </div>
-      <div className="meter__track" role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+      <div className="meter__track" role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${label}已分配`}>
         <span className={`meter__fill ${tone}`} style={{ width: `${Math.min(100, pct)}%` }} />
       </div>
+      <div className="caption muted">此刻實際在用 {used}</div>
     </div>
   );
 }
 
-/** WORKPKG-W3（UA10-B2）：per-node pod 明細的載入狀態（按節點 id）。 */
-type PodsState =
-  | { status: 'loading' }
-  | { status: 'api'; pods: ApiNodePod[] }
-  | { status: 'error'; error: string };
+const PHASE_LABEL: Record<string, string> = {
+  Running: '執行中',
+  Pending: '等待中',
+  Succeeded: '已完成',
+  Failed: '失敗',
+};
 
-/** 租戶分色盤（B2：pod 明細依 tenant_id 分色；null＝平台／系統 pod）。 */
-const TENANT_COLORS = ['#7fb3d5', '#a9dfbf', '#f5b041', '#d7bde2', '#f1948a', '#76d7c4'];
-
-function tenantColor(tenantId: string | null): string {
-  if (!tenantId) return 'var(--rule)';
-  let h = 0;
-  for (const ch of tenantId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return TENANT_COLORS[h % TENANT_COLORS.length];
+/** 容器明細（對話框）：先分「租戶」「平台」兩類，名稱可完整換行，不再擠成窄欄。 */
+function PodList({ pods }: { pods: ApiNodePod[] }) {
+  const [filter, setFilter] = useState<'all' | 'tenant' | 'platform'>('all');
+  const shown = pods.filter((p) => (filter === 'all' ? true : filter === 'tenant' ? !!p.tenant_id : !p.tenant_id));
+  const tenantCount = pods.filter((p) => p.tenant_id).length;
+  return (
+    <div className="stack">
+      <div className="chips" role="group" aria-label="篩選">
+        <button type="button" className="chip" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+          全部 {pods.length}
+        </button>
+        <button type="button" className="chip" aria-pressed={filter === 'tenant'} onClick={() => setFilter('tenant')}>
+          租戶的 {tenantCount}
+        </button>
+        <button type="button" className="chip" aria-pressed={filter === 'platform'} onClick={() => setFilter('platform')}>
+          平台自己的 {pods.length - tenantCount}
+        </button>
+      </div>
+      {shown.length === 0 ? (
+        <p className="muted">沒有符合的容器。</p>
+      ) : (
+        <ul className="podlist">
+          {shown.map((p) => (
+            <li key={`${p.namespace}/${p.name}`} className="podlist__item">
+              <div className="podlist__name mono">{p.name}</div>
+              <div className="podlist__meta caption">
+                <span>
+                  屬於：<strong>{p.tenant_name ? `租戶 ${p.tenant_name}${p.app_name ? `（應用 ${p.app_name}）` : ''}` : `平台（${p.namespace}）`}</strong>
+                </span>
+                <span>狀態：{PHASE_LABEL[p.phase] ?? p.phase}</span>
+                <span>
+                  預留：{p.cpu_millicores > 0 ? `${p.cpu_millicores / 1000} 核` : '未設定'} · {p.memory_mb > 0 ? `${p.memory_mb} MB` : '未設定'}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export default function AdminNodesPage() {
@@ -76,6 +109,8 @@ export default function AdminNodesPage() {
   const [nodes, setNodes] = useState<ApiNode[]>([]);
   const [apiError, setApiError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  // 最後一次成功取得節點資料的時間（自動更新與手動重整都會更新）
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   // WORKPKG-V3：手動 cluster→DB 同步（POST /v1/admin/nodes:sync）狀態
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -97,8 +132,9 @@ export default function AdminNodesPage() {
   const [maxSize, setMaxSize] = useState(4);
   const [desiredSize, setDesiredSize] = useState(2);
 
-  // WORKPKG-W3（UA10-B2）：per-node pods 明細（點擊容器方塊載入；按節點 id）
-  const [podsByNode, setPodsByNode] = useState<Record<string, PodsState>>({});
+  // 容器明細對話框：點「查看容器」才向後端查這台節點上的容器
+  const [podNode, setPodNode] = useState<ApiNode | null>(null);
+  const [podState, setPodState] = useState<{ status: 'loading' } | { status: 'api'; pods: ApiNodePod[] } | { status: 'error'; error: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,6 +145,7 @@ export default function AdminNodesPage() {
         setNodes(nodeList);
         setSource('api');
         setApiError(null);
+        setUpdatedAt(new Date());
       } catch (e) {
         if (cancelled) return;
         setApiError(e instanceof ApiError ? e.message : '發生錯誤。');
@@ -119,6 +156,27 @@ export default function AdminNodesPage() {
       cancelled = true;
     };
   }, [reloadTick]);
+
+  // 每 30 秒靜默更新節點資料：只換資料，不顯示載入中、不動打開的容器視窗；
+  // 分頁在背景時不打 API；失敗就保留舊資料（下一輪再試）。
+  const podNodeId = podNode?.id ?? null;
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const list = await fetchAdminNodes();
+        setNodes(list);
+        setUpdatedAt(new Date());
+        if (podNodeId) {
+          const pods = await fetchNodePods(podNodeId);
+          setPodState((cur) => (cur && cur.status === 'loading' ? cur : { status: 'api', pods }));
+        }
+      } catch {
+        /* 保留舊資料 */
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [podNodeId]);
 
   // WORKPKG-W3（UA10-B4）：進頁載入全部 ASG（GET /v1/admin/autoscaling/groups）
   useEffect(() => {
@@ -139,30 +197,14 @@ export default function AdminNodesPage() {
     };
   }, [reloadTick]);
 
-  // WORKPKG-W3（UA10-B2）：點擊容器方塊→載入該節點 pod 明細（再點收合）
-  async function loadPods(node: ApiNode) {
-    setPodsByNode((prev) => {
-      const cur = prev[node.id];
-      if (cur && cur.status !== 'loading') {
-        const next = { ...prev };
-        delete next[node.id];
-        return next;
-      }
-      return { ...prev, [node.id]: { status: 'loading' } };
-    });
-    const already = podsByNode[node.id];
-    if (already && already.status !== 'loading') return; // 收合，不重查
+  async function openPods(node: ApiNode) {
+    setPodNode(node);
+    setPodState({ status: 'loading' });
     try {
       const pods = await fetchNodePods(node.id);
-      setPodsByNode((prev) => ({ ...prev, [node.id]: { status: 'api', pods } }));
+      setPodState({ status: 'api', pods });
     } catch (e) {
-      setPodsByNode((prev) => ({
-        ...prev,
-        [node.id]: {
-          status: 'error',
-          error: e instanceof ApiError ? e.message : '發生錯誤。',
-        },
-      }));
+      setPodState({ status: 'error', error: e instanceof ApiError ? e.message : '發生錯誤。' });
     }
   }
 
@@ -248,7 +290,7 @@ export default function AdminNodesPage() {
 
   // ---------- 節點操作（cordon／uncordon／drain，1.54 端點） ----------
   async function runNodeOp(node: ApiNode, op: 'cordon' | 'uncordon' | 'drain') {
-    if (op === 'drain' && !window.confirm(`確定要排空 ${node.name}？上面的容器會被移到其他節點。`)) return;
+    if (op === 'drain' && !window.confirm(`確定要搬走 ${node.name} 上的所有容器？它們會被移到其他節點重新啟動。`)) return;
     setNodeBusyId(node.id);
     setNodeOpError(null);
     try {
@@ -267,7 +309,7 @@ export default function AdminNodesPage() {
     <AdminShell>
       <PageHead
         title="節點"
-        lead="依可用區列出工作節點。點容器方塊可以看每個容器屬於哪個租戶。"
+        lead={`節點就是跑容器的主機（EC2）。這頁告訴你：哪幾台能跑租戶的應用、還有沒有空位、上面跑了什麼。每 30 秒自動更新${updatedAt ? `（最後更新 ${updatedAt.toLocaleTimeString('zh-TW', { hour12: false })}）` : ''}。`}
         actions={
           <>
             <button type="button" className="btn btn--ghost" onClick={runSync} disabled={syncBusy} data-testid="nodes-sync-button">
@@ -293,121 +335,135 @@ export default function AdminNodesPage() {
       )}
 
       {source === 'api' && nodes.length > 0 && (
-        <div className="zones">
-          {zones.map((az) => (
-            <section key={az} className="zone">
-              <h2 className="zone__title">
-                {az} <span className="muted caption">{(byZone.get(az) ?? []).length} 台</span>
-              </h2>
-              {(byZone.get(az) ?? []).map((n) => {
-                const cpuPctN = n.cpu_capacity_millicores > 0 ? Math.round(((n.cpu_used_millicores ?? 0) / n.cpu_capacity_millicores) * 100) : 0;
-                const memPctN = n.memory_capacity_mb > 0 ? Math.round(((n.memory_used_mb ?? 0) / n.memory_capacity_mb) * 100) : 0;
-                const busy = nodeBusyId === n.id;
-                const podState = podsByNode[n.id];
-                const st = NODE_STATUS[n.status] ?? { label: n.status, tone: 'off' as const };
-                const reqCpu = n.cpu_requested_millicores ?? 0;
-                const reqMem = n.memory_requested_mb ?? 0;
-                return (
-                  <article key={n.id} className="node" data-testid="node-card">
-                    <div className="row row--between">
-                      <div className="row row--tight">
-                        <span className="mono strong">{n.name}</span>
-                        <span className="tag">{n.instance_type}</span>
+        <>
+          <Stats
+            items={[
+              { label: '節點總數', value: nodes.length, note: `${nodes.filter((n) => n.status === 'active').length} 台可接新容器` },
+              {
+                label: '能跑租戶應用的節點',
+                value: nodes.filter((n) => n.kvm && n.status === 'active').length,
+                note: '要有 KVM',
+              },
+              { label: '租戶容器', value: nodes.reduce((a, n) => a + (n.pod_count_user ?? 0), 0), note: '全叢集合計' },
+            ]}
+          />
+
+          <div className="panel guide">
+            <p className="strong">三件事看懂這頁</p>
+            <ol className="guide__steps">
+              <li>
+                <strong>KVM：</strong>租戶的應用是放在隔離的小虛擬機裡跑，只有標示「支援 KVM」的節點做得到。沒有 KVM 的節點只能跑平台自己的元件，租戶的應用排不上去。
+              </li>
+              <li>
+                <strong>已分配：</strong>每個容器開機時會先「訂位」它需要的 CPU 與記憶體。訂位加起來滿了，就算節點其實很閒，新容器也排不進來。所以看有沒有空位，要看「已分配」。
+              </li>
+              <li>
+                <strong>實際在用：</strong>此刻真的用掉多少，只是參考，不影響能不能排新容器。
+              </li>
+            </ol>
+          </div>
+
+          <div className="nodegrid">
+            {nodes.map((n) => {
+              const cpuCap = n.cpu_capacity_millicores;
+              const memCap = n.memory_capacity_mb;
+              const reqCpu = n.cpu_requested_millicores ?? 0;
+              const reqMem = n.memory_requested_mb ?? 0;
+              const reqCpuPct = cpuCap > 0 ? Math.round((reqCpu / cpuCap) * 100) : 0;
+              const reqMemPct = memCap > 0 ? Math.round((reqMem / memCap) * 100) : 0;
+              const busy = nodeBusyId === n.id;
+              const st = NODE_STATUS[n.status] ?? { label: n.status, tone: 'off' as const };
+              const full = reqCpuPct >= 90 || reqMemPct >= 90;
+              return (
+                <article key={n.id} className="node" data-testid="node-card">
+                  <div className="row row--between">
+                    <div>
+                      <div className="mono strong nodename">{n.name}</div>
+                      <div className="caption muted">
+                        {n.instance_type || '未知機型'} · {n.zone ?? '未知可用區'}
                       </div>
-                      <Status tone={st.tone}>{st.label}</Status>
                     </div>
-                    <Meter
-                      label="CPU"
-                      pct={cpuPctN}
-                      detail={`${((n.cpu_used_millicores ?? 0) / 1000).toFixed(1)}／${(n.cpu_capacity_millicores / 1000).toFixed(0)} vCPU`}
-                    />
-                    <Meter
-                      label="記憶體"
-                      pct={memPctN}
-                      detail={`${((n.memory_used_mb ?? 0) / 1024).toFixed(1)}／${(n.memory_capacity_mb / 1024).toFixed(0)} GiB`}
-                    />
-                    <p className="caption muted" data-testid="node-requests">
-                      已要求 {reqCpu > 0 ? `${(reqCpu / 1000).toFixed(1)} vCPU` : '—'} · {reqMem > 0 ? `${(reqMem / 1024).toFixed(1)} GiB` : '—'}
-                    </p>
+                    <Status tone={st.tone}>{st.label}</Status>
+                  </div>
 
-                    <button type="button" className="pods" onClick={() => loadPods(n)} aria-expanded={!!podState} data-testid="node-pods-toggle">
-                      <span className="pods__label">容器 {n.pod_count ?? 0}</span>
-                      <span className="pods__grid" aria-hidden="true">
-                        {podState?.status === 'api'
-                          ? podState.pods.slice(0, 40).map((p) => (
-                              <span key={`${p.namespace}/${p.name}`} className="pods__cell" style={{ background: tenantColor(p.tenant_id) }} />
-                            ))
-                          : Array.from({ length: Math.min(n.pod_count ?? 0, 40) }).map((_, i) => <span key={i} className="pods__cell" />)}
-                      </span>
-                      <span className="pods__hint">{podState ? '收起' : '看明細'}</span>
-                    </button>
-
-                    {podState && (
-                      <div className="caption" data-testid="node-pods-detail">
-                        {podState.status === 'loading' && <span className="muted">載入中…</span>}
-                        {podState.status === 'error' && <span className="text-down">{podState.error}</span>}
-                        {podState.status === 'api' &&
-                          (podState.pods.length === 0 ? (
-                            <span className="muted">這個節點上沒有容器。</span>
-                          ) : (
-                            <div className="table-scroll">
-                              <table className="table">
-                                <thead>
-                                  <tr>
-                                    <th>Pod</th>
-                                    <th>Namespace</th>
-                                    <th>狀態</th>
-                                    <th className="num">CPU</th>
-                                    <th className="num">記憶體</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {podState.pods.map((p) => (
-                                    <tr key={`${p.namespace}/${p.name}`}>
-                                      <td className="mono" title={p.tenant_id ? `租戶 ${p.tenant_id}` : '平台元件'}>
-                                        <span className="pods__cell pods__cell--inline" style={{ background: tenantColor(p.tenant_id) }} />
-                                        {p.name}
-                                      </td>
-                                      <td className="mono">{p.namespace}</td>
-                                      <td>{p.phase}</td>
-                                      <td className="num">{p.cpu_millicores > 0 ? `${p.cpu_millicores}m` : '—'}</td>
-                                      <td className="num">{p.memory_mb > 0 ? `${p.memory_mb} MB` : '—'}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ))}
-                      </div>
+                  <p className="nodekvm">
+                    {n.kvm ? (
+                      <Status tone="on">支援 KVM：能跑租戶應用</Status>
+                    ) : (
+                      <Status tone="off">沒有 KVM：只能跑平台元件</Status>
                     )}
+                  </p>
 
+                  <Meter
+                    label="CPU"
+                    pct={reqCpuPct}
+                    reserved={`${(reqCpu / 1000).toFixed(1)} 核`}
+                    used={`${((n.cpu_used_millicores ?? 0) / 1000).toFixed(2)} 核`}
+                    total={`${(cpuCap / 1000).toFixed(0)} 核`}
+                  />
+                  <Meter
+                    label="記憶體"
+                    pct={reqMemPct}
+                    reserved={`${(reqMem / 1024).toFixed(1)} GiB`}
+                    used={`${((n.memory_used_mb ?? 0) / 1024).toFixed(1)} GiB`}
+                    total={`${(memCap / 1024).toFixed(0)} GiB`}
+                  />
+                  <p className="caption" data-testid="node-requests">
+                    {n.status !== 'active'
+                      ? '這台目前不接新容器。'
+                      : full
+                        ? '訂位快滿了：新容器可能排不進來。'
+                        : n.kvm
+                          ? '還有空位，可以接新的租戶應用。'
+                          : '還有空位，但只能放平台元件。'}
+                  </p>
+
+                  <div className="row row--between nodeactions">
+                    <button type="button" className="btn btn--ghost btn--small" onClick={() => openPods(n)} data-testid="node-pods-toggle">
+                      查看這台的容器（{n.pod_count ?? 0}）
+                    </button>
                     <div className="row row--tight caption">
                       {n.status === 'active' && (
-                        <button type="button" className="linkbtn" onClick={() => runNodeOp(n, 'cordon')} disabled={busy}>
-                          封鎖
+                        <button type="button" className="linkbtn" title="不再接新容器，原本的繼續跑" onClick={() => runNodeOp(n, 'cordon')} disabled={busy}>
+                          暫停接新容器
                         </button>
                       )}
                       {n.status === 'cordoned' && (
-                        <button type="button" className="linkbtn" onClick={() => runNodeOp(n, 'uncordon')} disabled={busy}>
-                          解除封鎖
+                        <button type="button" className="linkbtn" title="恢復接新容器" onClick={() => runNodeOp(n, 'uncordon')} disabled={busy}>
+                          恢復接新容器
                         </button>
                       )}
                       {(n.status === 'active' || n.status === 'cordoned') && (
-                        <button type="button" className="linkbtn linkbtn--danger" onClick={() => runNodeOp(n, 'drain')} disabled={busy}>
-                          排空
+                        <button type="button" className="linkbtn linkbtn--danger" title="把上面的容器全部搬到別台" onClick={() => runNodeOp(n, 'drain')} disabled={busy}>
+                          搬走所有容器
                         </button>
                       )}
                       {busy && <span className="muted">處理中…</span>}
                     </div>
-                  </article>
-                );
-              })}
-            </section>
-          ))}
-        </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
       )}
 
-      <Section title="Auto Scaling 群組" hint="調整每個群組的最少、最多與期望節點數。">
+      {podNode && (
+        <Dialog
+          title={`${podNode.name} 上的容器`}
+          onClose={() => {
+            setPodNode(null);
+            setPodState(null);
+          }}
+        >
+          {podState?.status === 'loading' && <p className="muted">載入中…</p>}
+          {podState?.status === 'error' && <p className="text-down">{podState.error}</p>}
+          {podState?.status === 'api' &&
+            (podState.pods.length === 0 ? <p className="muted">這台節點上沒有容器。</p> : <PodList pods={podState.pods} />)}
+        </Dialog>
+      )}
+
+      <Section title="自動擴縮群組（節點數量）" hint="控制叢集一共有幾台節點：「最少」是縮到最低會留幾台、「最多」是最多能長到幾台、「期望」是現在要維持幾台。改「期望」會立刻開機或關掉節點，會產生費用。">
         {asgListError && <Notice tone="err" testId="asg-list-error">{asgListError}</Notice>}
         <div className="table-scroll">
           <table className="table">
@@ -417,7 +473,7 @@ export default function AdminNodesPage() {
                 <th className="num">最少</th>
                 <th className="num">最多</th>
                 <th className="num">期望</th>
-                <th>節點</th>
+                <th>目前包含的節點</th>
                 <th className="actions">
                   <span className="sr-only">操作</span>
                 </th>

@@ -92,7 +92,7 @@ spec:
           # QE3（2026-12-18）：stack_deploy.build_spec 渲染 service env／command
           # 進 chart（修 my-stack-db CrashLoop：MARIADB_ROOT_PASSWORD 丢失）；
           # digest 见 ECR tag qe3-20261218。
-          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:c7f367f7a425e883ca7c4c361212111aa1157279f09bfc15367deaf605a41e93  # QE3: qe3-20261218（stack service env 渲染）@sha256:c7f367f7…e93（前值 QD3 @2eefdd9f…d12）
+          image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:96988b7971760c62584e5dc246343cc653754fc7903228f69617f92241f0dd89  # del-20261219（Bowei main：後台刪除租戶、新用戶 20 美金）；前值 pr11-20261219
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

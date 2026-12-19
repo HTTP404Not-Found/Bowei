@@ -1,0 +1,4 @@
+$ curl -sI https://wyq2snqorf.execute-api.us-west-2.amazonaws.com/prod/items
+HTTP/2 403 
+via: 1.1 fdb1b7ae53fdb4a5fa6ac4d3dc0a62d6.cloudfront.net (CloudFront)
+x-amz-cf-pop: IAD61-P15

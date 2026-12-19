@@ -14,11 +14,17 @@ Terraform 基礎設施、Argo CD GitOps、Helm charts、Go operators、portal（
 > 見 `docs/INCIDENT-CY1-repetition-loop-2026-12-18.md`）。
 > 任務級狀態以 `STATUS-MATRIX.md` 為準；**架構與流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
 
+> 🔁 **換到另一個 AWS 帳號重建（2026-12-19）**：整套 IaC／GitOps／chart／portal 原始碼都在本 repo 與
+> [`hwyuan-gitops`](https://github.com/http404not-found/hwyuan-gitops)。入口是 [`REBUILD.md`](REBUILD.md) 與
+> [`docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`](docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md)；新增
+> `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）`hwyuan-infra/terraform/lab-replica/`（照線上現況重建 6 台 EC2）與 `scripts/new-account/retarget.sh`（替換帳號專屬值）。
+> 線上實際設定快照見 [`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`](docs/LIVE-AWS-SNAPSHOT-2026-12-19.md)；重建流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)「跨帳號重建」。
+
 ## 目錄結構
 
 | 路徑 | 內容 | 狀態摘要 |
 |---|---|---|
-| `hwyuan-infra/` | Terraform 模組（VPC、SG、ECR、S3、RDS、Cognito 等） | 程式碼已寫、`fmt/validate` 通過；未 apply（Lab 實際資源另見 `lab/AWS_RESOURCES.md`） |
+| `hwyuan-infra/` | Terraform 模組（VPC、SG、ECR、S3、RDS、Cognito 等；`account-extras` 含 WAF／CloudTrail／Backup／Budgets） | 程式碼已寫、`fmt/validate` 通過；未 apply（Lab 實際資源另見 `lab/AWS_RESOURCES.md`） |
 | `hwyuan-gitops/` | Argo CD GitOps：`bootstrap/`（root-app）、`platform/`（平台元件）、`policies/`（Kyverno/VAP） | 已 push 至 GitHub（`hwyuan-gitops`）；Argo CD 已接管（root + ApplicationSet，30 餘個 Application）；Kyverno CLI 政策已實跑（`KYVERNO-CLI-TESTS.md`） |
 | `hwyuan-charts/` | Helm charts：`tenant`、`stack`、`generic-app` | 模板與快照測試完成；OCI 推播至 ECR 的部分見各 STATUS |
 | `hwyuan-operators/` | 9 個 Go 元件（node-attestor、node-broker、image-importer、dispatch-engine 等）＋ `tests/` 腳本 | 各元件 STATUS 見 `hwyuan-operators/STATUS.md`；測試腳本含隔離、暴露掃描、chaos/DR |

@@ -53,7 +53,7 @@ spec:
             - name: purge
               # 與 backend 同映像（含 app 套件與 WORKDIR /app）；正式上線
               # 建議钉住 digest（參照 hwyuan-portal/deploy/lab-override/backend.yaml）。
-              image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend:latest
+              image: 175827184138.dkr.ecr.us-west-2.amazonaws.com/hwyuan-portal-backend@sha256:96988b7971760c62584e5dc246343cc653754fc7903228f69617f92241f0dd89  # 與 backend 主部署同映像（原 :latest 在 ECR 不存在，會 ImagePullBackOff）
               imagePullPolicy: IfNotPresent
               command: ["python", "-m", "app.jobs.retention_purge", "--once"]
               env:

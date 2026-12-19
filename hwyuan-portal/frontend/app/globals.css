@@ -442,6 +442,15 @@ input[type="range"] { accent-color: var(--link); width: 100%; }
 .field--fit { flex: none; }
 .field--fit .check { white-space: nowrap; min-height: 2.5rem; }
 
+.field .check input[type='checkbox'],
+.field .check input[type='radio'],
+.check input[type='checkbox'],
+.check input[type='radio'] { width: auto; flex: none; margin: 0; }
+/* 帶說明文字的開關列（如「保持終端」）：標題＋說明上下排，說明縮排對齊標題 */
+.toggle-row { display: flex; flex-direction: column; gap: 0.25rem; }
+.toggle-row .check { font-weight: 600; }
+.toggle-row__desc { margin-left: 1.6rem; max-width: 62ch; line-height: 1.55; }
+
 .check {
   display: flex;
   width: fit-content;
@@ -461,6 +470,11 @@ input[type="range"] { accent-color: var(--link); width: 100%; }
 
 /* ---------- 表格 ---------- */
 .table-scroll { overflow-x: auto; }
+/* 表格內的機器字串不能用 overflow-wrap:anywhere：它讓欄位的最小寬度變成一個字元，
+   自動表格版面會把該欄壓到一字一行、把空間讓給別欄。改 break-word 保留正常最小寬度。 */
+.table .mono, .table code, .table .table__main { overflow-wrap: break-word; word-break: normal; }
+.table td { min-width: 4rem; }
+.table td.actions { min-width: max-content; }
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -853,26 +867,34 @@ aside.panel .kv > div { grid-template-columns: 4.5rem minmax(0, 1fr); }
 /* ---------- 商店 ---------- */
 .catalog {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  column-gap: 2rem;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1rem;
 }
 .item {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr);
+  grid-template-columns: 2.75rem minmax(0, 1fr);
   column-gap: 0.9rem;
-  padding: 1.1rem 0;
-  border-top: 1px solid var(--rule);
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--rule);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--paper);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
+.item:hover, .item:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 2px 10px rgba(21, 33, 44, 0.08);
+}
+.item > div { display: flex; flex-direction: column; min-width: 0; }
 .item__mark {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: var(--radius);
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: calc(var(--radius) * 1.5);
   background: var(--mist);
   display: grid;
   place-items: center;
   font-family: var(--mono);
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: 1rem;
   color: var(--ink);
   text-transform: lowercase;
 }
@@ -887,7 +909,8 @@ aside.panel .kv > div { grid-template-columns: 4.5rem minmax(0, 1fr); }
   overflow: hidden;
 }
 .item__meta { font-size: 0.75rem; color: var(--muted); margin-top: 0.35rem; font-family: var(--mono); }
-.item__actions { display: flex; gap: 1rem; margin-top: 0.5rem; font-size: var(--step-caption); }
+.item__actions { display: flex; gap: 1rem; margin-top: auto; padding-top: 0.75rem; font-size: var(--step-caption); }
+.item__actions a:first-child { font-weight: 600; }
 
 /* ---------- 對話框 ---------- */
 .dialog-backdrop {
@@ -1108,3 +1131,44 @@ a.tabs__tab { text-decoration: none; }
   .login__intro { padding-bottom: 2rem; }
   .pagehead { padding-top: 1.75rem; }
 }
+
+/* ---------- 表單分區（映像建置、Compose 等：標題＋欄位，不收合） ---------- */
+.form-section { display: flex; flex-direction: column; gap: 0.75rem; }
+.form-section + .form-section { padding-top: 1.1rem; border-top: 1px solid var(--rule); }
+.form-section__title { font-size: var(--step-0); font-weight: 600; color: var(--ink); }
+
+/* 說明面板（營運後台：節點頁「這頁怎麼看」） */
+.guide { margin-bottom: 1.25rem; }
+.guide summary { cursor: pointer; }
+.guide__list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1.25rem; margin-top: 0.75rem; font-size: var(--step-caption); }
+.guide__list dt { font-weight: 600; }
+.guide__list dd { color: var(--muted); max-width: 70ch; line-height: 1.55; margin: 0; }
+@media (max-width: 40rem) { .guide__list { grid-template-columns: minmax(0, 1fr); } }
+
+/* 節點頁：卡片格狀、容器清單 */
+.nodegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin: 1.25rem 0 2rem; }
+.nodegrid .node { display: flex; flex-direction: column; gap: 0.85rem; padding: 1.1rem 1.2rem; border: 1px solid var(--rule); border-radius: calc(var(--radius) * 1.5); background: var(--paper); }
+.nodename { overflow-wrap: anywhere; }
+.nodekvm { margin: 0; }
+.nodeactions { flex-wrap: wrap; gap: 0.5rem; margin-top: auto; }
+.guide__steps { margin: 0.5rem 0 0 1.2rem; display: flex; flex-direction: column; gap: 0.4rem; font-size: var(--step-caption); line-height: 1.6; }
+.podlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.podlist__item { padding: 0.7rem 0; border-top: 1px solid var(--rule); }
+.podlist__name { overflow-wrap: anywhere; word-break: break-all; font-weight: 600; }
+.podlist__meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.2rem; color: var(--muted); }
+.podlist__meta strong { color: var(--ink); }
+
+/* 堆疊服務卡片 */
+.stackcards { display: flex; flex-direction: column; gap: 1.25rem; }
+.stackcard { border: 1px solid var(--rule); border-radius: calc(var(--radius) * 1.5); background: var(--paper); padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; }
+.stackcard__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.stackcard__name { font-size: var(--step-1); font-weight: 600; }
+.svclist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.svc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 1rem; padding: 0.85rem 0; border-top: 1px solid var(--rule); }
+.svc__main { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.svc__name { font-weight: 600; }
+.svc__url { grid-column: 1; overflow-wrap: anywhere; }
+.svc__meta { grid-column: 1; display: flex; flex-wrap: wrap; gap: 0.2rem 1.25rem; overflow-wrap: anywhere; }
+.svc__actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 0.9rem; align-items: flex-start; }
+.svc__editor { grid-column: 1 / -1; padding-top: 0.5rem; }
+@media (max-width: 40rem) { .svc { grid-template-columns: minmax(0, 1fr); } .svc__actions { grid-column: 1; grid-row: auto; } }

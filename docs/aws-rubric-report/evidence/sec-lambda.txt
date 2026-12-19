@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# Lambda ['hwyuan-rp-presignup', 'hwyuan-am-sns-bridge', 'hwyuan-demo-items', 'hwyuan-rp-presignup-probe']

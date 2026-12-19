@@ -294,3 +294,33 @@ def test_run_deployment_end_to_end(client, tenant, db_session, monkeypatch):
         assert got.json()["status"] == "running"
     finally:
         set_argocd_client(None)
+
+
+def test_deploy_stack_rejects_unresolved_env_ref(db_session, tenant):
+    """env 殘留 ``${DB_PASSWORD}`` → 部署前 fail-loud，不 apply（否則 ArgoCD 展成空字串）。"""
+
+    class NoApplyClient:
+        def apply(self, spec):
+            raise AssertionError("不應 apply")
+
+        def list_applications(self):
+            return []
+
+        def delete(self, name):
+            pass
+
+    definition = {
+        "services": [
+            {
+                "name": "db",
+                "image": "mariadb:11",
+                "env": {"MARIADB_ROOT_PASSWORD": "${DB_PASSWORD}"},
+            }
+        ],
+        "volumes": [],
+    }
+    stack, dep = _make_stack(db_session, tenant, definition=definition)
+    stack_deploy.deploy_stack(db_session, stack, dep, client=NoApplyClient())
+    assert stack.status == "error"
+    assert dep.status == "failed"
+    assert "${DB_PASSWORD}" in dep.error

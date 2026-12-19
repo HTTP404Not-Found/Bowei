@@ -233,6 +233,8 @@ export interface ApiNode {
   /** WORKPKG-W3（UA10-B1）pod requests 加總；舊後端可能未回傳，以 0 預設。 */
   cpu_requested_millicores?: number;
   memory_requested_mb?: number;
+  /** 支援 KVM（Kata 隔離）＝可跑租戶容器；舊後端未回傳視為 false。 */
+  kvm?: boolean;
   zone: string | null;
 }
 
@@ -281,6 +283,9 @@ export interface ApiNodePod {
   memory_mb: number;
   app_id: string | null;
   tenant_id: string | null;
+  /** 租戶帳號名／應用名（舊後端可能未回傳）。 */
+  tenant_name?: string | null;
+  app_name?: string | null;
 }
 
 /** GET /v1/admin/nodes/{node_id}/pods — 需要營運者 token；非營運者回 403。
@@ -979,6 +984,10 @@ export interface ApiStack {
   status: string;
   created_at: string;
   updated_at: string;
+  /** 服務名 → 公開網址主機名；內部服務（資料庫等）不在其中。舊後端未回傳。 */
+  service_urls?: Record<string, string>;
+  /** 服務名 → 對應應用 id（可開 /apps/{id}：終端、日誌、事件） */
+  service_app_ids?: Record<string, string>;
 }
 
 /** POST /v1/stacks:convert 輸出（docker-compose JSON → stack 定義）。 */
@@ -1670,6 +1679,22 @@ export function fetchTenantByUsername(username: string, token?: string): Promise
  *  頁面只能顯示缺口——現在如實顯示真資料，空清單顯示空狀態）。 */
 export function fetchTenantList(token?: string): Promise<ApiAdminTenant[]> {
   return request<ApiAdminTenant[]>('/v1/admin/tenants', { headers: authHeaders(token) });
+}
+
+/** DELETE /v1/admin/tenants/{id} — 刪除租戶：移除其所有應用與 Pod、登入帳號與資料。 */
+export interface ApiTenantDeleteResult {
+  tenant_id: string;
+  username: string;
+  apps_removed: number;
+  pods_deleted: number;
+  cognito_deleted: boolean;
+  errors: string[];
+}
+export function deleteTenant(id: string, token?: string): Promise<ApiTenantDeleteResult> {
+  return request<ApiTenantDeleteResult>(`/v1/admin/tenants/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  });
 }
 
 /** POST /v1/admin/nodes:sync — WORKPKG-V3（UA10-B3）：手動触发一輪

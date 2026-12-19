@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Stack, StackDeployment, Tenant
+from app.models import App, AppStatus, AuditLog, Stack, StackDeployment, Tenant
 from app.services import image_mirror
 from app.services.app_reconciler import AppSpec, get_argocd_client
 from app.services.image_mirror import SCHEDULER_OPERATOR
@@ -90,6 +90,148 @@ def service_app_name(tenant: Tenant, stack_name: str, service_name: str) -> str:
     stack = sanitize_dns_label(stack_name) or "stack"
     svc = sanitize_dns_label(service_name) or "svc"
     return f"{tenant.username}--{stack}-{svc}"
+
+
+def service_app_row_name(stack_name: str, service_name: str) -> str:
+    """堆疊服務對應的 App 列名（去掉 ``<username>--`` 前綴後的部署名，≤63）。"""
+    stack = sanitize_dns_label(stack_name) or "stack"
+    svc = sanitize_dns_label(service_name) or "svc"
+    return f"{stack}-{svc}"[:63].strip("-")
+
+
+def stack_owned_apps(db: Session, tenant_id: str, stack_id: str) -> list[App]:
+    """屬於此堆疊的 App 列（run_options.stack_id 標記；未軟刪除）。"""
+    rows = (
+        db.query(App)
+        .filter(App.tenant_id == tenant_id, App.deleted_at.is_(None))
+        .all()
+    )
+    return [a for a in rows if (a.run_options or {}).get("stack_id") == stack_id]
+
+
+def sync_service_apps(
+    db: Session,
+    tenant: Tenant,
+    stack: Stack,
+    status: AppStatus | None = None,
+) -> dict[str, str]:
+    """讓堆疊的每個服務在 ``apps`` 表有對應列（"堆疊服務也是應用"）。
+
+    有了 App 列，應用詳情頁／終端／日誌／事件／指標等端點可直接沿用。
+    列以 ``run_options.stack_id`` 標記；已不在 definition 的服務其列軟刪除。
+    回傳 ``{服務名: app_id}``。
+    """
+    existing = {
+        (a.run_options or {}).get("stack_service"): a
+        for a in stack_owned_apps(db, tenant.id, stack.id)
+    }
+    wanted: dict[str, str] = {}
+    now = datetime.now(timezone.utc)
+    for svc in (stack.definition or {}).get("services", []):
+        sname = str(svc.get("name") or "")
+        if not sname:
+            continue
+        ports = [int(p) for p in (svc.get("container_ports") or []) if str(p).isdigit()]
+        opts: dict = {
+            "ports": ports,
+            "stack_id": stack.id,
+            "stack_name": stack.name,
+            "stack_service": sname,
+        }
+        env = svc.get("env")
+        if isinstance(env, dict) and env:
+            opts["env"] = {str(k): "" if v is None else str(v) for k, v in env.items()}
+        host = service_public_host(tenant, stack.name, svc)
+        if host and public_port(svc) is not None:
+            opts["primary_port"] = public_port(svc)
+        else:
+            host = ""
+        vols = chart_volumes(svc)
+        row = existing.pop(sname, None)
+        fields = dict(
+            image=str(svc.get("image") or "")[:512],
+            run_options=opts,
+            replicas=int(svc.get("replicas") or 1),
+            cpu_millicores=int(svc.get("cpu_millicores") or 100),
+            memory_mb=int(svc.get("memory_mb") or 256),
+            persistent=any(v["type"] == "persistent" for v in vols),
+            subdomain=host or None,
+        )
+        if row is None:
+            row = App(
+                tenant_id=tenant.id,
+                name=service_app_row_name(stack.name, sname),
+                status=status or AppStatus.CREATING,
+                **fields,
+            )
+            db.add(row)
+            db.flush()
+        else:
+            for k, v in fields.items():
+                setattr(row, k, v)
+            if status is not None:
+                row.status = status
+        wanted[sname] = row.id
+    for stale in existing.values():
+        stale.deleted_at = now
+    db.commit()
+    return wanted
+
+
+def soft_delete_stack_apps(db: Session, tenant: Tenant, stack: Stack) -> int:
+    """堆疊刪除時，連同它的服務應用列一起軟刪除。"""
+    now = datetime.now(timezone.utc)
+    rows = stack_owned_apps(db, tenant.id, stack.id)
+    for row in rows:
+        row.deleted_at = now
+    db.commit()
+    return len(rows)
+
+
+def is_stack_owned(app: App) -> bool:
+    return bool((app.run_options or {}).get("stack_id"))
+
+
+#: 資料庫／快取／訊息佇列等常見內部埠：不對外開放公開網址。
+PRIVATE_PORTS = frozenset(
+    {22, 1433, 3306, 5432, 5672, 6379, 9042, 9200, 11211, 15672, 27017}
+)
+
+
+def _int_ports(svc: dict) -> list[int]:
+    out: list[int] = []
+    for p in svc.get("container_ports") or []:
+        try:
+            out.append(int(p))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def public_port(svc: dict) -> int | None:
+    """服務的對外 HTTP 埠：第一個不是資料庫／SSH 類內部埠的容器埠；沒有則 None。"""
+    for p in _int_ports(svc):
+        if p not in PRIVATE_PORTS:
+            return p
+    return None
+
+
+def service_public_host(tenant: Tenant, stack_name: str, svc: dict) -> str:
+    """服務的公開網址主機名：``<服務>-<堆疊>-<帳號>.<平台網域>``；內部服務回空字串。"""
+    if public_port(svc) is None:
+        return ""
+    from app.config import settings
+
+    label = "-".join(
+        part
+        for part in (
+            sanitize_dns_label(str(svc.get("name") or "")),
+            sanitize_dns_label(stack_name),
+            sanitize_dns_label(tenant.username),
+        )
+        if part
+    )[:63].strip("-")
+    return f"{label}.{settings.subdomain_base_domain}" if label else ""
 
 
 def _chart_size(size_mb: object) -> str:
@@ -155,6 +297,11 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
     # command 欄位；舊 build_spec 不傳 → db 等服務 env 全丢（MARIADB_ROOT_PASSWORD
     # 缺失 → CrashLoopBackOff）。env 值一律轉字串（chart schema 收 string）。
     run_options: dict = {"ports": ports}
+    # 有對外 HTTP 埠的服務拿公開網址；資料庫等內部服務維持僅叢集內可連。
+    host = service_public_host(tenant, stack.name, svc)
+    web_port = public_port(svc)
+    if host and web_port is not None:
+        run_options["primary_port"] = web_port
     env = svc.get("env")
     if isinstance(env, dict) and env:
         run_options["env"] = {str(k): "" if v is None else str(v) for k, v in env.items()}
@@ -182,7 +329,7 @@ def build_spec(tenant: Tenant, stack: Stack, svc: dict, image: str) -> AppSpec:
             "persistent": any(v["type"] == "persistent" for v in vols),
             "namespace": tenant.namespace,
             "app_id": f"stack:{stack.id}:{svc.get('name')}",
-            "subdomain": None,
+            "subdomain": host or None,
         },
     )
 
@@ -220,9 +367,36 @@ def wait_for_applications(
         if not missing and all(by_name[n].health_status == "Healthy" for n in names):
             return True, ""
         if monotonic() >= deadline:
-            detail = f"missing={missing}" if missing else "health 未達 Healthy"
+            detail = (
+                f"missing={missing}"
+                if missing
+                else "health 未達 Healthy："
+                + ", ".join(f"{n}={by_name[n].health_status}" for n in names)
+            )
             return False, f"部署健康等待逾時（{timeout:g}s）：{detail}"[:500]
         sleep(interval)
+
+
+_ENV_REF = re.compile(r"\$\{[^}]*\}")
+
+
+def unresolved_env_refs(services: list[dict]) -> list[str]:
+    """回傳 env 值中殘留的 ``${VAR}`` 參照（``服務.KEY=值``）。
+
+    compose 的 ``${VAR}`` 不會在部署端展開；值原樣送進 ArgoCD helm 參數時，
+    ArgoCD 會把未定義的 ``${VAR}`` 展成空字串（實測：my-stack-db 的
+    ``MARIADB_ROOT_PASSWORD=${DB_PASSWORD}`` 變成 ``""`` → MariaDB 拒絕啟動、
+    CrashLoopBackOff 且部署逾時）。因此部署前先 fail-loud。
+    """
+    found: list[str] = []
+    for svc in services:
+        env = svc.get("env")
+        if not isinstance(env, dict):
+            continue
+        for key, val in env.items():
+            if isinstance(val, str) and _ENV_REF.search(val):
+                found.append(f"{svc.get('name')}.{key}={val}")
+    return found
 
 
 def _set_definition_image(stack: Stack, service_name: str, image: str) -> None:
@@ -288,6 +462,17 @@ def deploy_stack(
     ]
     if not services:
         _fail(db, stack, deployment, "stack definition 沒有服務")
+        return
+
+    bad_env = unresolved_env_refs(services)
+    if bad_env:
+        _fail(
+            db,
+            stack,
+            deployment,
+            "env 含未解析的 ${VAR}（請改填實際值，勿留 compose 變數）："
+            + "; ".join(bad_env),
+        )
         return
 
     deployment.status = "deploying"
@@ -377,6 +562,12 @@ def deploy_stack(
     deployment.finished_at = now
     deployment.services = list(results)
     stack.status = "running"
+    try:
+        sync_service_apps(db, tenant, stack, AppStatus.RUNNING)
+    except Exception:  # noqa: BLE001 - 應用列同步失敗不影響部署結果
+        logger.exception("stack %s sync service apps failed", stack.id)
+        db.rollback()
+        stack.status = "running"
     db.add(
         AuditLog(
             tenant_id=stack.tenant_id,
@@ -393,6 +584,26 @@ def deploy_stack(
     logger.info(
         "stack %s deployed: %s", stack.id, [r["application"] for r in results]
     )
+
+
+def delete_service_applications(
+    tenant: Tenant, stack_name: str, service_names: list[str]
+) -> tuple[list[str], str]:
+    """best-effort 移除已從 stack 拿掉的服務對應的叢集端 Application
+    （:update 刪除服務時呼叫；失敗不阻斷更新，錯誤回傳給 audit）。"""
+    if not service_names:
+        return [], ""
+    client = get_argocd_client()
+    deleted: list[str] = []
+    error = ""
+    for svc in service_names:
+        name = service_app_name(tenant, stack_name, svc)
+        try:
+            client.delete(name)
+            deleted.append(name)
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"[:300]
+    return deleted, error
 
 
 def delete_stack_applications(tenant: Tenant, stack: Stack) -> tuple[list[str], str]:

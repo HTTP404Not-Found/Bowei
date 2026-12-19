@@ -318,6 +318,9 @@ class Node(Base):
     # resources.requests；0＝無資料／尚未同步，向後相容）
     cpu_requested_millicores: Mapped[int] = mapped_column(Integer, default=0)
     memory_requested_mb: Mapped[int] = mapped_column(Integer, default=0)
+    # 節點是否支援 KVM（Kata 虛擬機隔離）：只有這類節點能跑租戶容器。
+    # node_sync 由 label node-restriction.kubernetes.io/kvm=true 判定。
+    kvm: Mapped[bool] = mapped_column(Boolean, default=False)
     zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 

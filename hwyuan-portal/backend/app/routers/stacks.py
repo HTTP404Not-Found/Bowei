@@ -18,13 +18,13 @@ Endpoints:
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 import yaml
 
 from app.auth import CurrentPrincipal
 from app.db import get_db
-from app.models import AuditLog, Stack, StackDeployment, Tenant
+from app.models import AppStatus, AuditLog, Stack, StackDeployment, Tenant
 from app.schemas import (
     StackCreate,
     StackCreateAccepted,
@@ -68,6 +68,37 @@ def _get_stack(db: Session, tenant: Tenant, stack_id: str) -> Stack:
     if stack is None:
         raise HTTPException(status_code=404, detail="堆疊不存在")
     return stack
+
+
+def _stack_out(stack: Stack, tenant: Tenant) -> StackOut:
+    """StackOut＋各服務的公開網址（內部服務不含）。"""
+    out = StackOut.model_validate(stack)
+    urls: dict[str, str] = {}
+    for svc in (stack.definition or {}).get("services", []):
+        host = stack_deploy.service_public_host(tenant, stack.name, svc)
+        if host and svc.get("name"):
+            urls[str(svc["name"])] = host
+    out.service_urls = urls
+    session = object_session(stack)
+    if session is not None and stack.deleted_at is None:
+        rows = stack_deploy.stack_owned_apps(session, tenant.id, stack.id)
+        if not rows and stack.status in ("running", "error"):
+            # 舊堆疊（應用列功能上線前部署）：第一次讀取時補建應用列。
+            try:
+                stack_deploy.sync_service_apps(
+                    session,
+                    tenant,
+                    stack,
+                    AppStatus.RUNNING if stack.status == "running" else AppStatus.ERROR,
+                )
+                rows = stack_deploy.stack_owned_apps(session, tenant.id, stack.id)
+            except Exception:  # noqa: BLE001 - 補建失敗不影響堆疊讀取
+                session.rollback()
+                rows = []
+        out.service_app_ids = {
+            str((r.run_options or {}).get("stack_service")): r.id for r in rows
+        }
+    return out
 
 
 def _validate_services(services: list) -> None:
@@ -210,12 +241,13 @@ def list_stacks(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return (
+    stacks = (
         db.query(Stack)
         .filter(Stack.tenant_id == tenant.id, Stack.deleted_at.is_(None))
         .order_by(Stack.created_at)
         .all()
     )
+    return [_stack_out(s, tenant) for s in stacks]
 
 
 @router.get("/{stack_id}", response_model=StackOut)
@@ -225,7 +257,7 @@ def get_stack(
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_for(principal, db)
-    return _get_stack(db, tenant, stack_id)
+    return _stack_out(_get_stack(db, tenant, stack_id), tenant)
 
 
 # ---------- deploy（WORKPKG-BZ7：202 非同步重部署） ----------
@@ -310,6 +342,11 @@ def update_stack(
             (changed if cur_services[name] != new_services[name] else unchanged).append(name)
         stack.definition = {**stack.definition, "services": services}
 
+    # 被拿掉的服務：移除叢集端 Application，否則它會繼續在叢集裡跑。
+    apps_deleted, app_delete_error = stack_deploy.delete_service_applications(
+        tenant, stack.name, removed
+    )
+
     retained_volumes: list[str] = []
     if body.volumes is not None:
         volumes = [v.model_dump() for v in body.volumes]
@@ -339,12 +376,18 @@ def update_stack(
                 "changed": changed,
                 "unchanged": unchanged,
                 "retained_volumes": retained_volumes,
+                "applications_deleted": apps_deleted,
+                "application_delete_error": app_delete_error,
             },
         )
     )
     db.commit()
     db.refresh(stack)
-    return stack
+    if body.services is not None and stack_deploy.stack_owned_apps(
+        db, tenant.id, stack.id
+    ):
+        stack_deploy.sync_service_apps(db, tenant, stack)
+    return _stack_out(stack, tenant)
 
 
 # ---------- diff ----------
@@ -523,6 +566,7 @@ def delete_stack(
         )
     )
     db.commit()
+    stack_deploy.soft_delete_stack_apps(db, tenant, stack)
     return StackDeleteOut(
         stack_id=stack.id, deleted=True, persistent_volumes=persistent
     )

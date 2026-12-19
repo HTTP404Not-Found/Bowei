@@ -348,6 +348,8 @@ class NodeOut(BaseModel):
     # optional、預設 0＝無資料，向後相容舊 client）
     cpu_requested_millicores: int = 0
     memory_requested_mb: int = 0
+    # 支援 KVM（Kata 隔離）＝可跑租戶容器；舊資料預設 False
+    kvm: bool = False
     zone: str | None = None
 
     model_config = {"from_attributes": True}
@@ -370,6 +372,9 @@ class NodePodOut(BaseModel):
     memory_mb: int = 0
     app_id: str | None = None
     tenant_id: str | None = None
+    # 人看得懂的歸屬：租戶帳號名與應用名（無法解析為 None）
+    tenant_name: str | None = None
+    app_name: str | None = None
 
 
 class ControlPlaneNodeOut(BaseModel):
@@ -560,6 +565,10 @@ class StackOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    # 服務名 → 公開網址主機名；內部服務（資料庫等）不在其中
+    service_urls: dict[str, str] = Field(default_factory=dict)
+    # 服務名 → 對應的應用 id（可開 /apps/{id} 詳情頁、終端、日誌）
+    service_app_ids: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 

@@ -50,6 +50,11 @@ class Settings:
         default_factory=lambda: _int_env("RATE_LIMIT_TRUSTED_PROXY_COUNT", 0)
     )
 
+    # 新用戶註冊贈送額度（美分）：預設 2000 = 20 美金。
+    signup_credit_cents: int = field(
+        default_factory=lambda: _int_env("SIGNUP_CREDIT_CENTS", 2000)
+    )
+
     # Subdomain rules (architecture.md <Interface Definition 1>).
     subdomain_base_domain: str = field(
         default_factory=lambda: os.environ.get("SUBDOMAIN_BASE_DOMAIN", "apps.hwyuan.uk")

@@ -1,0 +1,74 @@
+#!/bin/bash
+# control 節點 userdata：安裝 RKE2 server。內容取自線上 hwyuan-control 的 user-data 與 /etc/rancher/rke2/config.yaml（token 已改由 Terraform 注入）
+set -x
+exec > /var/log/hwyuan-bootstrap.log 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+
+# SSM agent
+snap install amazon-ssm-agent --classic || true
+systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service
+
+# RKE2 server
+curl -sfL https://get.rke2.io -o /tmp/rke2-install.sh
+INSTALL_RKE2_VERSION="${rke2_version}" INSTALL_RKE2_TYPE=server sh /tmp/rke2-install.sh
+
+# 公網 IP 不寫死：每次 rke2-server 啟動前由 ExecStartPre 腳本從 IMDS 取得並寫入 config.yaml.d/10-public-ip.yaml（tls-san、node-external-ip）
+cat > /usr/local/bin/hwyuan-refresh-rke2-san.sh <<'EOS'
+${refresh_san_script}
+EOS
+chmod 755 /usr/local/bin/hwyuan-refresh-rke2-san.sh
+mkdir -p /etc/systemd/system/rke2-server.service.d
+printf '[Service]\nExecStartPre=/usr/local/bin/hwyuan-refresh-rke2-san.sh\n' > /etc/systemd/system/rke2-server.service.d/10-refresh-san.conf
+systemctl daemon-reload
+/usr/local/bin/hwyuan-refresh-rke2-san.sh
+HOSTNAME_LOCAL=$(hostname)
+mkdir -p /etc/rancher/rke2
+( umask 077
+cat > /etc/rancher/rke2/config.yaml <<EOC
+token: ${token}
+write-kubeconfig-mode: "0644"
+kubelet-arg:
+  - "system-reserved=cpu=200m,memory=500Mi,ephemeral-storage=1Gi"
+  - "kube-reserved=cpu=200m,memory=500Mi"
+  - "eviction-hard=nodefs.available<1Gi,imagefs.available<1Gi"
+  - "pod-max-pids=4096"
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"
+kube-controller-manager-arg:
+  - "bind-address=0.0.0.0"
+kube-scheduler-arg:
+  - "bind-address=0.0.0.0"
+etcd-expose-metrics: true
+%{ if etcd_bucket != "" ~}
+etcd-s3: true
+etcd-s3-bucket: ${etcd_bucket}
+etcd-s3-region: ${region}
+etcd-s3-folder: ${etcd_folder}/$HOSTNAME_LOCAL
+etcd-s3-retention: 24
+etcd-snapshot-schedule-cron: "0 * * * *"
+%{ endif ~}
+EOC
+)
+
+# RKE2 內建 Traefik 的 HelmChartConfig（線上：容許排到 control-plane）
+mkdir -p /var/lib/rancher/rke2/server/manifests
+cat > /var/lib/rancher/rke2/server/manifests/rke2-traefik-config.yaml <<'EOM'
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  failurePolicy: reinstall
+  valuesContent: |-
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+EOM
+
+systemctl enable --now rke2-server
+
+echo "BOOTSTRAP_DONE" >> /var/log/hwyuan-bootstrap.log

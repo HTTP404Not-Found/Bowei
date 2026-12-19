@@ -56,6 +56,8 @@ def ensure_schema(target_engine=None) -> None:
         additions = {
             "pod_count_user": "INTEGER DEFAULT 0",
             "pod_count_system": "INTEGER DEFAULT 0",
+            # 節點是否支援 KVM（只有這類節點能跑租戶容器）
+            "kvm": "BOOLEAN DEFAULT 0",
         }
         for name, coltype in additions.items():
             if name not in existing:

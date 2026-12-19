@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# STS arn:aws:sts::175827184138:assumed-role/voclabs/<student>

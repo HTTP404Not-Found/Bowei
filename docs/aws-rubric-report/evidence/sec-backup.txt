@@ -1,0 +1,2 @@
+$ aws ... (boto3)
+# Backup vault [('hwyuan-lab-vault', 'recovery points', 26)]

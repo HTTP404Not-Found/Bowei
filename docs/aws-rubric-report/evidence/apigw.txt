@@ -1,0 +1,4 @@
+# POST
+{"id": "9123534f-2686-4872-b580-941072a95ef1", "body": "hello from curl"}
+# GET
+[{"id": "9123534f-2686-4872-b580-941072a95ef1", "body": "hello from curl"}, {"id": "cc415085-ded8-4c9b-ad61-4fa2c475cff0", "body": "{\"from\": \"step-functions\"}"}]

@@ -1,0 +1,23 @@
+AWS Certificate Manager                                  0.00 USD
+AWS Cost Explorer                                        0.00 USD
+AWS Data Transfer                                       -4.28 USD
+AWS Key Management Service                               0.00 USD
+AWS Lambda                                               0.00 USD
+AWS Secrets Manager                                     -0.00 USD
+AWS WAF                                                 -0.00 USD
+Amazon Cognito                                           0.00 USD
+Amazon DynamoDB                                          0.00 USD
+Amazon EC2 Container Registry (ECR)                     -0.00 USD
+EC2 - Other                                              4.22 USD
+Amazon Elastic Compute Cloud - Compute                   0.00 USD
+Amazon Elastic File System                               0.00 USD
+Amazon Elastic Load Balancing                            0.00 USD
+Amazon GuardDuty                                         0.00 USD
+Amazon Relational Database Service                       0.05 USD
+Amazon Route 53                                          0.00 USD
+Amazon Simple Notification Service                       0.00 USD
+Amazon Simple Queue Service                              0.00 USD
+Amazon Simple Storage Service                            0.00 USD
+Amazon Virtual Private Cloud                             0.00 USD
+AmazonCloudWatch                                        -0.00 USD
+CloudWatch Events                                        0.00 USD

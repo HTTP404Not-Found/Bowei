@@ -1,0 +1,96 @@
+{
+ "cloudfront": "DENIED: An error occurred (AccessDenied) when calling the ListDistributions operation: User: arn:aws:sts::175827184138:assumed-role/voclabs/user3871",
+ "rds": [
+  [
+   "hwyuan-portal-db",
+   "postgres",
+   "18.3",
+   "MultiAZ=True",
+   "available"
+  ]
+ ],
+ "s3": [
+  "hwyuan-etcd-snapshot",
+  "hwyuan-irsa-oidc",
+  "hwyuan-lab-artifacts-175827184138",
+  "hwyuan-loki",
+  "hwyuan-node-broker",
+  "hwyuan-site-ky-175827184138",
+  "hwyuan-tfstate-175827184138",
+  "hwyuan-trail-175827184138",
+  "hwyuan-velero-175827184138"
+ ],
+ "cognito": [
+  [
+   "hwyuan-tenants",
+   "us-west-2_XAPWZNwj1"
+  ],
+  [
+   "hwyuan-operators",
+   "us-west-2_zc4kk53iw"
+  ]
+ ],
+ "wafv2": [
+  "hwyuan-console-waf"
+ ],
+ "secrets": [
+  "rds!db-28770060-0b68-45a6-9d84-86460a04dbf8",
+  "hwyuan/cloudflare-dns-token",
+  "hwyuan/cognito-ops-admin-client",
+  "hwyuan/traefik-admin-basic-auth",
+  "hwyuan/eso-iy-test",
+  "hwyuan/e2e-ops-totp"
+ ],
+ "sts": "arn:aws:sts::175827184138:assumed-role/voclabs/<student>",
+ "backup": [
+  [
+   "hwyuan-lab-vault",
+   26
+  ]
+ ],
+ "ecr": 35,
+ "lambda": [
+  "hwyuan-rp-presignup",
+  "hwyuan-am-sns-bridge",
+  "hwyuan-demo-items",
+  "hwyuan-rp-presignup-probe"
+ ],
+ "apigw": [
+  [
+   "hwyuan-demo-api",
+   "wyq2snqorf"
+  ]
+ ],
+ "ec2": [
+  [
+   "i-0e7dea754142475b3",
+   "t3.large",
+   "running"
+  ],
+  [
+   "i-0e0083e582466a77f",
+   "m8i.large",
+   "running"
+  ],
+  [
+   "i-089739bd5c907ece9",
+   "t3.large",
+   "running"
+  ],
+  [
+   "i-0eacd984ee9376403",
+   "m8i.large",
+   "running"
+  ],
+  [
+   "i-00fd4da9064399d97",
+   "m8i.large",
+   "running"
+  ],
+  [
+   "i-0be8fe69d3ce5fab2",
+   "t3.large",
+   "running"
+  ]
+ ]
+}

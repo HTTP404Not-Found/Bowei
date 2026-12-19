@@ -44,6 +44,48 @@ hwyuan 是一個「多租戶容器出租平台」：租戶在商店挑選映像�
 - 入口網站與狀態頁：`cloud.hwyuan.uk/status`（NodePort 30082）。
 - 完整部署事實與資源 ID 見 `lab/DEPLOY_STATE.md`、`lab/AWS_RESOURCES.md`（權威）。
 
+## 跨帳號重建（新增，2026-12-19）
+
+把整套平台搬到另一個 AWS 帳號時的順序與對應的 repo 內容。每一步在哪個目錄、改哪些變數，見 [`NEW-ACCOUNT-REBUILD-RUNBOOK.md`](NEW-ACCOUNT-REBUILD-RUNBOOK.md)；
+帳號專屬值（帳號 ID、Cognito 池／client、Route53 zone、region）可用 `scripts/new-account/retarget.sh` 一次替換（預設 dry-run）。
+
+```mermaid
+%% 來源：docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md §0、§3；改圖請兩邊一起改
+graph TD
+    CFG["config.env<br/>新帳號 ID、region、Cognito 池 ID"]
+    TFS["1 tfstate S3 bucket<br/>手動建一次"]
+    TF1["2 terraform lab<br/>VPC、SG、ECR、S3、RDS、SNS、GuardDuty"]
+    TF2["3 terraform ca-iam、rke2-ccm<br/>IAM 與 IRSA"]
+    TF3["4 terraform lab-control-asg、lab-cluster*<br/>EC2 control 與 worker，RKE2 userdata"]
+    TF4["5 terraform account-extras<br/>WAF、CloudTrail、Backup、Budgets"]
+    DNS["6 terraform dns<br/>Route53 與 ACM，Cloudflare 委派"]
+    COG["7 Cognito 兩個池與 Lambda presignup"]
+    RT["8 retarget.sh<br/>替換 repo 內舊帳號 ID 與池 ID"]
+    IMG["9 build 並推送映像到新 ECR<br/>回填新 digest"]
+    ARGO["10 apply bootstrap root-app<br/>Argo CD 同步 platform 與 policies"]
+    OK["11 驗證 checklist<br/>節點 Ready、portal、HTTPS、備份"]
+
+    CFG --> RT
+    TFS --> TF1 --> TF2 --> TF3 --> ARGO
+    TF1 --> TF4
+    TF1 --> DNS --> COG
+    COG --> RT --> IMG --> ARGO --> OK
+    TF4 --> OK
+```
+
+AWS 託管服務在新帳號的來源：
+
+| 服務 | 由誰建立 |
+|---|---|
+| VPC、SG、ECR、S3、RDS Multi-AZ、SNS、GuardDuty | `hwyuan-infra/terraform/lab` |
+| EC2 control 與 worker、RKE2、SSM token（照線上現況：預設 VPC、單一 SG、6 台） | `lab-replica`（理想版 ASG 設計見 `lab-control-asg`、`lab-cluster*`） |
+| IAM／IRSA、Cloud Controller Manager 權限 | `ca-iam`、`rke2-ccm` |
+| WAF、CloudTrail、AWS Backup（含跨 Region DR）、Budgets | `account-extras`（新增，取代舊帳號手動建立） |
+| Route53、ACM | `dns` |
+| Cognito 租戶池／營運者池、presignup Lambda | `modules/cognito`＋`hwyuan-portal/lambda`（見 runbook §7） |
+| API Gateway、DynamoDB、Step Functions、CloudFormation 示範 | `scripts/aws-extras/deploy.py`（新帳號用 `ROLE_ARN` 指定執行角色） |
+| 平台元件與政策（Argo CD） | `hwyuan-gitops` repo（`bootstrap/` → `platform/`、`policies/`） |
+
 ## 圖索引
 
 | # | 圖 | 類型 | 來源規格 | 原始檔 |

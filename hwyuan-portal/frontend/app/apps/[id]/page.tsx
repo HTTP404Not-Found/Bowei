@@ -747,11 +747,24 @@ export default function AppDetailPage() {
             }
           }
         } else if (frame.type === 'output') {
-          const out = (frame.data ?? '')
-            .replace(/\n$/, '')
-            .split('\n')
-            .map((t) => ({ kind: 'out' as const, text: t }));
-          setTermLines((prev) => [...prev, ...out].slice(-400));
+          // PTY 輸出是位元組流、不是逐行訊息：一個 frame 可能只有半行（例如
+          // "/bin/sh: 1: " 與 "help: not found" 分兩個 frame 到達）。
+          // 因此接續上一個 out 行，遇到 \n 才換行；\r 視為回到行首。
+          const chunk = (frame.data ?? '').replace(/\r\n/g, '\n').replace(/\r(?!\n)/g, '');
+          setTermLines((prev) => {
+            const next = [...prev];
+            const parts = chunk.split('\n');
+            parts.forEach((part, i) => {
+              const last = next[next.length - 1];
+              if (i === 0 && last && last.kind === 'out' && !last.closed) {
+                next[next.length - 1] = { ...last, text: last.text + part };
+              } else {
+                next.push({ kind: 'out', text: part });
+              }
+              if (i < parts.length - 1) next[next.length - 1] = { ...next[next.length - 1], closed: true };
+            });
+            return next.slice(-400);
+          });
         } else if (frame.type === 'closed') {
           setTermState('closed');
           setTermLines((prev) => [...prev, { kind: 'sys', text: '連線已結束。' }]);
@@ -1089,7 +1102,13 @@ export default function AppDetailPage() {
         {app.subdomain ? (
           <AppUrl host={app.subdomain} appName={app.name} />
         ) : (
-          <p className="muted">這個應用不對外開放，沒有公開網址。</p>
+          <p className="muted">
+            這個應用不對外開放，沒有公開網址。要開放的話到{' '}
+            <Link href={app.run_options?.stack_id ? '/apps' : `/apps/${app.id}?tab=scaling`} className="linkbtn">
+              設定連接埠
+            </Link>
+            。
+          </p>
         )}
         <p className="urlstatus">
           <AppState status={app.status} />
@@ -1101,6 +1120,17 @@ export default function AppDetailPage() {
           <span>{MODE_LABEL[app.mode] ?? app.mode}</span>
         </p>
       </div>
+
+      {Boolean(app.run_options?.stack_id) && (
+        <Notice tone="info">
+          這個應用屬於堆疊「{String(app.run_options.stack_name ?? '')}」。終端、日誌、事件與用量都能在這裡看；
+          要改設定或刪除，請回{' '}
+          <Link href="/apps" className="linkbtn">
+            我的應用 → 堆疊服務
+          </Link>
+          。
+        </Notice>
+      )}
 
       {restartMsg && <Notice tone={restartMsg.ok ? 'ok' : 'err'}>{restartMsg.text}</Notice>}
 
