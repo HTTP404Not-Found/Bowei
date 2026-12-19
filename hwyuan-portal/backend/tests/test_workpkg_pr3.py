@@ -127,3 +127,25 @@ def test_constants_match_argocd_convention():
     # ArgoCD 慣例：annotation 鍵／硬刷新值不可改名（controller 认死字面）
     assert REFRESH_ANNOTATION == "argocd.argoproj.io/refresh"
     assert HARD_REFRESH_VALUE == "hard"
+
+def test_apply_creates_missing_tenant_namespace():
+    """新租戶的第一個應用：namespace 不存在時先建立（帶 tenant／tier 標籤），再 apply。"""
+    from app.services.argocd_kubectl import KubectlArgoCDClient
+    from app.services.app_reconciler import AppSpec
+
+    calls = []
+
+    def runner(argv, stdin):
+        calls.append(argv)
+        if argv[1:3] == ["get", "namespace"]:
+            return 1, "", "NotFound"
+        return 0, "", ""
+
+    c = KubectlArgoCDClient(
+        runner=runner, repo_url="ssh://x/y.git", chart_path="charts/generic-app", ensure_namespace=True
+    )
+    c.apply(AppSpec(name="newuser--cloud", image="nginx", replicas=1, values={"namespace": "t-newuser"}))
+    create = [a for a in calls if a[1:3] == ["create", "namespace"]]
+    assert len(create) == 1 and "t-newuser" in create[0]
+    assert "--label=platform.hwyuan.uk/tenant=newuser" in create[0]
+    assert calls.index(create[0]) < next(i for i, a in enumerate(calls) if a[1] == "apply")
