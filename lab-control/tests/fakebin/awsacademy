@@ -1,0 +1,2 @@
+#!/bin/sh
+echo '{"lab":{"state":"running","remaining_seconds":5400},"aws":{"valid":true},"budget":{"spent":"31.25","limit":50}}'

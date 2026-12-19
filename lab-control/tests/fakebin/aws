@@ -1,0 +1,8 @@
+#!/bin/sh
+# 假的 aws：describe 讀 $FAKE_EC2（每行 id,name,state），stop-instances 把 running 改 stopped 並記錄
+f="${FAKE_EC2:-/tmp/fake_ec2.txt}"
+case "$*" in
+ *describe-instances*) python3 -c "
+import json;print(json.dumps([l.strip().split(',') for l in open('$f') if l.strip()]))";;
+ *stop-instances*) sed -i 's/,running$/,stopped/' "$f"; echo stop >> "$f.log";;
+esac
