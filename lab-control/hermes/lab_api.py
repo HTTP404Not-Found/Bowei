@@ -24,7 +24,8 @@ CFG = lambda: dict(
     lock=E("LAB_LOCK_FILE", "/tmp/lab_recover.lock"),
     recover_state=E("LAB_RECOVER_STATE", os.path.expanduser("~/.local/state/awsacademy/recover.state")),
     budget_file=E("LAB_BUDGET_FILE", ""),  # 備援：{"spent":30.1,"limit":50,"asof":"..."}
-    cap=float(E("LAB_BUDGET_CAP", "45")),
+    cap_env=E("LAB_BUDGET_CAP", ""),          # 絕對上限（美元）；留空＝用 limit − reserve
+    reserve=float(E("LAB_BUDGET_RESERVE", "5")),  # 沒設 cap 時，保留多少美元不動
     cooldown=int(E("LAB_START_COOLDOWN", "600")),
     cache_ttl=int(E("LAB_CACHE_TTL", "30")),
 )
@@ -105,10 +106,12 @@ def gather(c, force=False):
         if not force and _cache["v"] and time.time() - _cache["t"] < c["cache_ttl"]:
             return _cache["v"]
     out = {"asof": int(time.time()), "paused": os.path.exists(c["pause_flag"]), "recovering": recovering(c),
-           "recover": read_json(c["recover_state"]), "cap": c["cap"]}
+           "recover": read_json(c["recover_state"]), "cap": None}
     try:
+        # awsacademy 在 AWS token 過期時仍會輸出完整 JSON 但 exit 1，所以只要 stdout 是 JSON 就採用
         rc, so, se = run(c["status_cmd"])
-        st = json.loads(so) if rc == 0 else None
+        st = json.loads(so)
+        if not isinstance(st, dict): st = None
     except Exception:
         st = None
     if st is None:
@@ -118,6 +121,8 @@ def gather(c, force=False):
         out["lab_state"] = lab.get("state", "unknown")
         out["remaining_seconds"] = lab.get("remaining_seconds")
         out["budget"] = find_budget(st) or (find_budget(read_json(c["budget_file"])) if c["budget_file"] else None)
+    b = out.get("budget")
+    out["cap"] = effective_cap(c, b)
     inst, err = ec2_list(c)
     out["instances"] = inst
     if err: out["ec2_error"] = err
@@ -126,11 +131,21 @@ def gather(c, force=False):
     return out
 
 
+def effective_cap(c, budget):
+    """額度上限：LAB_BUDGET_CAP 優先；否則 limit − LAB_BUDGET_RESERVE；兩者都不可得回 None（不擋）。"""
+    if c["cap_env"]:
+        try: return float(c["cap_env"])
+        except ValueError: pass
+    if budget and budget.get("limit"): return round(budget["limit"] - c["reserve"], 2)
+    return None
+
+
 def do_start(c):
     st = gather(c, force=True)
     if st["paused"]: return 409, {"error": "目前是暫停狀態，請先按「恢復」"}
     b = st.get("budget")
-    if b and b["spent"] >= c["cap"]: return 403, {"error": f"已用 ${b['spent']:.2f}，達到上限 ${c['cap']:.0f}，拒絕開機"}
+    cap = st.get("cap")
+    if b and cap is not None and b["spent"] >= cap: return 403, {"error": f"已用 ${b['spent']:.2f}，達到上限 ${cap:.2f}，拒絕開機"}
     if recovering(c): return 409, {"error": "復原程序執行中"}
     wait = c["cooldown"] - (time.time() - _last_start[0])
     if wait > 0: return 429, {"error": f"冷卻中，請 {int(wait)} 秒後再試"}
