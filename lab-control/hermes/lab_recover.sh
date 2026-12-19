@@ -75,7 +75,9 @@ r4(){
   done; return 1; }
 step R4-ssm-online r4 || fail R4-ssm-online
 
-r5(){ tunnel_ok && return 0; "$TUNNEL" restart >/dev/null 2>&1; sleep 2; tunnel_ok; }
+# 注意：tunnel 會用 setsid 起常駐的 aws ssm start-session，必須關掉從 flock 繼承來的 fd 3（API 的 lock）
+# 與 fd 9（本腳本的 run lock），否則那個程序一輩子持有 lock → /status recovering 永遠 true、/start 永遠 409。
+r5(){ tunnel_ok && return 0; "$TUNNEL" restart >/dev/null 2>&1 3>&- 9>&-; sleep 2; tunnel_ok; }
 step R5-tunnel r5 || fail R5-tunnel
 
 r6(){ local end=$(( $(date +%s)+T_KUBE )); while [ "$(date +%s)" -lt "$end" ]; do nodes_ok && return 0; sleep "$POLL"; done; return 1; }
