@@ -110,7 +110,7 @@ metadata:
   name: ecr-secret-refresh
   namespace: hwyuan-portal
 spec:
-  schedule: "0 */6 * * *"
+  schedule: "*/10 * * * *"  # 新租戶 namespace 要盡快拿到 ecr-pull（原本每 6 小時）
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

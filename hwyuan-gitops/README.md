@@ -59,3 +59,10 @@ hwyuan-gitops/
 
 - 手動 apply 僅限 `bootstrap/root-app.yaml`；repoURL 為 placeholder（`REPLACE_OWNER`），推送前須替換。
 - 政策與 VAP 已於 lab cluster 單獨 apply 驗證（見 `VAP-FIX.md`）。
+
+## 換到另一個 AWS 帳號（2026-12-19）
+
+本 repo 內帳號專屬值（ECR 位址、帳號 ID、Cognito 池、SNS／S3 名稱）可用 `scripts/new-account/retarget.sh` 替換：
+`cp scripts/new-account/config.env.example scripts/new-account/config.env`（填新帳號資料，該檔勿提交）→
+`scripts/new-account/retarget.sh . `（dry-run）→ 加 `--apply`。映像 `@sha256:` digest 需在新 ECR build 後手動回填（腳本會列出）。
+完整流程見 Bowei repo 的 `docs/NEW-ACCOUNT-REBUILD-RUNBOOK.md`。
