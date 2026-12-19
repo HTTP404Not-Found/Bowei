@@ -343,6 +343,9 @@ class KubectlArgoCDClient:
     repo_url: str | None = None
     target_revision: str = "main"
     chart_path: str = ""
+    # 租戶 namespace 不存在時先建立（帶 tenant／tier 標籤）。from_env 預設開啟；
+    # 否則新租戶第一個應用會因 namespaces "t-<user>" not found 永遠 Missing。
+    ensure_namespace: bool = False
     default_namespace: str = "default"
     auto_sync: bool = False
     dry_run: bool = False
@@ -363,6 +366,7 @@ class KubectlArgoCDClient:
             in ("1", "true", "yes"),
         }
         kwargs.update(overrides)
+        kwargs.setdefault("ensure_namespace", True)
         return cls(**kwargs)
 
     # --- ArgoCDClient Protocol ---
@@ -550,7 +554,32 @@ class KubectlArgoCDClient:
             }
         return manifest
 
+    def _ensure_tenant_namespace(self, spec: AppSpec) -> None:
+        ns = str((spec.values or {}).get("namespace") or self.destination_namespace(spec.name))
+        if not ns.startswith("t-"):
+            return
+        rc, _o, _e = self._run(self._argv("get", "namespace", ns))
+        if rc == 0:
+            return
+        username = spec.name.split("--", 1)[0]
+        # kubectl create namespace 不支援 --label，改用 apply manifest（冪等）。
+        manifest = {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": ns,
+                "labels": {
+                    "platform.hwyuan.uk/tenant": username,
+                    "platform.hwyuan.uk/tier": "shared",
+                },
+            },
+        }
+        rc, _o, err = self._run(self._argv("apply", "-f", "-"), stdin=json.dumps(manifest))
+        self._check(rc, err, f"create namespace {ns}")
+
     def _apply(self, spec: AppSpec, what: str) -> None:
+        if self.ensure_namespace and not self.dry_run:
+            self._ensure_tenant_namespace(spec)
         manifest = self.build_manifest(spec)
         argv = self._argv("apply", "-f", "-")
         if self.dry_run:
