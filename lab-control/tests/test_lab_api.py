@@ -6,8 +6,8 @@ TOKEN = "t0ken-for-test"
 ORIGIN = "https://cloud.hwyuan.uk"
 
 
-def req(method, path, token=TOKEN, origin=None):
-    r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=b"" if method == "POST" else None)
+def req(method, path, token=TOKEN, origin=None, port=None):
+    r = urllib.request.Request(f"http://127.0.0.1:{port or PORT}{path}", method=method, data=b"" if method == "POST" else None)
     if token: r.add_header("Authorization", "Bearer " + token)
     if origin: r.add_header("Origin", origin)
     try:
@@ -72,6 +72,29 @@ class T(unittest.TestCase):
         self.assertEqual(req("POST", "/start")[0], 409)
         self.assertEqual(req("POST", "/resume")[0], 200)
         self.assertFalse(req("GET", "/status")[1]["paused"])
+
+
+class Cap(unittest.TestCase):
+    """額度上限：預設 limit−reserve(5)；LAB_BUDGET_CAP 可覆寫。已用 48.52 / 50。"""
+    def serve(self, port, **extra):
+        d = tempfile.mkdtemp(); open(d + "/ec2.txt", "w").write("i-1,hwyuan-control,stopped\n")
+        env = dict(os.environ, PATH=os.path.join(HERE, "fakebin") + ":" + os.environ["PATH"], FAKE_EC2=d + "/ec2.txt",
+                   FAKE_SPENT="48.52", LAB_API_TOKEN=TOKEN, LAB_PORT=str(port), LAB_START_CMD=os.path.join(HERE, "fakebin", "fake_recover.sh"),
+                   FAKE_RECOVER_LOG=d + "/r.log", LAB_PAUSE_FLAG=d + "/pause", LAB_LOCK_FILE=d + "/lock", LAB_CACHE_TTL="0", **extra)
+        p = subprocess.Popen([sys.executable, "-I", API], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.terminate)
+        for _ in range(50):
+            try: req("GET", "/health", token=None, port=port); break
+            except Exception: time.sleep(0.1)
+
+    def test_default_cap_blocks(self):
+        self.serve(18791)
+        c, b, _ = req("GET", "/status", port=18791); self.assertEqual((c, b["cap"], b["lab_state"]), (200, 45.0, "running"))  # exit 1 仍解析
+        c, b, _ = req("POST", "/start", port=18791); self.assertEqual(c, 403); self.assertIn("45.00", b["error"])
+
+    def test_env_cap_allows(self):
+        self.serve(18792, LAB_BUDGET_CAP="49.5")
+        self.assertEqual(req("POST", "/start", port=18792)[0], 202)
 
 
 if __name__ == "__main__":

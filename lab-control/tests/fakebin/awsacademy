@@ -1,2 +1,4 @@
 #!/bin/sh
-echo '{"lab":{"state":"running","remaining_seconds":5400},"aws":{"valid":true},"budget":{"spent":"31.25","limit":50}}'
+# 模擬 AWS token 過期時：輸出完整 JSON 但 exit 1
+echo "{\"lab\":{\"state\":\"running\",\"remaining_seconds\":5400},\"aws\":{\"valid\":false},\"budget\":{\"spent\":\"${FAKE_SPENT:-31.25}\",\"limit\":50}}"
+exit 1

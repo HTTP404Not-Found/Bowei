@@ -43,7 +43,7 @@
     var note = [];
     if (s.error) note.push(s.error);
     if (s.ec2_error) note.push('EC2：' + s.ec2_error);
-    if (b && b.spent >= s.cap) note.push('已達額度上限，拒絕開機');
+    if (b && s.cap != null && b.spent >= s.cap) note.push('已達額度上限，拒絕開機');
     say(note.join('；'), note.length > 0);
     tick();
   }
