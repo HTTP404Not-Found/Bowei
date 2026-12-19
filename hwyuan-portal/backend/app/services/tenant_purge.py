@@ -1,18 +1,21 @@
-"""營運者刪除租戶：先清叢集（Application／Deployment 與全部 Pod），再清資料庫與 Cognito。
+"""營運者刪除租戶。
 
-叢集清理皆 best-effort（單步失敗記錄在回傳 ``errors``，不中斷後續步驟），
-避免叢集暫時不可用時租戶永遠刪不掉；資料庫清理則一定執行。
+同步階段只做快速的資料庫清理（立即回應）；叢集清理（Application／Deployment、
+全部 Pod）與 Cognito 帳號刪除在背景執行緒 best-effort 進行——kubectl／Cognito
+在叢集不穩時可能很慢，不能卡住 HTTP 請求（曾造成 15 秒逾時）。背景結果寫入
+稽核紀錄 ``admin.tenant.cluster_cleanup``。
 """
 from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
 from app.models import App, AuditLog, Base, LegalHold, Stack, Subdomain, Tenant
-from app.services import app_reconciler, k8s_app_ops
+from app.services import app_reconciler
 from app.services import subdomains as sub_svc
 from app.services.cognito_admin import get_cognito_admin_client
 
@@ -29,9 +32,7 @@ class PurgeResult:
     username: str
     namespace: str
     apps_removed: int = 0
-    pods_deleted: list[str] = field(default_factory=list)
-    cognito_deleted: bool = False
-    errors: list[str] = field(default_factory=list)
+    cleanup: str = "background"  # 叢集／Cognito 清理在背景進行
 
 
 def _delete_all_namespace_pods(namespace: str) -> list[str]:
@@ -53,6 +54,49 @@ def _delete_all_namespace_pods(namespace: str) -> list[str]:
     return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
 
 
+def _spawn(fn) -> None:
+    """背景執行（測試可替換成同步執行）。"""
+    threading.Thread(target=fn, name="tenant-purge", daemon=True).start()
+
+
+def _cluster_cleanup(names: list[str], namespace: str, cognito_sub: str | None,
+                     username: str, operator_sub: str) -> None:
+    """背景：移除 Application／Deployment、強刪全部 Pod、刪 Cognito 帳號。"""
+    from app.db import SessionLocal
+
+    errors: list[str] = []
+    pods: list[str] = []
+    try:
+        client = app_reconciler.get_argocd_client()
+        for name in names:
+            try:
+                client.delete(name)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"app {name}: {exc}"[:300])
+        try:
+            pods = _delete_all_namespace_pods(namespace)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"namespace pods: {exc}"[:300])
+        cognito_deleted = False
+        if cognito_sub:
+            try:
+                cognito_deleted = bool(get_cognito_admin_client().delete_user(cognito_sub))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"cognito: {exc}"[:300])
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"cleanup: {exc}"[:300])
+        cognito_deleted = False
+    logger.info("tenant %s cluster cleanup done: %d pods, errors=%s", username, len(pods), errors)
+    db = SessionLocal()
+    try:
+        db.add(AuditLog(tenant_id=None, actor=operator_sub, action="admin.tenant.cluster_cleanup",
+                        target=username, detail={"namespace": namespace, "applications": names,
+                        "pods_deleted": len(pods), "cognito_deleted": cognito_deleted, "errors": errors}))
+        db.commit()
+    finally:
+        db.close()
+
+
 def purge_tenant(db: Session, tenant: Tenant, operator_sub: str) -> PurgeResult:
     held = (
         db.query(LegalHold)
@@ -65,50 +109,24 @@ def purge_tenant(db: Session, tenant: Tenant, operator_sub: str) -> PurgeResult:
     result = PurgeResult(tenant.id, tenant.username, tenant.namespace)
     tenant_id, namespace, cognito_sub = tenant.id, tenant.namespace, tenant.cognito_sub
 
-    # 1. 叢集：移除每個 app／堆疊服務的 Application，再強刪其 Pod
+    # 1. 先在資料庫還在時，盤點要從叢集移除的 Application 名稱
     apps = db.query(App).filter(App.tenant_id == tenant_id).all()
-    client = app_reconciler.get_argocd_client()
-    ops = k8s_app_ops.get_app_ops()
+    names: list[str] = []
     for app in apps:
-        try:
-            spec = app_reconciler.spec_for(db, app)
-            if spec is None and (app.run_options or {}).get("stack_id"):
-                continue  # 堆疊服務於下方依 stack 刪除
-            if spec is not None:
-                client.delete(spec.name)
-        except Exception as exc:  # noqa: BLE001
-            result.errors.append(f"app {app.name}: {exc}"[:300])
-        try:
-            res = ops.force_delete_app_pods(app, namespace)
-            result.pods_deleted += list(res.get("deleted") or [])
-        except Exception as exc:  # noqa: BLE001
-            result.errors.append(f"pods {app.name}: {exc}"[:300])
-    from app.services.stack_deploy import delete_stack_applications
+        spec = app_reconciler.spec_for(db, app)
+        if spec is not None:
+            names.append(spec.name)
+    from app.services.stack_deploy import service_app_name
 
     for stack in db.query(Stack).filter(Stack.tenant_id == tenant_id).all():
-        _names, err = delete_stack_applications(tenant, stack)
-        if err:
-            result.errors.append(f"stack {stack.name}: {err}")
-    # 2. 保底：namespace 內所有剩餘 Pod 一律強刪
-    try:
-        result.pods_deleted += _delete_all_namespace_pods(namespace)
-    except Exception as exc:  # noqa: BLE001
-        result.errors.append(f"namespace pods: {exc}"[:300])
+        for svc in (stack.definition or {}).get("services", []):
+            names.append(service_app_name(tenant, stack.name, str(svc.get("name") or "")))
     result.apps_removed = len(apps)
+    username = tenant.username
 
-    # 3. Cognito：刪除登入帳號，避免同一人重新註冊再領新用戶額度
-    if cognito_sub:
-        try:
-            result.cognito_deleted = bool(get_cognito_admin_client().delete_user(cognito_sub))
-        except Exception as exc:  # noqa: BLE001
-            result.errors.append(f"cognito: {exc}"[:300])
-
-    # 4. 資料庫：釋放 subdomain、刪除所有帶 tenant_id 的列
+    # 2. 資料庫：釋放 subdomain、刪除所有帶 tenant_id 的列
     for sub in db.query(Subdomain).filter(Subdomain.tenant_id == tenant_id).all():
-        try:
-            sub_svc.release_subdomain(db, sub)
-        except Exception as exc:  # noqa: BLE001
-            result.errors.append(f"subdomain {sub.fqdn}: {exc}"[:300])
+        sub_svc.release_subdomain(db, sub)
     db.flush()
 
     app_ids = [a.id for a in apps]
@@ -146,11 +164,12 @@ def purge_tenant(db: Session, tenant: Tenant, operator_sub: str) -> PurgeResult:
                 "tenant_id": tenant_id,
                 "namespace": namespace,
                 "apps": result.apps_removed,
-                "pods_deleted": len(result.pods_deleted),
-                "cognito_deleted": result.cognito_deleted,
-                "errors": result.errors,
+                "applications": names,
             },
         )
     )
     db.commit()
+
+    # 3. 叢集與 Cognito 清理丟到背景，不阻塞回應
+    _spawn(lambda: _cluster_cleanup(names, namespace, cognito_sub, username, operator_sub))
     return result

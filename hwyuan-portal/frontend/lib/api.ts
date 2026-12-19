@@ -1686,9 +1686,7 @@ export interface ApiTenantDeleteResult {
   tenant_id: string;
   username: string;
   apps_removed: number;
-  pods_deleted: number;
-  cognito_deleted: boolean;
-  errors: string[];
+  cleanup: string; // 'background'：叢集與登入帳號在背景清理
 }
 export function deleteTenant(id: string, token?: string): Promise<ApiTenantDeleteResult> {
   return request<ApiTenantDeleteResult>(`/v1/admin/tenants/${encodeURIComponent(id)}`, {
