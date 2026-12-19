@@ -75,6 +75,8 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 - `HelmChartConfig/rke2-traefik`（kube-system）：僅加 control-plane toleration；已寫入 control userdata 的 `/var/lib/rancher/rke2/server/manifests/`。
 - 節點標籤：worker 以 kubelet 帶 `hwyuan.uk/pool=shared`；`node-restriction.kubernetes.io/pool=shared`、`/kvm=true` 由 node-attestor 標記；`kata-deploy.katacontainers.io/default`、`katacontainers.io/kata-runtime` 由 kata-deploy 標記（只在 m8i KVM 節點）。這些是控制器寫的，重建後自動出現。
 
+- worker 節點（kvm-2、kvm 已讀）：`/etc/rancher/rke2/config.yaml` 只有 `server: https://<control 私有 IP>:9345`、token、`kubelet-arg` image-gc 80／70，kvm-2 另有 `node-label hwyuan.uk/pool=shared`（kvm 沒有，由 node-attestor 標記）；`/dev/kvm` 存在；kata 由 kata-deploy 裝到 `/opt/kata`；模組只載 `nf_conntrack`。
+
 **叢集內**
 - StorageClass：`gp3`（ebs.csi，預設，WaitForFirstConsumer，Delete）、`efs-cb-sc`（efs.csi，Retain，測試用）。RuntimeClass：crun、kata、kata-qemu-runtime-rs、nvidia、nvidia-experimental、sysbox、windows-2022。
 - Argo CD：43 個 Application（`platform-*` 皆指向 `hwyuan-gitops` 的 `platform/<名稱>`，租戶應用指向 `charts/generic-app`）、AppProject `default`／`tenants`、ApplicationSet `platform`。目前 40 Synced/Healthy、3 Progressing；`platform-kube-prometheus-stack` 為 Degraded（記錄當下狀態，非設定）。

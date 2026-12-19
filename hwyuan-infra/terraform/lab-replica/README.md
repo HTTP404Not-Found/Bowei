@@ -39,5 +39,5 @@ terraform apply -var etcd_snapshot_bucket=hwyuan-lab-artifacts-<帳號ID>   # �
 ## 已知與線上不同、待核對
 
 - 線上 worker-1／worker-3 的 user-data 是較舊版本（無 `node-label`、無 GC 參數），pool 標籤是後來手動補的；本模組一律用最新版的 worker 樣板。
-- 線上 hwyuan-worker-kvm／-3 的 user-data 未逐字比對（以 kvm-2 為準）；兩台 m8i worker 節點內部設定因 EC2 已停止、SSM 連不到而未讀取。Kata／containerd 設定由 gitops 的 `platform/kata-deploy` 安裝。
+- 線上 hwyuan-worker-kvm／-3 的 user-data 未逐字比對（以 kvm-2 為準）；已實際讀過 kvm、kvm-2 的節點設定（與樣板一致，見快照 §7）。Kata／containerd 設定由 gitops 的 `platform/kata-deploy` 安裝。
 - 線上 ALB／NLB 的 target 還留著一個已退役節點的 IP（172.31.30.184）；Terraform 只註冊現有 worker。
