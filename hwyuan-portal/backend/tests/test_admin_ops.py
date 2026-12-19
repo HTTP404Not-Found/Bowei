@@ -178,9 +178,13 @@ def test_delete_tenant_requires_operator(client, tenant):
     assert resp.status_code == 403
 
 
-def test_delete_tenant_purges_everything(client, tenant, db_session):
+def test_delete_tenant_purges_everything(client, tenant, db_session, monkeypatch):
     from app.models import App, AuditLog, Tenant, Wallet
 
+    from app.services import tenant_purge
+
+    calls = []
+    monkeypatch.setattr(tenant_purge, "_spawn", lambda fn: calls.append(fn))
     db_session.add(App(tenant_id=tenant.id, name="web", image="nginx"))
     db_session.commit()
     tid = tenant.id
@@ -198,6 +202,7 @@ def test_delete_tenant_purges_everything(client, tenant, db_session):
     assert db_session.query(App).count() == 0
     assert db_session.query(Wallet).count() == 0
     assert db_session.query(AuditLog).filter(AuditLog.action == "admin.tenant.delete").count() == 1
+    assert len(calls) == 1  # 叢集清理排進背景，不在請求內執行
 
 
 def test_delete_tenant_blocked_by_legal_hold(client, tenant, db_session):

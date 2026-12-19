@@ -61,10 +61,7 @@ export default function AdminTenantsPage() {
     setNotice(null);
     try {
       const r = await deleteTenant(t.id);
-      setNotice({
-        tone: r.errors.length ? 'err' : 'ok',
-        text: `已刪除「${r.username}」：移除 ${r.apps_removed} 個應用、${r.pods_deleted} 個 Pod${r.errors.length ? `；部分清理失敗：${r.errors.join('；')}` : ''}。`,
-      });
+      setNotice({ tone: 'ok', text: `已刪除「${r.username}」的資料（${r.apps_removed} 個應用）；叢集內的應用、Pod 與登入帳號正在背景清除。` });
       setReloadTick((n) => n + 1);
     } catch (e) {
       setNotice({ tone: 'err', text: e instanceof Error ? e.message : '刪除失敗。' });

@@ -181,7 +181,7 @@ def delete_tenant(
 ):
     """刪除租戶：移除其所有應用與 Pod、Cognito 帳號與資料庫資料。
 
-    叢集端為 best-effort（失敗列在 ``errors``），資料庫一定清掉；
+    資料庫立即清除；叢集（Application、Pod）與 Cognito 清理在背景進行，結果見稽核紀錄 ``admin.tenant.cluster_cleanup``；
     有未解除法務保全回 409。
     """
     from app.services.tenant_purge import TenantPurgeBlocked, purge_tenant
@@ -198,9 +198,7 @@ def delete_tenant(
         "username": r.username,
         "namespace": r.namespace,
         "apps_removed": r.apps_removed,
-        "pods_deleted": len(r.pods_deleted),
-        "cognito_deleted": r.cognito_deleted,
-        "errors": r.errors,
+        "cleanup": r.cleanup,
     }
 
 
