@@ -44,3 +44,37 @@ variable "nodes" {
     "hwyuan-worker-kvm-3" = { role = "worker", type = "m8i.large", az_suffix = "c", root_gb = 60, nested_virt = true }
   }
 }
+
+variable "console_cert_arn" {
+  description = "console ALB 443 的 ACM 憑證 ARN（console.hwyuan.uk＋admin.hwyuan.uk；需與 ALB 同 region，先於 dns 模組簽發）"
+  type        = string
+}
+
+variable "operators_user_pool_arn" {
+  description = "營運者 Cognito 池 ARN（admin.hwyuan.uk 登入）"
+  type        = string
+}
+
+variable "operators_client_id" {
+  type = string
+}
+
+variable "operators_domain_prefix" {
+  type    = string
+  default = "hwyuan-operators"
+}
+
+variable "console_host" {
+  type    = string
+  default = "console.hwyuan.uk"
+}
+
+variable "admin_host" {
+  type    = string
+  default = "admin.hwyuan.uk"
+}
+
+variable "grafana_host" {
+  type    = string
+  default = "grafana.hwyuan.uk"
+}

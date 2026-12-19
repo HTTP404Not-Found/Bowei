@@ -164,7 +164,7 @@ resource "aws_lb" "rke2_reg" {
   name               = "${var.name_prefix}-rke2-reg"
   load_balancer_type = "network"
   internal           = true
-  subnets            = [for s in data.aws_subnet.az : s.id]
+  subnets            = [data.aws_subnet.az[var.nodes[local.control_name].az_suffix].id] # 線上只掛 control 所在子網路
 }
 
 resource "aws_lb_target_group" "supervisor" {

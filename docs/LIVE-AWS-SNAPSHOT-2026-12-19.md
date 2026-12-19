@@ -54,3 +54,13 @@ Terraform：`hwyuan-infra/terraform/account-extras`（已與此清單對齊）�
 2. 租戶 client 實際**啟用了 USER_PASSWORD_AUTH**（runbook §7 原寫「不用」，以本檔為準）。
 3. WAF 實際是 6 條（含自訂注入規則），先前文件寫法不一。
 4. Backup selection 以資源 ARN 列舉（RDS＋EBS），不是 tag；新帳號 EBS volume ID 不同，需重新列出。
+
+## 6. 負載平衡器詳細（2026-12-19 補）
+
+- **console ALB**：internet-facing、掛 a／b／c 三子網路、SG `hwyuan-console-alb-sg`（80／443 全開）、idle 60 秒、HTTP/2、cross-zone、tags `task=BH-1.6`；掛 WAF。443 憑證＝ACM、policy `ELBSecurityPolicy-TLS13-1-2-2021-06`；80 全部 301 轉 443。443 規則：1 `admin.hwyuan.uk` → Cognito（營運者池）→ `hwyuan-admin-traefik-tg`；2 `grafana.hwyuan.uk` → `hwyuan-admin-tg`；3 console 站＋路徑 `/admin*`、`/api/v1/admin*`、`/v1/admin*` → 403 固定回應；4 console 站 → `hwyuan-console-traefik-tg`；100 其他 → 403；預設 → `hwyuan-console-tg-http`。
+- **Target groups（ip 型，間隔 30 秒、healthy 5／unhealthy 2）**：`hwyuan-console-tg-http` 30090 HTTP（200-399）；`hwyuan-console-traefik-tg` 30091 HTTPS（200,404）；`hwyuan-admin-tg` 30091 HTTPS；`hwyuan-admin-traefik-tg` 8443 HTTPS（目標為 control 的 8443）。
+- **apps NLB**：internet-facing、a／b／c、SG `hwyuan-apps-nlb-sg`（80／443）；80→`hwyuan-traefik-80`（30879）、443→`hwyuan-traefik-443`（30091），ip 型指 worker 節點。
+- **Traefik NLB `k8s-traefik-traefik-*`**：alb-controller 建，掛 a／b／c／d，目標為 Traefik Pod（8000／8443），SG 為受管 LB SG；叢集名仍是占位 `REPLACE_CLUSTER_NAME`。
+- **`hwyuan-rke2-reg`**：internal NLB，只掛 control 所在子網路，9345→`hwyuan-rke2-9345`、6443→`hwyuan-rke2-6443`（instance 型 TCP，healthy 2／unhealthy 3，保留 client IP）。
+- **`hwyuan-dedicated-nodes-sg`**：入站只收 `hwyuan-lab-sg` 與自己；出站 6443、9345（節點 SG）、53 tcp／udp、443。
+- 匯出時間點所有 EC2 皆為 stopped（Lab session 結束），IP 在重啟後會改變。
