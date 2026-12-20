@@ -20,6 +20,13 @@ Terraform 基礎設施、Argo CD GitOps、Helm charts、Go operators、portal（
 > `hwyuan-infra/terraform/account-extras/`（WAF／CloudTrail／Backup／Budgets）`hwyuan-infra/terraform/lab-replica/`（照線上現況重建 6 台 EC2）與 `scripts/new-account/retarget.sh`（替換帳號專屬值）。 另有 `hwyuan-infra/terraform/lab-misc/`（介紹站 S3、DynamoDB、SNS、Lambda）。
 > 線上實際設定快照見 [`docs/LIVE-AWS-SNAPSHOT-2026-12-19.md`](docs/LIVE-AWS-SNAPSHOT-2026-12-19.md)；重建流程圖見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)「跨帳號重建」。
 
+> 📊 **期末報告資料（2026-12-20）**：成本重算、數據查核與簡報產出放在
+> [`docs/final-report-2026-12-20/`](docs/final-report-2026-12-20/README.md)。
+> 成本以 us-west-2 官方牌價 × 帳戶實際資源重算為 **US$549.10／月**（EC2 6 台 $414.00、ELB 3 個 $49.28、公有 IPv4 12 個 $43.80、
+> EBS gp3 368 GB $29.44、WAF $11.00、Route 53 $1.50、ECR／S3 $0.09；Cost Explorer 帳面 $0、Budget $50／月）。
+> 同份文件也記錄 756 tests／LOC／檔案數等數據的採信度，以及架構圖與實際帳戶的差異（私有子網路、RDS Multi-AZ、示範 API 查無，圖漏 2 個 NLB）。
+> 28 頁簡報：[Canva 設計 `DAHeQiyDx9A`](https://www.canva.com/d/NeHyP74z7lRLf24)（原始檔 `docs/final-report-2026-12-20/hwyuan-cloud-final-report.pptx`）。
+
 ## 目錄結構
 
 | 路徑 | 內容 | 狀態摘要 |
@@ -237,6 +244,7 @@ graph LR
 | Windows 交付文件 | `docs/windows/`（README＋2.13–2.21 共 7 份，工作包 BO） |
 | 滲透自查腳本 | `docs/pentest/`（SSRF、node-broker IAM，工作包 BP） |
 | Phase 3 測試計畫 | `docs/phase3/`（chaos、DR、壓測、上線清單等 7 份） |
+| 期末報告（成本計算／數據查核／簡報） | `docs/final-report-2026-12-20/README.md` |
 | 實測報告 | `docs/EXPOSURE-SCAN.md`、`docs/ISOLATION-TEST.md`、`docs/TEST-SUMMARY.md`、`docs/cost-model.md`、`docs/CI.md`；Lab 實測紀錄在 `lab/*.md` |
 | 部署事實 | `lab/DEPLOY_STATE.md`、`lab/APPLY_STATE.md`、`lab/AWS_RESOURCES.md`、`lab/SITE-STATE.md` |
 
@@ -251,6 +259,7 @@ graph LR
 - Runbook：`docs/runbooks/`（8 份，`[待實測]` 標記未回填）
 - 技術評估：`docs/evaluations/`（sysbox、in-place resize、排程、Windows 系列等 18 份）
 - 實測報告：`docs/EXPOSURE-SCAN.md`、`docs/ISOLATION-TEST.md`、`docs/cost-model.md`、`docs/CI.md`
+- 期末報告產出：`docs/final-report-2026-12-20/`（成本計算 `research/06-cost-calculation-2026-12-20.md`、GitHub 數據查核 `research/01-github-verification.md`、架構圖比對 `research/05-svg-vs-live-crosscheck.md`、28 頁簡報 PPTX）
 
 ## 下一步（依 STATUS-MATRIX）
 

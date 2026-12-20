@@ -13,7 +13,9 @@
 | research/05-svg-vs-live-crosscheck.md | 架構圖主張 vs 實際帳戶交叉核對 |
 | research/06-cost-calculation-2026-12-20.md | 成本計算結果（四類成本） |
 | cost/calc_cost.py | 成本計算腳本（Python） |
-| hwyuan-cloud-final-report.pptx | 28 頁期末報告簡報（Canva 版本：DAHeQiyDx9A） |
+| cost/build_ppt.py | 簡報生成腳本（python-pptx，28 頁） |
+| hwyuan-cloud-final-report.pptx | 28 頁期末報告簡報（Canva 設計 ID：DAHeQiyDx9A） |
+| [Canva 簡報](https://www.canva.com/d/NeHyP74z7lRLf24) | 線上限上版（28 頁、1920×1080） |
 
 ## 關鍵數字（2026-12-20）
 
