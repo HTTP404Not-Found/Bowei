@@ -6,3 +6,13 @@ Lambda 一律用 `LabRole`（Learner Lab 不能建 IAM role）。Presignup 建�
 ```
 terraform init && terraform apply
 ```
+
+## S3 bucket 總表（舊帳號 9 個）
+| Bucket | IaC 位置 |
+|---|---|
+| `hwyuan-artifacts-…`（lab-artifacts） | `terraform/lab`（`artifacts_bucket_name`） |
+| `hwyuan-etcd-snapshot`、`hwyuan-loki`、`hwyuan-irsa-oidc` | `terraform/lab`（`enable_*_bucket`） |
+| `hwyuan-trail-<acct>` | `terraform/account-extras` |
+| `hwyuan-site-ky-<acct>`（公開靜態站） | 本模組；內容用 `aws s3 sync hwyuan-site/site s3://<bucket>/` 上傳 |
+| `hwyuan-tfstate-<acct>`、`hwyuan-velero-<acct>` | 本模組 |
+| `hwyuan-node-broker` | **尚無 IaC**：用途／設定未能確認（憑證過期），待下次盤點補上 |

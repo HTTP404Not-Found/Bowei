@@ -65,6 +65,42 @@ resource "aws_s3_bucket_policy" "site" {
   })
 }
 
+# ── 其他 S3 bucket（Terraform state、Velero 備份）──
+# 注意：tfstate 要先有才能 init S3 backend。新帳號第一次請先用 local backend 套用本模組（或照
+# ../lab/TFSTATE.md 用 CLI 建），之後再遷移 state。
+# 設定值：tfstate 取自 TFSTATE.md（versioning／AES256／PAB 全鎖）；velero 套同樣防護，
+# 但線上 velero bucket 的實際設定本輪未能讀取（Lab 憑證已過期），下次有憑證時需對照。
+locals {
+  private_buckets = {
+    tfstate = "${var.name_prefix}-tfstate-${local.acct}"
+    velero  = "${var.name_prefix}-velero-${local.acct}"
+  }
+}
+resource "aws_s3_bucket" "private" {
+  for_each = local.private_buckets
+  bucket   = each.value
+}
+resource "aws_s3_bucket_versioning" "private" {
+  for_each = aws_s3_bucket.private
+  bucket   = each.value.id
+  versioning_configuration { status = "Enabled" }
+}
+resource "aws_s3_bucket_server_side_encryption_configuration" "private" {
+  for_each = aws_s3_bucket.private
+  bucket   = each.value.id
+  rule {
+    apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
+  }
+}
+resource "aws_s3_bucket_public_access_block" "private" {
+  for_each                = aws_s3_bucket.private
+  bucket                  = each.value.id
+  block_public_acls       = true
+  ignore_public_acls      = true
+  block_public_policy     = true
+  restrict_public_buckets = true
+}
+
 # ── DynamoDB（Terraform state lock、demo API 資料表）──
 resource "aws_dynamodb_table" "tfstate_lock" {
   name         = "${var.name_prefix}-tfstate-lock"
