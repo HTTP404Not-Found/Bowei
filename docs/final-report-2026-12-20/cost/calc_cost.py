@@ -1,0 +1,32 @@
+from decimal import Decimal as D
+H = D(730)
+rows = []
+t = D(0)
+def add(name, usage, unit, qty, basis):
+    global t
+    m = D(str(unit)) * D(str(qty))
+    rows.append((name, usage, str(unit), m, basis)); t += m
+add('EC2 t3.large', '3 台 × 730h', '0.0832', 3*730, 'AWS awsstatic EC2 定價資料（發布 2026-12-19）')
+add('EC2 m8i.large', '3 台 × 730h', '0.10584', 3*730, 'AWS awsstatic EC2 定價資料（發布 2026-12-19）')
+add('EBS gp3', '368 GB-月', '0.08', 368, 'AWS Price List USW2-EBS:VolumeUsage.gp3')
+add('Public IPv4 (In-use)', '12 個 × 730h', '0.005', 12*730, 'AWS Price List USW2-PublicIPv4:InUseAddress')
+add('ELB 小時費', 'ALB 1 + NLB 2 = 3 個 × 730h', '0.0225', 3*730, 'AWS Price List USW2-LoadBalancerUsage')
+add('Route 53 hosted zone', '3 zone × 1 月', '0.50', 3, 'AWS Route 53 定價頁：$0.50/hosted zone/月(前 25 個)')
+add('WAF WebACL', '1 ACL × 1 月', '5.00', 1, 'AWS Price List USW2-WebACL')
+add('WAF 規則', '6 條 × 1 月', '1.00', 6, 'AWS Price List USW2-Rule')
+add('ECR 儲存', '0.7106 GB-月', '0.10', 0.710590426, 'AWS Price List USW2-TimedStorage-ByteHrs；用量=describe-images imageSizeInBytes 合計')
+add('S3 標準儲存', '0.6893 GB-月', '0.023', 0.689297124, 'AWS Price List USW2-TimedStorage-ByteHrs；用量=list-objects-v2 合計')
+print('| 項目 | 用量 | 單價 USD | 月費 USD | 來源 |')
+print('|---|---|---|---|---|')
+for r in rows: print('| %s | %s | %s | %.4f | %s |' % (r[0], r[1], r[2], r[3], r[4]))
+print()
+print('TOTAL monthly = %.4f  hourly = %.4f  daily(30) = %.4f' % (t, t/H, t/D(30)))
+ec2 = D('413.9976')
+print('EC2 subtotal = %.4f  share=%.1f%%' % (ec2, ec2/t*100))
+print('per tenant: 5=%.2f 10=%.2f 15=%.2f 20=%.2f' % (t/5, t/10, t/15, t/20))
+print('break-even tenants @49 = %.2f  @99 = %.2f' % (t/49, t/99))
+print('EC2 all stopped -> fixed rest = %.2f' % (t - ec2))
+print('night-stop 3 t3 workers 12h -> save %.2f total %.2f' % (D('0.0832')*3*365, t - D('0.0832')*3*365))
+print('marginal t3.large + 1 IPv4 = %.3f' % (D('0.0832')*H + D('0.005')*H))
+print('marginal m8i.large + 1 IPv4 = %.3f' % (D('0.10584')*H + D('0.005')*H))
+print('if all EC2 stopped + all 6 EIP released: %.2f' % (t - ec2 - D('0.005')*6*H))
